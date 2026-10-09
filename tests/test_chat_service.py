@@ -51,6 +51,42 @@ def _coordinator(chat_settings, tmp_path, responder) -> ChatCoordinator:
     )
 
 
+def test_model_preparation_is_included_in_detailed_deadline(chat_settings, tmp_path, monkeypatch):
+    import core.operation_control as control
+
+    clock = [100.0]
+    monkeypatch.setattr(control, "monotonic", lambda: clock[0])
+    coordinator = _coordinator(
+        chat_settings, tmp_path, lambda *a, **kw: pytest.fail("Prazo expirado executou geração")
+    )
+    coordinator._ensure_model_ready_callback = lambda status: clock.__setitem__(0, 341)
+    try:
+        job = coordinator.submit(message="Explique byte em detalhes")
+        final = _wait_for_terminal(coordinator, job["id"])
+        assert final["status"] == "failed"
+        assert "Limite de tempo" in final["response"]
+    finally:
+        coordinator.shutdown()
+
+
+def test_coordinator_deadline_uses_its_own_configuration(chat_settings, tmp_path, monkeypatch):
+    import core.operation_control as control
+
+    clock = [100.0]
+    monkeypatch.setattr(control, "monotonic", lambda: clock[0])
+    chat_settings.agent.chat_timeout_seconds = 10
+    coordinator = _coordinator(
+        chat_settings, tmp_path, lambda *a, **kw: pytest.fail("Prazo ignorado")
+    )
+    coordinator._ensure_model_ready_callback = lambda status: clock.__setitem__(0, 111)
+    try:
+        job = coordinator.submit(message="Explique energia solar")
+        final = _wait_for_terminal(coordinator, job["id"])
+        assert final["status"] == "failed" and "Limite de tempo" in final["response"]
+    finally:
+        coordinator.shutdown()
+
+
 @pytest.mark.parametrize(
     "outcome,status,incomplete",
     [

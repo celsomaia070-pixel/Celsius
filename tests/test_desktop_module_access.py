@@ -58,6 +58,22 @@ def forbidden(*args, **kwargs):
     pytest.fail("UI or worker entered an unnecessary resource")
 
 
+def test_preparation_is_included_in_native_detailed_deadline(desktop_settings, monkeypatch):
+    import core.operation_control as control
+    import workers.ai_worker as native
+
+    clock = [100.0]
+    monkeypatch.setattr(control, "monotonic", lambda: clock[0])
+    worker = native.AIWorker({"pergunta": "Explique byte em detalhes"})
+    monkeypatch.setattr(worker, "_prepare_attachments", lambda: clock.__setitem__(0, 341))
+    monkeypatch.setattr(worker, "_load_turn_memory", forbidden)
+    errors = []
+    worker.signals.error.connect(errors.append)
+    worker.run()
+    assert len(errors) == 1 and "Limite de tempo" in errors[0]
+    assert not native._AI_GENERATION_LOCK.locked()
+
+
 @pytest.mark.parametrize(
     "text",
     [

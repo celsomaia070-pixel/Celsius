@@ -738,11 +738,11 @@ class TestModelStartKwargs:
         kwargs = model_start_kwargs("qwen3-8b-q4km")
         assert kwargs == {"n_ctx": 16384, "n_gpu_layers": -1}
 
-    def test_partial_profile_keeps_only_defined_keys(self, monkeypatch):
+    def test_partial_profile_preserves_settings_for_undefined_keys(self, monkeypatch):
         settings = _router_settings(model=SimpleNamespace(num_ctx=2048, n_gpu_layers=0))
         monkeypatch.setattr("core.model_router.get_settings", lambda: settings)
         kwargs = model_start_kwargs("qwen2.5-3b-q8")
-        assert kwargs == {"n_ctx": 8192}
+        assert kwargs == {"n_ctx": 8192, "n_gpu_layers": 0}
 
     def test_unknown_model_falls_back_to_settings(self, monkeypatch):
         settings = _router_settings(model=SimpleNamespace(num_ctx=4096, n_gpu_layers=2))
@@ -755,6 +755,26 @@ class TestModelStartKwargs:
     def test_unknown_model_without_settings_keeps_empty(self, monkeypatch):
         monkeypatch.setattr("core.model_router.get_settings", lambda: _router_settings())
         assert model_start_kwargs("modelo-desconhecido") == {}
+
+    def test_explicit_cpu_and_context_win_over_profile(self, monkeypatch):
+        from core.settings import ModelSettings
+
+        cfg = ModelSettings(num_ctx=4096, n_gpu_layers=0, n_batch=256, flash_attn=False)
+        settings = _router_settings(model=cfg)
+        monkeypatch.setattr("core.model_router.get_settings", lambda: settings)
+        kwargs = model_start_kwargs("qwen3-8b-q4km")
+        assert kwargs["n_ctx"] == 4096 and kwargs["n_gpu_layers"] == 0
+        assert kwargs["n_batch"] == 256 and kwargs["flash_attn"] is False
+
+    def test_disabled_installed_models_do_not_trigger_semantic_selection(self, monkeypatch):
+        from core.model_router import MultiModelManager
+
+        models = _installed_examples()
+        settings = _router_settings(
+            model=SimpleNamespace(enabled_llm_model_ids=[models[0].id]), llm_model=models[0].id
+        )
+        monkeypatch.setattr("core.config.discover_installed_models", lambda *a: models)
+        assert MultiModelManager._installed_models(settings) == [models[0]]
 
 
 class TestMultiModelManagerRuntimeOptions:

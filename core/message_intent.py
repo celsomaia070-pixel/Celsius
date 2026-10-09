@@ -162,7 +162,7 @@ def classify_intent(
     ) or words in {"quem sou eu", "o que voce sabe sobre mim"}
     conceptual = bool(
         re.match(
-            r"^(?:(?:me |pode me )?explique|o que e|o que sao|qual (?:e )?a diferenca|como (?:funciona|organizar|criar|gerar|preencher))\b",
+            r"^(?:(?:me |pode me )?explique|defina|conceitue|o que e|o que sao|qual (?:e )?a diferenca|como (?:funciona|organizar|criar|gerar|preencher))\b",
             remainder or words,
         )
     )

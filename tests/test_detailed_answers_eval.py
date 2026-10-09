@@ -2,14 +2,14 @@
 
 import pytest
 
-from evals.detailed_answers import CASES, sample_result
+from evals.detailed_answers import CASES, SIMPLE_CASES, sample_result
 from scripts.benchmark_detailed_answers import run_benchmark
 
 
 def test_corpus_is_general_and_correction_has_real_predecessor():
     from core.turn_routing import plan_turn
 
-    assert all(plan_turn(case.question).general_answer for case in CASES)
+    assert all(plan_turn(case.question).general_answer for case in (*CASES, *SIMPLE_CASES))
     assert CASES[2].follows == CASES[0].id
     assert all(not any(case.check("").values()) for case in CASES)
     assert CASES[0].check("13 = 1101; um byte possui oito bits.") == {

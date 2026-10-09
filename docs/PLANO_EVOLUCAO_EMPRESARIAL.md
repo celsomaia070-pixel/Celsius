@@ -5,7 +5,7 @@ Estado: E0 e E1.1/E1.2/E1.3 validadas no escopo registrado; E1.4 tem preparaçã
 verificação e recuperação implementadas em cópias isoladas. E1 continua em andamento:
 ativação/aceite na base real e limites de auditoria ainda pendentes. E2.1/E2.2 validadas no escopo
 incremental registrado; E2.3.1/E2.3.2/E2.3.3 validadas em 09/10/2026 no escopo descrito.
-E2 continua em andamento e E3–E9 pendentes.
+E3.1 validada em 09/10/2026 no escopo registrado. E2/E3 continuam em andamento; E4–E9 pendentes.
 Registro atual: [progresso empresarial](enterprise-progress.md).
 
 ## O que mudou nesta revisão
@@ -818,3 +818,57 @@ apoio a E2. Medir contexto/batch/VRAM e respostas completas antes de propor ajus
 humana com corpus maior, sem impor modo breve ou configurações globais silenciosas. Depois,
 continuar E2 com filtros/paginação e concorrência na Qt. E2 inteira, ativação original e retenção
 continuam em andamento. Não repetir migração, snapshots ou aceites físicos sem motivo novo.
+
+### E3.1 — backend/memória e orçamento/prazo (09/10/2026, fechada no escopo)
+
+- Implementados orçamento por pedido e contexto efetivo: padrão 1.536 tokens/120 s;
+  pedido explicitamente detalhado, em detalhes ou passo a passo: 3.072/240 s. Tetos explícitos
+  e prazos externos menores continuam valendo. O prazo da Qt inclui preparação, não só geração.
+- Contagem nativa do template GGUF textual compatível; reserva de saída e margem de 64 tokens,
+  mantendo as duas trocas recentes. Formatos customizados continuam com estimativa declarada.
+- Override explícito de contexto/CPU precede perfil; batch, threads, mmap/mlock e atenção/offload
+  são repassados pelos caminhos de carga. Configuração idêntica reutiliza o modelo; diferente recarrega.
+- Telemetria sem conteúdo: contexto/batch/threads, pedido de GPU e motivo de fallback;
+  contagem/reserva de saída e memória RSS/RAM por etapa nos ensaios. Camadas realmente offloaded
+  não são declaradas quando o binding não as informa.
+- Pedido adicional de rapidez: restringir seleção do JEV aos modelos habilitados;
+  definições factuais curtas usam template sem raciocínio prolongado quando compatível.
+  Comparações, demonstrações e pedidos detalhados mantêm raciocínio. Não há respostas fixas novas.
+- Encontrada no modelo real e corrigida a classificação de “Defina memória RAM”, que acionava
+  preparação de ferramentas/embeddings. Definições não consultam memórias do usuário.
+
+Retomada: `.tmp/enterprise-plan/E31-backend-budget-20261009`. Primeiro ensaio padrão
+`data/latency_benchmarks/detailed-20261009-140536-031896.json`: seis respostas completas;
+isso não representa certificado de qualidade. Série nativa serial em `bench_series.ps1`,
+estado em `native-series-phase.txt`: controle com raciocínio versus caminho factual rápido,
+batch 512 e contexto 24k, sem mudar configurações globais. Uma tentativa anterior foi
+interrompida por carregar embeddings indevidamente; preservar seus logs como evidência negativa.
+Validação aceita: **2.687 testes aprovados, 3 pulados, 10 lentos/integração excluídos**;
+cobertura **75,28%**, Ruff check/format em 25 arquivos Python. A suíte final fixa 108 fontes,
+e os 37 rascunhos preexistentes permaneceram idênticos. Tentativas com falhas foram preservadas
+e substituídas pela execução aceita, sem somar baterias sobrepostas.
+
+Comparação factual real, seis turnos por caminho, mesmo código/configuração/seed e modelo
+carregado: mediana de resposta completa **18,098 -> 6,989 s**; primeiro texto visível
+**7,057 -> 0,200 s**. São casos sintéticos pequenos, com checagem de presença de fatos,
+não avaliação humana, percentis ou SLA. Validação nativa final: três perguntas simples,
+medianas 6,868 s/0,196 s; três detalhadas, 44,564 s/17,598 s, todas completas e com os fatos
+esperados. Prontidão fria foi medida separadamente (~7–8 s).
+
+Batch 512 não demonstrou vantagem clara; contexto 24k aumentou a memória GPU compartilhada
+na amostra e a espera. Permanecem 16k/1024 na configuração global. Alocações pontuais de GPU
+não medem utilização nem provam a causa da demora; Vulkan/RX 7600 foi identificado pelo
+runtime nativo. O resumo do binding pode omitir Vulkan e não certifica camadas offloaded.
+Os últimos ajustes de compatibilidade visual e nomenclatura de diagnóstico passaram na suíte;
+não alteram a inferência geral medida. Cancelamento de kernel nativo continua cooperativo.
+
+Consolidado local: `data/enterprise_baselines/e31-responsiveness-acceptance-2026-10-09.json`.
+Checkpoint inclui somente código, testes e plano; dados, documentos, modelos, pareamento e
+rascunhos ficam preservados. Não houve reinício da instalação normal nem mudança global;
+o código passa a valer na próxima inicialização normal. E3 inteira não está encerrada.
+
+**Primeiro pendente: E3.2 — contexto/cache e orçamento de agentes/documentos por hardware**.
+Medir os caminhos com ferramentas/RAG e saídas extensas, reutilização de contexto e espera,
+com corpus maior e avaliação humana. Investigar microbatch/KV efetivos antes de qualquer ajuste
+global. Em paralelo ao plano, E2 ainda requer filtros/paginação e concorrência na Qt; retenção
+e ativação original continuam pendentes. Não repetir aceites físicos sem mudança pertinente.

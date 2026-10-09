@@ -29,6 +29,7 @@ _PHASES = {
     "model_inference",
     "tool_selection",
     "response_prepare",
+    "context_budget",
     "module_read",
     "web",
     "browser_open",
@@ -44,6 +45,7 @@ class TurnMetrics:
     total_ms: float | None = None
     model_state: str = "not_used"
     response_state: str = "not_evaluated"
+    response_budget: dict = field(default_factory=dict)
 
     def first_token(self):
         if self.first_token_ms is None:
@@ -65,6 +67,7 @@ class TurnMetrics:
             "total_ms": self.total_ms,
             "model_state": self.model_state,
             "response_state": self.response_state,
+            "response_budget": dict(self.response_budget),
         }
 
 

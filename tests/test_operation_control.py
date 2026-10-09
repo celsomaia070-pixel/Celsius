@@ -142,9 +142,11 @@ def test_timings_contain_only_numbers_and_known_labels():
         "total_ms",
         "model_state",
         "response_state",
+        "response_budget",
     }
     assert timings.public_dict()["model_state"] == "not_used"
     assert timings.public_dict()["response_state"] == "not_evaluated"
+    assert timings.public_dict()["response_budget"] == {}
 
 
 @pytest.mark.parametrize(

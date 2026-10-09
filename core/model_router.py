@@ -231,27 +231,24 @@ def model_runtime_defaults(model_id: str) -> tuple[int | None, int | None]:
     return profile.default_n_ctx, profile.default_n_gpu_layers
 
 
-def model_start_kwargs(model_id: str) -> dict[str, Any]:
-    """Resolve os ajustes de execução de *model_id* (``n_ctx`` / ``n_gpu_layers``).
-
-    O padrão do perfil vence quando existe; senão usam-se os valores globais
-    de ``settings.model``. Segue a lógica de ``get_manager`` para a
-    inicialização e a troca quente concordarem no contexto/camadas.
-    """
+def model_start_kwargs(model_id: str, *, settings=None) -> dict[str, Any]:
+    """Configuração explícita vence o perfil; todos os caminhos usam os mesmos ajustes."""
     n_ctx, n_gpu_layers = model_runtime_defaults(model_id)
+    cfg = getattr(settings or get_settings(), "model", None)
+    explicit = getattr(cfg, "model_fields_set", set())
     start_kwargs: dict[str, Any] = {}
-    if n_ctx is not None:
-        start_kwargs["n_ctx"] = n_ctx
-    if n_gpu_layers is not None:
-        start_kwargs["n_gpu_layers"] = n_gpu_layers
-    if start_kwargs:
-        return start_kwargs
-    cfg = getattr(get_settings(), "model", None)
-    if cfg is not None:
-        if getattr(cfg, "num_ctx", None):
-            start_kwargs["n_ctx"] = cfg.num_ctx
-        if getattr(cfg, "n_gpu_layers", None) is not None:
-            start_kwargs["n_gpu_layers"] = cfg.n_gpu_layers
+    for field, argument, profile in (
+        ("num_ctx", "n_ctx", n_ctx),
+        ("n_gpu_layers", "n_gpu_layers", n_gpu_layers),
+    ):
+        configured = getattr(cfg, field, None)
+        value = configured if field in explicit or profile is None else profile
+        if value is not None:
+            start_kwargs[argument] = value
+    for field in ("n_batch", "n_threads", "use_mmap", "use_mlock", "offload_kqv", "flash_attn"):
+        value = getattr(cfg, field, None)
+        if value is not None:
+            start_kwargs[field] = value
     return start_kwargs
 
 
@@ -628,10 +625,12 @@ class MultiModelManager:
         currently loaded model on failure so inferencing still works.
         """
         settings = get_settings()
-        start_kwargs = model_start_kwargs(model_id)
+        start_kwargs = model_start_kwargs(model_id, settings=settings)
 
         if model_id == getattr(settings, "fast_llm_model", None):
-            if self.fast_manager._started:
+            if self.fast_manager._started and getattr(
+                self.fast_manager, "configuration_matches", lambda **kw: True
+            )(model_id=model_id, **start_kwargs):
                 return self.fast_manager
             try:
                 if self.fast_manager.start(model_id=model_id, **start_kwargs):
@@ -647,6 +646,9 @@ class MultiModelManager:
         main = self.main_manager
         try:
             needs_start = not main._started or main.current_model_id != model_id
+            needs_start = needs_start or not getattr(
+                main, "configuration_matches", lambda **kw: True
+            )(model_id=model_id, **start_kwargs)
             if needs_start and main.start(model_id=model_id, **start_kwargs):
                 return main
         except Exception as exc:
@@ -750,6 +752,12 @@ class MultiModelManager:
             self._pending_ideal_model = deferred_id
 
         manager = self.get_manager(model_id)
+        actual = getattr(manager, "current_model_id", None)
+        if isinstance(actual, str) and actual and actual != model_id:
+            notice = (
+                f"Não foi possível carregar {model_id}; usando o modelo já carregado ({actual})."
+            )
+            model_id, reason, switched = actual, "load_fallback", False
         self._active_model_id = model_id
         self._current_complexity = base.complexity
         self._last_decision = RoutingDecision(
@@ -832,7 +840,12 @@ class MultiModelManager:
         bundled = getattr(settings, "bundled_resources_dir", None)
         if bundled is not None and bundled.is_dir():
             dirs.append(bundled)
-        return discover_installed_models(*dirs)
+        installed = discover_installed_models(*dirs)
+        enabled = getattr(getattr(settings, "model", None), "enabled_llm_model_ids", None)
+        if enabled is not None:
+            allowed = set(enabled) | {settings.llm_model}
+            installed = [model for model in installed if model.id in allowed]
+        return installed
 
     @staticmethod
     def _installed_ids(settings: Any) -> set[str]:

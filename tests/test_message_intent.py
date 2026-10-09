@@ -55,6 +55,8 @@ def test_meta_requests_are_cheap_even_from_old_clients(text):
         ("Olá, preencha meu documento Word", "task"),
         ("Quem é você e gere um relatório", "task"),
         ("Explique energia solar", "general"),
+        ("Defina memória RAM.", "general"),
+        ("Conceitue memória virtual", "general"),
         ("O que é um estoque?", "general"),
         ("Olá, como funciona um PDF?", "general"),
         ("TAREFA: Explique energia solar", "task"),

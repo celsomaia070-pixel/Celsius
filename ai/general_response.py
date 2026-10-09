@@ -3,13 +3,13 @@
 import contextlib
 from datetime import datetime
 
-from ai.context_budget import WorkingMemory, estimate_message_tokens, get_budget
+from ai.context_budget import estimate_message_tokens, estimate_messages_tokens
 from ai.system_prompt import build_general_prompt
 from core.conversation_context import continuity_note, select_history
-from core.message_intent import normalize_text, prefers_brief_answer
 from core.model_messages import normalize_model_messages
 from core.model_router import get_multi_model_manager
 from core.operation_control import OperationTimeoutError, check_control
+from core.response_budget import available_output_tokens, general_response_budget
 from core.settings import get_settings
 from core.turn_metrics import current_metrics, phase
 
@@ -57,6 +57,7 @@ def answer_general(prompt, *, history=None, fn_status=None, fn_chunk=None, shoul
     check()
     settings = get_settings()
     question = _sanitize_internal_markers(prompt.get("pergunta", ""))
+    policy = general_response_budget(question, settings)
     with phase("response_prepare"):
         system = build_general_prompt(
             settings.assistant.name,
@@ -67,15 +68,10 @@ def answer_general(prompt, *, history=None, fn_status=None, fn_chunk=None, shoul
         if extra:
             system += f"\n## Contexto da Interface\n{extra}\n"
         with phase("conversation_context"):
-            selected = select_history(history or [], question)
+            selected = select_history(
+                history or [], question, max_messages=8 if policy.kind == "simple" else 40
+            )
             system += continuity_note(question, selected)
-        budget = get_budget()
-        working = WorkingMemory()
-        selected = budget.trim_history(
-            selected,
-            query_terms=set(normalize_text(question).split()),
-            working_memory=working,
-        )
         messages = [{"role": "system", "content": system}]
         messages.extend(
             {"role": m["role"], "content": _sanitize_internal_markers(m.get("content", ""))}
@@ -93,18 +89,7 @@ def answer_general(prompt, *, history=None, fn_status=None, fn_chunk=None, shoul
             else question
         )
         messages.append({"role": "user", "content": current})
-        messages = normalize_model_messages(budget.inject_working_memory(messages, working))
-        usage = budget.analyze_messages(messages)
-        if usage["over_budget"]:
-            messages = budget.trim_history(
-                messages,
-                target_reduction=usage["total_used"] - usage["available"],
-            )
-            if budget.analyze_messages(messages)["over_budget"]:
-                metrics = current_metrics()
-                if metrics:
-                    metrics.response_state = "incomplete"
-                return "Contexto muito longo para processar. Divida a pergunta ou inicie uma nova conversa."
+        messages = normalize_model_messages(messages)
     check()
     if fn_status:
         fn_status("Preparando resposta…")
@@ -120,10 +105,64 @@ def answer_general(prompt, *, history=None, fn_status=None, fn_chunk=None, shoul
     decision = manager.get_last_decision()
     if decision is not None and decision.notice and fn_status:
         fn_status(decision.notice)
+    runtime = getattr(model, "runtime_info", lambda: {})()
+    context = runtime.get("effective_context")
+    if not isinstance(context, int) or context <= 0:
+        context = settings.num_ctx
+    counter = getattr(model, "prompt_token_count", None)
+    brief_request = not policy.allow_reasoning
+    count_source = "estimate"
+    removed = 0
+    history_estimate = sum(estimate_message_tokens(m) for m in messages[1:-1])
+    with phase("context_budget"):
+        while True:
+            check()
+            counted = (
+                counter(
+                    messages,
+                    allow_reasoning=not brief_request,
+                    should_cancel=should_cancel,
+                    deadline=deadline,
+                )
+                if callable(counter)
+                else None
+            )
+            count_source = "native_template" if isinstance(counted, int) else "estimate"
+            prompt_tokens = (
+                counted if isinstance(counted, int) else estimate_messages_tokens(messages)
+            )
+            output_tokens = available_output_tokens(context, prompt_tokens, policy.max_tokens)
+            if (output_tokens == policy.max_tokens and history_estimate <= context * 0.35) or len(
+                messages
+            ) <= 6:
+                break
+            # Mantém o pedido atual e as duas trocas recentes, sem nova chamada de resumo.
+            take = 2 if messages[1]["role"] == "user" and messages[2]["role"] == "assistant" else 1
+            history_estimate -= sum(estimate_message_tokens(m) for m in messages[1 : 1 + take])
+            del messages[1 : 1 + take]
+            removed += take
+        metrics = current_metrics()
+        if metrics:
+            metrics.response_budget = {
+                "kind": policy.kind,
+                "context_tokens": context,
+                "prompt_tokens": prompt_tokens,
+                "count_source": count_source,
+                "requested_output_tokens": policy.max_tokens,
+                "output_tokens": output_tokens,
+                "history_messages_removed": removed,
+                "seconds": policy.seconds,
+            }
+        if output_tokens < min(128, policy.max_tokens):
+            if metrics:
+                metrics.response_state = "incomplete"
+            return "Contexto muito longo para responder com segurança. Divida o pedido ou inicie uma nova conversa."
+    if fn_status and (removed or output_tokens < policy.max_tokens):
+        fn_status("Ajustando histórico e espaço de resposta ao contexto disponível…")
     kwargs = {
         "messages": messages,
         "temperature": settings.response.temperature,
-        "max_tokens": min(settings.num_predict, settings.agent.chat_max_tokens),
+        "max_tokens": output_tokens,
         "top_p": settings.response.top_p,
         "stream": True,
         "frequency_penalty": settings.agent.chat_frequency_penalty,
@@ -132,7 +171,7 @@ def answer_general(prompt, *, history=None, fn_status=None, fn_chunk=None, shoul
         "should_cancel": should_cancel,
         "deadline": deadline,
     }
-    if prefers_brief_answer(question):
+    if not policy.allow_reasoning:
         kwargs["allow_reasoning"] = False
     brief = (
         kwargs.get("allow_reasoning") is False

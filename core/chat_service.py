@@ -572,7 +572,9 @@ class ChatCoordinator:
         attachments: list[StoredAttachment],
         model_id: str,
     ) -> None:
-        deadline = deadline_for_intent(job.intent, job.agent_mode)
+        deadline = deadline_for_intent(
+            job.intent, job.agent_mode, question=message, settings=self.settings
+        )
         from core.resource_access import LOCAL, bind_principal
 
         with (
@@ -1003,21 +1005,18 @@ class ChatCoordinator:
         metrics = current_metrics()
         if metrics:
             metrics.model_state = "warm" if getattr(manager, "current_model_id", None) else "cold"
-        if manager.is_healthy():
+        start_kwargs = model_start_kwargs(self.settings.llm_model, settings=self.settings)
+        if manager.is_healthy() and getattr(manager, "configuration_matches", lambda **kw: True)(
+            model_id=self.settings.llm_model, **start_kwargs
+        ):
             return
         model_path = self.settings.get_model_path(self.settings.llm_model)
         if not model_path.is_file():
             raise FileNotFoundError(f"Modelo local nao encontrado: {model_path}")
         on_status("Carregando modelo local...")
-        start_kwargs = model_start_kwargs(self.settings.llm_model)
         started = manager.start(
             model_id=self.settings.llm_model,
-            n_gpu_layers=start_kwargs.get("n_gpu_layers", self.settings.model.n_gpu_layers),
-            n_ctx=start_kwargs.get("n_ctx", self.settings.model.num_ctx),
-            n_batch=self.settings.model.n_batch,
-            n_threads=self.settings.model.n_threads,
-            use_mmap=self.settings.model.use_mmap,
-            use_mlock=self.settings.model.use_mlock,
+            **start_kwargs,
         )
         if not started:
             raise RuntimeError("Nao foi possivel iniciar o modelo local.")

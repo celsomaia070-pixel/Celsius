@@ -10,7 +10,15 @@ from core.model_health import ModelHealthMonitor
 
 
 def make_monitor(monkeypatch, **runtime):
-    monkeypatch.setattr("core.model_router.model_start_kwargs", lambda _: {"n_ctx": 4096})
+    monkeypatch.setattr(
+        "core.model_router.model_start_kwargs",
+        lambda _, **kw: {
+            "n_ctx": 4096,
+            "n_gpu_layers": 0,
+            "n_batch": 128,
+            "n_threads": 4,
+        },
+    )
     manager = Mock()
     manager.runtime_info.return_value = {"loaded": True, "model_id": "selected", **runtime}
     manager.is_healthy.return_value = False

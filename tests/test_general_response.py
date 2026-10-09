@@ -25,6 +25,13 @@ def general(tmp_path, monkeypatch):
     state = {"pieces": ["Resposta do modelo."], "brief": True, "finish": "stop"}
 
     class Model:
+        def runtime_info(self):
+            return {"effective_context": state.get("context")}
+
+        def prompt_token_count(self, messages, **kw):
+            counter = state.get("counter")
+            return counter(messages) if counter else None
+
         def supports_brief_template(self):
             return state["brief"]
 
@@ -68,6 +75,45 @@ def general(tmp_path, monkeypatch):
     return engine, response, settings, state, calls, closed
 
 
+def test_detailed_answer_reserves_output_and_reports_numeric_budget(general):
+    engine, _, _, state, calls, _ = general
+    state.update(context=4096, counter=lambda messages: 1100)
+    metrics = TurnMetrics()
+    with bind_metrics(metrics):
+        engine.gerar_resposta({"pergunta": "Explique detalhadamente byte"})
+    assert calls[0]["max_tokens"] == 2932
+    assert metrics.response_budget["count_source"] == "native_template"
+    assert metrics.response_budget["context_tokens"] == 4096
+    assert metrics.response_budget["requested_output_tokens"] == 3072
+    assert "byte" not in str(metrics.public_dict())
+
+
+def test_old_history_yields_space_to_recent_correction_and_output(general):
+    engine, _, _, state, calls, _ = general
+    state.update(context=4096, counter=lambda messages: 300 * len(messages))
+    history = [
+        {"role": role, "content": f"{i}: " + ("Corrigindo: oito bits." if i == 8 else "exemplo")}
+        for i in range(10)
+        for role in ["user" if i % 2 == 0 else "assistant"]
+    ]
+    metrics = TurnMetrics()
+    with bind_metrics(metrics):
+        engine.gerar_resposta({"pergunta": "Explique isso em detalhes", "historico": history})
+    assert any("Corrigindo: oito bits." in m["content"] for m in calls[0]["messages"])
+    assert metrics.response_budget["history_messages_removed"] > 0
+    assert calls[0]["messages"][-1]["role"] == "user"
+
+
+def test_no_inference_when_current_request_does_not_fit(general):
+    engine, _, _, state, calls, _ = general
+    state.update(context=1024, counter=lambda messages: 1000)
+    metrics = TurnMetrics()
+    with bind_metrics(metrics):
+        result = engine.gerar_resposta({"pergunta": "Explique isso em detalhes"})
+    assert "Contexto muito longo" in result and not calls
+    assert metrics.response_state == "incomplete"
+
+
 @pytest.mark.parametrize(
     "question",
     [
@@ -75,6 +121,7 @@ def general(tmp_path, monkeypatch):
         "Olá, explique energia solar!",
         "Como funciona um estoque?",
         "Explique detalhadamente a diferença entre bit e byte.",
+        "Defina memória RAM.",
     ],
 )
 def test_general_uses_one_call_without_tools_or_private_sources(general, question):
@@ -85,7 +132,11 @@ def test_general_uses_one_call_without_tools_or_private_sources(general, questio
         result = engine.gerar_resposta({"pergunta": question}, fn_chunk=chunks.append)
     assert result == "Resposta do modelo." == "".join(chunks)
     assert len(calls) == len(closed) == 1
-    assert "tools" not in calls[0] and "allow_reasoning" not in calls[0]
+    assert "tools" not in calls[0]
+    if question.startswith("Defina"):
+        assert calls[0]["allow_reasoning"] is False
+    else:
+        assert "allow_reasoning" not in calls[0]
     assert "response_prepare" in metrics.phases
     assert "tool_selection" not in metrics.phases
 
@@ -112,6 +163,14 @@ def test_brief_is_per_turn_not_default(general):
     engine.gerar_resposta({"pergunta": "Em uma frase, o que é um byte?"})
     assert calls[0]["allow_reasoning"] is False
     engine.gerar_resposta({"pergunta": "Explique a representação binária passo a passo."})
+    assert "allow_reasoning" not in calls[1]
+
+
+def test_simple_definition_skips_prolonged_reasoning_without_fixed_response(general):
+    engine, _, _, _, calls, _ = general
+    assert engine.gerar_resposta({"pergunta": "O que é um byte?"}) == "Resposta do modelo."
+    assert calls[0]["allow_reasoning"] is False
+    engine.gerar_resposta({"pergunta": "Compare bit e byte e demonstre as conversões."})
     assert "allow_reasoning" not in calls[1]
 
 

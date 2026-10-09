@@ -123,7 +123,31 @@ class AIWorker(QRunnable):
                     self.signals.chunk.emit(reply)
                     self.signals.finished.emit(reply)
                     return
-                with bind_module_access(access), self._collect_generated_outputs():
+                from core.message_intent import classify_intent
+                from core.operation_control import deadline_for_intent
+
+                question = self.prompt_dict.get("pergunta", "")
+                intent = classify_intent(
+                    question,
+                    has_attachment=bool(
+                        self.prompt_dict.get("anexos")
+                        or self.prompt_dict.get("documento")
+                        or self.prompt_dict.get("caminho_imagem")
+                    ),
+                )
+                deadline = self.prompt_dict.get("deadline")
+                if deadline is None:
+                    deadline = deadline_for_intent(
+                        intent.kind,
+                        self.prompt_dict.get("agent_mode"),
+                        question=question,
+                        settings=settings,
+                    )
+                with (
+                    bind_control(None, deadline),
+                    bind_module_access(access),
+                    self._collect_generated_outputs(),
+                ):
                     self._run_bound()
         except OperationCancelled:
             with contextlib.suppress(RuntimeError):

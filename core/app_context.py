@@ -385,13 +385,10 @@ class CelsiusAppContext:
         self.report("Carregando a inteligencia artificial local...")
         from core.model_router import model_start_kwargs
 
-        start_kwargs = model_start_kwargs(settings.model.llm_model)
+        start_kwargs = model_start_kwargs(settings.model.llm_model, settings=settings)
         if not start_llama_server(
             model_id=settings.model.llm_model,
-            n_gpu_layers=start_kwargs.get("n_gpu_layers", settings.model.n_gpu_layers),
-            n_ctx=start_kwargs.get("n_ctx", settings.model.num_ctx),
-            n_batch=settings.model.n_batch,
-            n_threads=settings.model.n_threads,
+            **start_kwargs,
         ):
             self.failure_message = (
                 "Nao foi possivel iniciar o modelo local (llama.cpp).\n"

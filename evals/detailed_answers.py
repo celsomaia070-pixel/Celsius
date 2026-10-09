@@ -45,6 +45,12 @@ CASES = (
     ),
 )
 
+SIMPLE_CASES = (
+    DetailedCase("byte", "O que é um byte?", (("bits", ("8 bits", "oito bits")),)),
+    DetailedCase("ram", "Defina memória RAM.", (("volatile", ("volátil", "volatilidade")),)),
+    DetailedCase("capital", "Qual é a capital de Portugal?", (("city", ("Lisboa",)),)),
+)
+
 
 def sample_result(case, job, calls):
     """Só exporta contagens, tempos e verificações; nunca respostas, IDs ou anexos."""

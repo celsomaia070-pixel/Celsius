@@ -620,6 +620,9 @@ class AgentModeSettings(BaseSettings):
     chat_frequency_penalty: float = 0.2
     #: Max tokens for a chat turn response.
     chat_max_tokens: int = 1536
+    detailed_chat_max_tokens: int = Field(default=3072, ge=128, le=32768)
+    chat_timeout_seconds: int = Field(default=120, ge=10, le=3600)
+    detailed_chat_timeout_seconds: int = Field(default=240, ge=10, le=3600)
 
     # ── Conditional reflection (see ``ai.reflection``) ──
     #: Enable the post-answer reflection step.

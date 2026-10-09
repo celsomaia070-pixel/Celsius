@@ -26,11 +26,42 @@ from core.file_validation import validate_image_content
 from core.inference_guard import LockedIterator
 from core.metrics import MetricNames, get_metrics
 from core.network_security import validate_public_http_url
-from core.operation_control import acquire_cancellable, check_control
+from core.operation_control import acquire_cancellable, cancellable_lock, check_control
 from core.settings import get_settings
 from core.turn_metrics import current_metrics, phase
 
 logger = logging.getLogger(__name__)
+
+_LOAD_DEFAULTS = {
+    "n_gpu_layers": -1,
+    "n_ctx": 8192,
+    "n_batch": 1024,
+    "n_threads": 0,
+    "use_mmap": True,
+    "use_mlock": True,
+    "offload_kqv": True,
+    "flash_attn": True,
+}
+
+
+def _system_info_backends() -> list[str] | None:
+    """Resumo parcial do binding; alguns builds omitem Vulkan mesmo com offload ativo."""
+    try:
+        from llama_cpp import llama_print_system_info
+
+        info = llama_print_system_info()
+        if isinstance(info, bytes):
+            info = info.decode("utf-8", errors="replace")
+        if not isinstance(info, str):
+            return None
+        return [
+            name
+            for name in ("cpu", "vulkan", "cuda", "metal", "sycl", "hip")
+            if re.search(rf"\b{name}\b", info, re.I)
+        ]
+    except Exception:
+        return None
+
 
 try:
     from PIL import Image
@@ -140,6 +171,8 @@ class LlamaManager:
         self._configured_gpu_layers: int | None = None
         self._gpu_available: bool | None = None
         self._cpu_fallback = False
+        self._load_request = None
+        self._runtime_details = {}
 
     def runtime_info(self) -> dict:
         return {
@@ -149,7 +182,60 @@ class LlamaManager:
             "configured_gpu_layers": self._configured_gpu_layers,
             "cpu_fallback": self._cpu_fallback,
             "inference_busy": self._inference_lock.locked(),
+            **self._runtime_details,
         }
+
+    def configuration_matches(self, *, model_id=None, **kwargs) -> bool:
+        request = {key: kwargs.get(key, value) for key, value in _LOAD_DEFAULTS.items()}
+        return bool(
+            self._started
+            and self._llm is not None
+            and self._current_model_id == (model_id or get_settings().llm_model)
+            and self._load_request == request
+        )
+
+    def prompt_token_count(
+        self, messages, *, allow_reasoning=True, should_cancel=None, deadline=None
+    ):
+        """Conta o template GGUF textual conhecido; formatos customizados retornam indisponível."""
+        with cancellable_lock(self._inference_lock, should_cancel=should_cancel, deadline=deadline):
+            native = self._llm
+            if (
+                native is None
+                or native.chat_handler is not None
+                or native.chat_format != "chat_template.default"
+            ):
+                return None
+            template = native.metadata.get("tokenizer.chat_template")
+            if not isinstance(template, str) or any(
+                not isinstance(m.get("content"), str) for m in messages
+            ):
+                return None
+            from llama_cpp.llama_chat_format import Jinja2ChatFormatter
+
+            def token_text(token):
+                return native._model.token_get_text(token) if token != -1 else ""
+
+            formatter = Jinja2ChatFormatter(
+                template=template,
+                bos_token=token_text(native.token_bos()),
+                eos_token=token_text(native.token_eos()),
+            )
+            options = (
+                {"enable_thinking": False}
+                if not allow_reasoning and self.supports_brief_template()
+                else {}
+            )
+            rendered = formatter(messages=messages, **options)
+            tokens = len(
+                native.tokenize(
+                    rendered.prompt.encode("utf-8"),
+                    add_bos=not rendered.added_special,
+                    special=True,
+                )
+            )
+            check_control(should_cancel, deadline)
+            return tokens
 
     @property
     def current_model_id(self) -> str | None:
@@ -185,6 +271,8 @@ class LlamaManager:
         n_threads: int = 0,
         use_mmap: bool = True,
         use_mlock: bool = True,
+        offload_kqv: bool = True,
+        flash_attn: bool = True,
         verbose: bool = False,
         should_cancel=None,
         deadline=None,
@@ -211,6 +299,8 @@ class LlamaManager:
                     n_threads=n_threads,
                     use_mmap=use_mmap,
                     use_mlock=use_mlock,
+                    offload_kqv=offload_kqv,
+                    flash_attn=flash_attn,
                     verbose=verbose,
                 )
             check_control(should_cancel, deadline)
@@ -227,16 +317,24 @@ class LlamaManager:
         n_threads: int = 0,
         use_mmap: bool = True,
         use_mlock: bool = True,
+        offload_kqv: bool = True,
+        flash_attn: bool = True,
         verbose: bool = False,
     ) -> bool:
         """Initialize Llama model with GPU acceleration via Vulkan."""
         # If same model already loaded, skip
-        if self._started and self._llm is not None and self._current_model_id == model_id:
+        request = {
+            "n_gpu_layers": n_gpu_layers,
+            "n_ctx": n_ctx,
+            "n_batch": n_batch,
+            "n_threads": n_threads,
+            "use_mmap": use_mmap,
+            "use_mlock": use_mlock,
+            "offload_kqv": offload_kqv,
+            "flash_attn": flash_attn,
+        }
+        if self.configuration_matches(model_id=model_id, **request):
             return True
-
-        # If switching model, stop the old one first
-        if self._started and self._llm is not None:
-            self._stop_unlocked()
 
         settings = get_settings()
         model_id = model_id or settings.llm_model
@@ -252,6 +350,10 @@ class LlamaManager:
 
         logger.info("Verificando integridade do modelo %s", model_id)
         verify_registered_model(model_id, model_path)
+
+        # Arquivo ausente/corrompido não deve descartar um modelo saudável já carregado.
+        if self._started and self._llm is not None:
+            self._stop_unlocked()
 
         # Auto-detect CPU threads if not specified
         # Use half the cores to avoid contention with GPU inference
@@ -295,6 +397,7 @@ class LlamaManager:
         self._gpu_available = gpu_offload_supported
         self._configured_gpu_layers = 0 if gpu_offload_supported is False else n_gpu_layers
         self._cpu_fallback = n_gpu_layers != 0 and gpu_offload_supported is False
+        fallback_reason = "gpu_unavailable" if self._cpu_fallback else None
         if n_gpu_layers != 0 and gpu_offload_supported is False:
             logger.warning(
                 "A instalacao atual do llama-cpp-python nao possui backend de GPU. "
@@ -304,7 +407,7 @@ class LlamaManager:
         try:
             self._llm = Llama(
                 model_path=str(model_path),
-                n_gpu_layers=n_gpu_layers,
+                n_gpu_layers=self._configured_gpu_layers,
                 n_ctx=n_ctx,
                 n_batch=n_batch,
                 n_threads=n_threads,
@@ -313,8 +416,8 @@ class LlamaManager:
                 verbose=verbose,
                 chat_handler=chat_handler,
                 chat_format=chat_format,
-                offload_kqv=True,
-                flash_attn=True,
+                offload_kqv=offload_kqv and self._configured_gpu_layers != 0,
+                flash_attn=flash_attn,
                 tensor_split=None,
             )
             backend_label = (
@@ -330,6 +433,8 @@ class LlamaManager:
                 backend_label,
             )
         except Exception as gpu_err:
+            if self._configured_gpu_layers == 0:
+                raise
             logger.warning("GPU falhou (%s), tentando CPU", gpu_err)
             self._llm = Llama(
                 model_path=str(model_path),
@@ -349,8 +454,24 @@ class LlamaManager:
             logger.info("Modelo carregado em CPU (sem GPU)")
             self._configured_gpu_layers = 0
             self._cpu_fallback = True
+            fallback_reason = "gpu_load_failed"
 
         self._current_model_id = model_id
+        self._load_request = request
+        self._runtime_details = {
+            "system_info_reported_backends": _system_info_backends(),
+            "requested": dict(request),
+            "effective_context": self._llm.n_ctx(),
+            "effective_batch": getattr(self._llm, "n_batch", None),
+            "effective_microbatch": getattr(self._llm, "n_ubatch", None),
+            "effective_threads": n_threads,
+            "load_offload_kqv": offload_kqv and self._configured_gpu_layers != 0,
+            "load_flash_attn": flash_attn and fallback_reason != "gpu_load_failed",
+            "verified_model_sha256": getattr(model_obj, "sha256", None),
+            "fallback_reason": fallback_reason,
+            # O binding informa suporte e pedido de offload, não camadas realmente alocadas.
+            "offloaded_layers": None,
+        }
         atexit.register(self.stop)
         self._started = True
 
@@ -424,6 +545,10 @@ class LlamaManager:
         gc.collect()
         self._started = False
         self._current_model_id = None
+        self._load_request = None
+        self._runtime_details = {}
+        self._configured_gpu_layers = None
+        self._cpu_fallback = False
 
     def is_healthy(self) -> bool:
         """Check readiness without running inference concurrently."""

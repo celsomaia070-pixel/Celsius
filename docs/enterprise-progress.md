@@ -1848,3 +1848,44 @@ ajustes; comparar respostas completas com avaliação humana, sem suprimir racio
 ou cortar tarefas silenciosamente. E2 ainda tem consultas com filtros/paginação e concorrência
 na janela Qt; retenção e ativação da instalação original continuam pendentes. Não repetir
 migração ou aceites físicos já aprovados sem mudança pertinente.
+
+## E3.1 fechada no escopo — 09/10/2026
+
+Pacote `.tmp/enterprise-plan/E31-backend-budget-20261009`: orçamento e prazo proporcionais,
+contexto efetivo/contagem do template, overrides de carga e telemetria de reserva/memória.
+Ensaio padrão real já concluiu seis respostas detalhadas sem truncamento; testes direcionados
+de orçamento/cancelamento/classificação passaram. Usuário pediu tratar também a demora excessiva:
+foi removida a escolha semântica entre modelos desabilitados e adicionado caminho factual
+sem raciocínio prolongado, preservando raciocínio em pedidos complexos.
+
+A primeira série factual revelou que “Defina memória RAM” preparava ferramentas/embeddings;
+foi interrompida somente no processo sintético próprio e a classificação foi corrigida.
+Logs `simple-thinking.log/.err` são evidência negativa, não ensaio aceito. Série corrigida
+serial `bench_series.ps1`, estado `native-series-phase.txt`, logs `*-fixed.log/.err`.
+Consolidado: `data/enterprise_baselines/e31-responsiveness-acceptance-2026-10-09.json`.
+Suíte aceita `full-suite-accepted.xml`: **2.687 aprovados, 3 pulados, 10 excluídos**,
+400,89 s de CLI; cobertura **75,28%**. Ruff check/format em 25 arquivos Python passou.
+108 fontes verificadas; 37 rascunhos antigos preservados. A primeira suíte completa teve
+uma incompatibilidade de configuração visual antiga, corrigida e coberta na execução final.
+
+Modelo real Qwen3 8B/Vulkan/RX 7600: controle factual versus caminho rápido, seis turnos por
+versão, mesmos hashes/configuração/seed, modelo carregado: mediana completa **18,098 -> 6,989 s**
+(~61% menor); primeira saída visível **7,057 -> 0,200 s**. No último ensaio, três simples:
+6,868 s/0,196 s; três detalhadas: 44,564 s/17,598 s. Todos completos, checagens de presença
+de fatos aprovadas. Carga fria ~7–8 s foi separada. Não são SLA ou certificado de qualidade.
+O ensaio nativo final precedeu somente ajustes de compatibilidade visual e nomenclatura
+diagnóstica, sem mudança na inferência geral; a suíte aceita cobre o código final.
+
+Perfis batch 512/contexto 24k têm só três casos cada; sem vantagem clara no batch menor,
+e 24k com maior espera/memória compartilhada na amostra. Nenhum ajuste global adotado.
+As alocações GPU pontuais não são uso percentual/prova de causa da latência. Resumo do binding
+é parcial e pode omitir Vulkan; contagem real de camadas offloaded não está disponível.
+Cancelamento nativo segue cooperativo entre etapas. Dados e pareamento preservados,
+instalação normal não reiniciada; ativação do código na próxima inicialização normal.
+
+Checkpoint Git autorizado: seleção em `E31-backend-budget-20261009/git-selection.json`,
+resultado em `git-checkpoint.json` após publicação. Não incluir artefatos locais ou rascunhos.
+**Primeiro pendente: E3.2 — contexto/cache e orçamento de agentes/documentos por hardware**:
+medir ferramentas/RAG, saídas extensas e reutilização de contexto com corpus maior e revisão
+humana; confirmar microbatch/KV antes de ajustes globais. E2, E3 inteira, retenção e ativação
+original continuam em andamento; não repetir aceites físicos sem mudança pertinente.

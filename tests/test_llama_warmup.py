@@ -38,6 +38,117 @@ def _load_real_llama_cpp():
 _REAL = None
 
 
+def test_load_configuration_reload_and_cpu_override(real_llama_cpp, tmp_path, monkeypatch):
+    loads = []
+    path = tmp_path / "synthetic.gguf"
+    path.write_bytes(b"synthetic")
+    settings = type("Settings", (), {"llm_model": "synthetic"})()
+    monkeypatch.setattr(real_llama_cpp, "get_settings", lambda: settings)
+    monkeypatch.setattr("core.model_downloader.verify_registered_model", lambda *a: True)
+    monkeypatch.setattr(real_llama_cpp, "get_model_by_id", lambda *a: None)
+    monkeypatch.setattr(real_llama_cpp, "_gpu_offload_supported", lambda: True)
+
+    class Native:
+        def __init__(self, **kwargs):
+            loads.append(kwargs)
+            self.context = kwargs["n_ctx"]
+            self.n_batch = kwargs["n_batch"]
+
+        def n_ctx(self):
+            return self.context
+
+    monkeypatch.setattr(real_llama_cpp, "Llama", Native)
+    manager = real_llama_cpp.LlamaManager()
+    monkeypatch.setattr(manager, "_get_model_path", lambda *a: path)
+    monkeypatch.setattr(manager, "_get_mmproj_path", lambda *a: None)
+    monkeypatch.setattr(manager, "_warm_up_async", lambda *a: None)
+    opts = {
+        "model_id": "synthetic",
+        "n_gpu_layers": 0,
+        "n_ctx": 4096,
+        "n_batch": 256,
+        "offload_kqv": False,
+        "flash_attn": False,
+    }
+    assert manager.start(**opts)
+    assert manager.start(**opts) and len(loads) == 1
+    assert manager.configuration_matches(**opts)
+    assert loads[0]["n_gpu_layers"] == 0 and not loads[0]["offload_kqv"]
+    assert not loads[0]["flash_attn"]
+    assert manager.runtime_info()["effective_context"] == 4096
+    assert manager.runtime_info()["offloaded_layers"] is None
+    assert manager.start(**{**opts, "n_ctx": 8192}) and len(loads) == 2
+    assert manager.runtime_info()["effective_context"] == 8192
+    monkeypatch.setattr(manager, "_get_model_path", lambda *a: tmp_path / "missing.gguf")
+    with pytest.raises(FileNotFoundError):
+        manager.start(model_id="missing")
+    assert manager.runtime_info()["loaded"]
+    assert manager.current_model_id == "synthetic"
+    assert manager.runtime_info()["effective_context"] == 8192
+    manager.stop()
+    assert manager.runtime_info()["configured_gpu_layers"] is None
+    assert "effective_context" not in manager.runtime_info()
+
+
+def test_prompt_count_includes_rendered_template_without_completion(real_llama_cpp, monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    native = SimpleNamespace(
+        chat_handler=None,
+        chat_format="chat_template.default",
+        metadata={"tokenizer.chat_template": "template"},
+        token_bos=lambda: 1,
+        token_eos=lambda: 2,
+        _model=SimpleNamespace(token_get_text=lambda i: str(i)),
+        tokenize=lambda text, **kw: calls.append((text, kw)) or [1, 2, 3],
+    )
+    formatter_calls = []
+
+    class Formatter:
+        def __init__(self, **kwargs):
+            formatter_calls.append(kwargs)
+
+        def __call__(self, **kwargs):
+            formatter_calls.append(kwargs)
+            return SimpleNamespace(prompt="template rendered", added_special=True)
+
+    import importlib
+
+    monkeypatch.setattr(
+        importlib.import_module("llama_cpp.llama_chat_format"), "Jinja2ChatFormatter", Formatter
+    )
+    manager = real_llama_cpp.LlamaManager()
+    manager._llm = native
+    monkeypatch.setattr(manager, "supports_brief_template", lambda: True)
+    assert (
+        manager.prompt_token_count([{"role": "user", "content": "test"}], allow_reasoning=False)
+        == 3
+    )
+    assert formatter_calls[1]["enable_thinking"] is False
+    assert calls == [(b"template rendered", {"add_bos": False, "special": True})]
+    assert not manager._inference_lock.locked()
+    native.chat_handler = object()
+    assert manager.prompt_token_count([]) is None
+
+
+def test_token_count_failure_releases_lock(real_llama_cpp):
+    from types import SimpleNamespace
+
+    native = SimpleNamespace(
+        chat_handler=None,
+        chat_format="chat_template.default",
+        metadata={"tokenizer.chat_template": "{{ raise_exception('bad') }}"},
+        token_bos=lambda: -1,
+        token_eos=lambda: -1,
+    )
+    manager = real_llama_cpp.LlamaManager()
+    manager._llm = native
+    with pytest.raises(ValueError, match="bad"):
+        manager.prompt_token_count([{"role": "user", "content": "test"}])
+    assert not manager._inference_lock.locked()
+
+
 @pytest.fixture
 def real_llama_cpp():
     global _REAL

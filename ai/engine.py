@@ -482,6 +482,8 @@ def _ensure_vision_manager(settings):
         n_threads=settings.model.n_threads,
         use_mmap=settings.model.use_mmap,
         use_mlock=settings.model.use_mlock,
+        offload_kqv=getattr(settings.model, "offload_kqv", True),
+        flash_attn=getattr(settings.model, "flash_attn", True),
     )
     if not manager._chat_handler:
         raise RuntimeError(f"O modelo {vision_model_id} nao iniciou o suporte visual.")

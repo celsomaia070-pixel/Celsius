@@ -60,7 +60,11 @@ def propagate_control(function):
                     or arguments.get("caminho_imagem")
                 ),
             )
-            deadline = deadline_for_intent(intent.kind, prompt.get("agent_mode"))
+            deadline = deadline_for_intent(
+                intent.kind,
+                prompt.get("agent_mode"),
+                question=prompt.get("pergunta", arguments.get("pergunta", "")),
+            )
         with bind_control(should_cancel, deadline):
             check_control()
             return function(*args, **kwargs)
@@ -68,11 +72,14 @@ def propagate_control(function):
     return controlled
 
 
-def deadline_for_intent(kind, mode=None):
+def deadline_for_intent(kind, mode=None, *, question="", settings=None):
     if kind in {"task", "control"}:
         seconds = 3600
     elif kind in {"general", "conversation"}:
-        seconds = 120
+        from core.response_budget import general_response_budget
+        from core.settings import get_settings
+
+        seconds = general_response_budget(question, settings or get_settings()).seconds
     else:
         from core.agent_modes import get_mode
 

@@ -47,13 +47,10 @@ class ModelHealthMonitor:
                 from core.model_router import model_start_kwargs
 
                 model_id = info.get("model_id") or self.settings.model.llm_model
-                kwargs = model_start_kwargs(model_id)
+                kwargs = model_start_kwargs(model_id, settings=self.settings)
                 if not self.manager.start(
                     model_id=model_id,
-                    n_gpu_layers=kwargs.get("n_gpu_layers", self.settings.model.n_gpu_layers),
-                    n_ctx=kwargs.get("n_ctx", self.settings.model.num_ctx),
-                    n_batch=self.settings.model.n_batch,
-                    n_threads=self.settings.model.n_threads,
+                    **kwargs,
                 ):
                     logger.error("Recuperação do modelo não concluída.")
         except OperationCancelled:
