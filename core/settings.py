@@ -371,7 +371,25 @@ class ResponseStyleSettings(BaseSettings):
     short_answer_max_chars: int = 320
     max_simple_sentences: int = 5
 
-    def prompt_context(self) -> str:
+    def prompt_context(self, *, compact: bool = False) -> str:
+        if compact:
+            detail = {
+                "conciso": "Entregue o essencial, sem omitir dados necessários.",
+                "equilibrado": "Explique contexto, exemplo e ação prática, sem ramificações secundárias.",
+                "detalhado": "Desenvolva fundamentos, exemplos, implicações e dúvidas relevantes.",
+            }[self.detail_level]
+            mode = {
+                "natural": "Use linguagem natural e proporcional à complexidade do tema.",
+                "tecnico": "Priorize precisão, fundamentos, critérios e formas de verificação.",
+                "relatorio": "Organize resumo executivo, evidências, conclusões e próximas ações.",
+            }[self.mode]
+            return (
+                f"Estilo {self.mode}; detalhe {self.detail_level}. {mode} {detail} "
+                "Comece pela resposta principal. Ajuste a profundidade ao assunto, não ao tamanho "
+                "da pergunta. Use exemplos e passos quando úteis. Explicite premissas, riscos e "
+                "incertezas. Use títulos e listas para facilitar a leitura; evite repetição, "
+                "frases genéricas e linguagem engessada. Use o histórico para manter continuidade."
+            )
         lines = [
             "## Estilo de Conversa",
             "- Fale com autoridade serena, clareza e dominio do assunto.",

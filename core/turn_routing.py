@@ -37,6 +37,21 @@ class TurnPlan:
             self.tool and direct_tool_allowed(self.tool, mode, agents)
         )
 
+    def independent_read(self, mode: str, agents: list[str] | None = None) -> bool:
+        """Só listagens locais exatas podem passar ao lado da fila do modelo."""
+        return self.path == "read" and self.skips_model(mode, agents)
+
+    @property
+    def general_answer(self) -> bool:
+        return (
+            self.path == "model"
+            and self.intent.kind == "general"
+            and not self.intent.explicit_task
+            and not self.intent.needs_memory
+            and not self.intent.needs_rag
+            and not self.authorized_sources
+        )
+
 
 def plan_turn(
     text: str,

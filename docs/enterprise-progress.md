@@ -1640,3 +1640,211 @@ Logs/manifestações locais da preparação em `.tmp/enterprise-plan/checkpoint-
 **Primeiro pacote pendente permanece E2.3.2 — perguntas gerais e consultas locais independentes.**
 Não incluir os rascunhos preservados automaticamente na próxima entrega nem repetir os testes
 amplos deste checkpoint sem alteração ou falha nova que justifique.
+
+## E2.3.2 — perguntas gerais e consultas locais independentes — 09/10/2026
+
+Implementação incremental após o checkpoint publicado `cc11798`. Confirmado: listagens exatas
+já evitavam o modelo, mas aguardavam o mesmo worker das respostas demoradas. Perguntas gerais
+também preparavam o ReAct, mesmo com zero ferramentas. Não foi confirmado que esses custos
+isoladamente explicassem toda a latência do modelo.
+
+`ai/general_response.py` responde com uma chamada, usando o prompt geral, preferências de resposta,
+histórico elegível, orçamento de contexto e normalização de mensagens existentes. Não seleciona
+especialista/ferramentas, não consulta fontes privadas, não entra no ciclo de tarefa. Raciocínio
+continua habilitado por padrão; somente pedido breve explícito usa a política breve anterior.
+Pedidos com fontes/anexos/memórias fornecidas e comandos explícitos conservam o fluxo existente.
+Cancelamento/prazo são conferidos em cada etapa e durante streaming; stream fecha em término,
+falha, repetição e cancelamento. Tags internas divididas entre tokens e raciocínio sem fechamento
+não são exibidos. Repetição e limite de saída recebem aviso explícito, sem segunda chamada oculta.
+
+Coordenador ganhou um worker de leitura independente, exclusivo para `TurnPlan.path == read`
+permitido pelo modo. Relatórios, escrita, web, navegador e recuperação de memória ficam na fila
+anterior. Cada fila tem limite separado de 8 pedidos/2 por identidade e ordem FIFO; somente um
+worker em cada fila. Mesma conversa continua com um pedido pendente. A fila local revalida acesso
+e modo na execução; `_local_read_only` impede fallback para inferência. Cancelamento remove entradas
+das duas filas, encerramento cancela ambas; leitura não substitui o identificador do modelo ativo.
+Contextos de identidade, autorização, métricas e entregáveis continuam separados por turno.
+
+Métricas acrescentam `response_prepare`, `module_read` e `lane` (quick/read/model), sem conteúdo.
+Reconhecimento de continuação inclui “dele/dela/deles/delas”. Nenhum modelo, dependência ou
+configuração global foi alterado. Rascunhos anteriores preservados; sem novo commit/push.
+
+**Validação em andamento:** bateria focada final passou em 154 testes, 23,17 s; suíte ampla em
+execução. Primeira bateria teve erros no import de mocks (`ai.agents`); segunda expôs falta do
+pronome “deles”. Bateria ampliada depois revelou duas simulações presas ao ReAct e uma asserção
+que ignorava o bloco de preferências. Mocks agora apontam à nova rota, mantendo as verificações de
+privacidade/continuidade; expectativa exige a pergunta atual uma vez no bloco correto.
+Relatórios reprovados preservados em `.tmp/enterprise-plan/E232-general-20261009`.
+
+Ensaio GGUF/Vulkan com seed 42, três perguntas sintéticas e contexto crescente: resposta breve
+4,234 s antes/4,146 s depois; explicação 2,007 s/3,153 s; continuação 1,140 s/1,016 s. Uma chamada,
+zero ferramentas em cada caso; continuação menciona byte em ambos. Depois: prompt 3.400/3.616/3.945
+caracteres, antes 3.523/3.739/4.054. Perfil depois coincidiu parcialmente com testes e não prova
+ganho uniforme, percentis ou qualidade geral. Carregamento frio separado: 7,773 s/7,136 s; turnos
+medidos com modelo já carregado. Primeira chamada ainda pagou ~2,06 s do JEV indisponível. Contadores
+nativos nos relatórios `e232-native-before-2026-10-09.json`/`e232-native-after-2026-10-09.json`.
+O primeiro script chamado `profile.py` colidiu com módulo padrão: coletou e salvou as três amostras,
+mas o processo terminou com erro de import. Renomeado `measure_native.py`; execução depois terminou
+com sucesso. Esse erro permanece no log, não é tratado como aprovação do coletor inicial.
+
+**Pendente para fechar E2.3.2:** suíte ampla, leitura durante inferência nativa/cancelamento real,
+aceite TCP no piloto atualizado e registro consolidado. Fontes fixadas em `sources.json`, novo
+piloto preparado, ainda não ativado. A instalação normal/canais continuam preservados.
+
+Revisão adicional: primeira suíte ampla terminou com **2.612 aprovados, 2 falhas, 3 pulados,
+10 desmarcados**, 378,26 s. As falhas eram simulações do teste de histórico da janela e do teste
+de ingresso/limpeza de contexto que continuavam interceptando `loop_react`. Ambas agora simulam
+`answer_general`, conservando as asserções de remoção de dados privados e da pergunta duplicada;
+os dois testes isolados passaram. Nenhuma asserção de autorização foi removida. Suíte ampla final
+em execução; relatório reprovado `full-suite.xml` não deve ser apresentado como aprovado.
+
+Inferência nativa e ferramenta real na cópia privada, sem simular resultados: com o lock de
+inferência ocupado, “acesse agenda” concluiu em **206,47 ms** de relógio/194,998 ms no turno,
+consulta 6,417 ms, fila 0,377 ms; modelo ainda em execução. Acrescentou zero chamadas ao modelo,
+`model_state=not_used`. Cancelamento posterior concluiu em **82,05 ms** e liberou o lock.
+Esses números são uma amostra, não percentis/SLA. Geração detalhada atingiu primeiro token em
+24,587 s, ainda sem resposta visível antes da interrupção; causa interna desse tempo não foi
+separada por contadores nativos nesse ensaio. Não afirmar melhoria dessa demora. O cancelamento
+foi medido depois do primeiro chunk nativo, não durante prefill. GPU disponível, camadas -1,
+sem fallback CPU; porcentagem de GPU/VRAM não foi medida. Relatório
+`e232-native-busy-2026-10-09.json`, script `measure_busy.py`, processo encerrado/modelo liberado.
+
+94 fontes finais fixadas em `sources-verified.json`, incluindo os testes ajustados; manifestos
+anteriores preservados. Janela Qt usa a nova rota geral, mas continua com uma resposta ativa;
+a fila local independente deste pacote pertence ao coordenador web/canais compartilhados.
+Prioridade dentro da fila do modelo, consultas com filtros e qualidade/latência por corpus
+continuam pendentes. Não repetir os aceites físicos do WhatsApp/celular já registrados.
+
+**Fechamento E2.3.2:** suíte ampla final passou com **2.614 aprovados, 3 pulados, 10 desmarcados**,
+393,95 s de CLI; `full-suite-verified.xml`/log. Ruff check/format passou em 12 arquivos alterados;
+`git diff --check` passou. 15 cenários TCP reais passaram com fontes atuais: login, acessos rápidos,
+ausência de `acesse`, módulo oculto, PDF, downloads, ACL, revogação e WebSocket. Agenda pela nova
+fila `read`, sem autorização extra, modelo não utilizado. Não somar as baterias sobrepostas.
+
+Somente piloto anterior encerrado pelo seu marcador e novo piloto iniciado oculto; PID pai 12616,
+`serve.py`, status `server-status-e232.json`, marcador `stop-server-e232`, mesmo runtime privado/8792.
+94 hashes conferidos, modelo descarregado/canais externos desativados. Consolidado
+`data/enterprise_baselines/e232-responsiveness-acceptance-2026-10-09.json` fechado no escopo,
+sem declarar produção pronta. As fontes da instalação normal entrarão na próxima inicialização;
+não houve reinício dessa instalação, substituição de dados, pareamento ou novo commit/push.
+
+**Primeiro pendente em E2:** prioridades/espera justa na fila pesada e avaliação de latência/qualidade
+para perguntas detalhadas. Medir prefill/raciocínio/decodificação/cache/entrega separadamente,
+com corpus frio/quente, antes de alterar modelo ou configurações globais. Depois: filtros/paginação
+e concorrência da janela Qt. E2 inteira e ativação/retenção operacional da instalação original
+continuam pendentes. Para retomar, ler este fechamento e `docs/PLANO_EVOLUCAO_EMPRESARIAL.md`.
+
+### E2.3.3 — prioridades da fila pesada e respostas detalhadas — 09/10/2026
+
+Pacote fechado no escopo abaixo. `core/chat_scheduling.py` escolhe somente pedidos em espera: perguntas
+gerais/conversa têm prioridade interativa; depois de duas interativas, atende uma tarefa que
+aguarda. Alterna identidades dentro da classe, mantém FIFO por identidade/classe e promove
+o pedido mais antigo ao atingir 30 s. Não interrompe o ativo, não paraleliza inferência nem
+altera limites, ordem da conversa, ACL ou autorização de escrita. `priority` e `queue_schedule`
+identificam a decisão sem registrar conteúdo. Leituras determinísticas continuam na fila separada.
+
+Perguntas gerais usam uma representação menor das preferências de estilo, mantendo os três
+modos/níveis, exemplos, profundidade, continuidade e incerteza. O restante dos prompts mantém
+o contrato anterior. Equipe selecionada no Work não inicia múltiplas chamadas para uma pergunta
+geral; tarefas explícitas/operacionais continuam elegíveis à equipe. `response_state` distingue
+conclusão do fluxo, truncamento, erro e ausência de resposta visível. Isso não certifica verdade
+ou qualidade. Respostas parciais ficam marcadas `incomplete` no histórico e não alimentam
+extração de fatos; erro/ausência de resposta passam a falha de job. Sem tentativas ocultas.
+
+Corpus sintético versionado em `evals/detailed_answers.py`: representação binária, capacidade
+com reserva de tempo e correção na mesma conversa. Script opt-in
+`scripts/benchmark_detailed_answers.py --model --samples 2` mede carga fria, primeiro chunk,
+prefill e decodificação nativos, primeiro texto público e conclusão do coordenador. Deve rodar
+em processo separado, sem outro modelo residente, e usa armazenamento temporário. Nunca exporta
+pergunta/resposta, credenciais, IDs de conversas ou anexos. As verificações são presença de fatos,
+com fronteiras de palavras; não substituem julgamento humano nem constituem uma nota de qualidade.
+
+203 regressões selecionadas passaram na primeira revisão. Ensaio anterior real com seis turnos
+registrou uma saída truncada e uma continuação encerrada pelo prazo de 120 s. O coletor anterior
+saiu com erro de assertion após salvar o sexto resultado: não considerar esse processo aprovado;
+as amostras salvas permanecem válidas como evidência da falha. Coletor posterior aceita estados
+terminais negativos e mede incompletude estrutural. Configuração medida: Qwen3 8B Q4_K_M/Vulkan,
+RX 7600, contexto 16.384, batch 1.024, n_gpu_layers -1, saída geral limitada a 1.536 tokens;
+nenhum modelo, dependência ou ajuste global foi alterado. Setup do iterador ~2–3 ms, mas prefill
+inicial ~22–23 s, geração/raciocínio dominante e continuação ~44 s de prefill. Snapshot de memória
+do processo nativo: ~5,70 GiB dedicada e ~1,83 GiB compartilhada; é observação pontual, não prova
+de que transferência de VRAM cause a latência. Sem medição de ocupação percentual da GPU.
+
+**Artefatos:** comparação nativa, aceite TCP e suíte ampla encerrados. Pacote privado
+`.tmp/enterprise-plan/E233-priorities-20261009`; relatórios locais
+`data/enterprise_baselines/e233-detailed-{before,after}-2026-10-09.json`. Fontes dos perfis são
+registradas nos próprios relatórios; proteções finais de equipe/EOF/contexto foram validadas
+na suíte final e não alteram os caminhos exercitados no perfil. Modelo frio é medido na carga;
+os seis turnos usam modelo residente e cache variável, não representam seis inferências frias.
+
+Comparação nativa encerrada: seis turnos antes e seis depois, mesma configuração e seed 42;
+sem suíte pesada concorrente. Três casos, duas passagens, na mesma ordem. Não extrapolar para
+percentis/SLA nem atribuir toda variação de geração à redução do prompt: tamanho das respostas,
+cache e geração do backend variam. A carga fria foi 7,321 s antes e 7,302 s depois.
+
+| Medida (mediana dos seis turnos) | Antes | Depois |
+| --- | ---: | ---: |
+| Resposta completa/estado terminal | 91,402 s | 75,819 s |
+| Primeiro texto visível | 51,331 s | 38,305 s |
+| Prefill nativo | 22,349 s | 14,771 s |
+| Falhas por prazo | 1 de 6 | 0 de 6 |
+| Saídas incompletas, incluindo falha | 2 de 6 | 1 de 6 |
+
+Tempo por caso, passagens 0/1: binário 92,984/89,821 -> 72,291/79,346 s; capacidade
+55,249/49,979 -> 49,443/53,807 s; correção 110,603/120,152 -> 105,108/112,078 s. Uma
+passagem de capacidade regrediu; a melhoria não é uniforme. Primeiras perguntas sem histórico
+tiveram 930/913 tokens de prefill antes, 671/654 depois; ambas reduziram 259 tokens de prompt.
+As seis saídas de cada versão passaram nas checagens de presença originais, inclusive parciais;
+isso não significa seis respostas corretas e completas. O corpus versionado adicional usa
+fronteiras de palavras e verifica “8 bits”, evitando aceitar 215 no lugar de 15 ou um 8 isolado.
+Esses critérios mais rigorosos não foram usados retroativamente na medição já salva.
+
+Limites restantes: geração/raciocínio ainda dominam, correções chegaram a 112 s e uma saída
+atingiu o limite de 1.536 tokens. Orçamento/prázo proporcional, ensaio de contexto/batch/VRAM
+e avaliação humana de respostas completas devem orientar o próximo pacote E3, sem impor
+mudanças globais silenciosas. Prioridades atuam só no despacho: pedido ativo continua ocupando
+o modelo; pedidos envelhecidos voltam à ordem de antiguidade. Leitura independente e resposta
+determinística contornam essa espera. Janela Qt mantém uma resposta ativa, sem fila concorrente
+entre conversas; instalação normal, retenção prolongada e canais físicos não foram reativados.
+
+Revisão dos testes: primeira suíte ampla abortou em processamento de eventos Qt, sem JUnit
+completo; bateria de 285 em offscreen também abortou e continha falha do teste de inicialização
+do benchmark. Essa falha foi reproduzida isoladamente como raiz temporária ausente na fixture
+de segurança, corrigida sem ampliar permissões de produção. O bloco de 66 ainda abortou depois
+de registrar widgets no qtbot; com animações não relacionadas ao contrato isoladas e streaming
+encerrado, os mesmos 66 passaram. Não há diagnóstico nativo conclusivo da violação de acesso;
+nenhum código produtivo de UI foi alterado para contornar a falha. Testes de links/entrega mantêm
+as assertivas funcionais, registro de widget e fechamento correto.
+
+Revisão ampla seguinte concluiu com 2.652 aprovados, 1 falha, 3 pulados, 10 excluídos,
+389,58 s de CLI. Falha: whitelist do JSON de métricas anterior a `response_state`; mantida a
+assertiva de campos exatos e atualizado o contrato com o estado padrão sem conteúdo. Seus
+12 testes passaram isoladamente. Revisão completa final encerrada, usando Qt offscreen;
+não considerar a revisão com falha como suíte aprovada. Logs/JUnits anteriores preservados
+no pacote, incluindo `full-suite.log`, `targeted-final.log`, `qt-repro.log` e
+`full-suite-verified.xml`. Última revisão muda somente o teste do contrato de métricas.
+
+99 hashes fixam o piloto/TCP final; 100 fixam a suíte incluindo `test_operation_control.py`.
+Todos os 99 comuns permanecem idênticos; nenhum código carregado mudou na última revisão.
+Piloto final: `serve_final.py`, PID pai 15920, `server-status-e233-final.json`,
+`stop-server-e233-final`, `http://localhost:8792/app`. Modelo descarregado, canais externos
+desativados. 15 cenários TCP reais passaram na revisão final, mesmo código produtivo já aceito
+na primeira bateria; baterias se sobrepõem e não devem ser somadas. Dados originais,
+pareamento e 37 rascunhos antigos continuam preservados.
+
+**Fechamento E2.3.3:** suíte final `full-suite-accepted.xml`/log com **2.653 aprovados,
+3 pulados, 10 lentos/integração excluídos**, 385,15 s de CLI. Ruff check/format passou
+em 23 arquivos Python alterados. Consolidado
+`data/enterprise_baselines/e233-responsiveness-acceptance-2026-10-09.json` fechado no escopo,
+sem declarar E2 inteira ou produção prontas. E2.3.2 e E2.3.3 compõem o checkpoint Git
+solicitado; seleção e hashes em `.tmp/enterprise-plan/E233-priorities-20261009/git-selection.json`,
+resultado Git em `git-checkpoint.json` após publicação. Dados, modelos, segredos e rascunhos
+não entram na seleção. Fontes da instalação normal entram na próxima inicialização;
+não houve reinício da instalação normal, alteração de configuração global ou novo aceite físico.
+
+**Primeiro pendente:** E3.1 — perfil medido do backend/memória e orçamento/prázo proporcional
+para respostas detalhadas, articulado com E2: medir contexto/batch/VRAM antes de recomendar
+ajustes; comparar respostas completas com avaliação humana, sem suprimir raciocínio por padrão
+ou cortar tarefas silenciosamente. E2 ainda tem consultas com filtros/paginação e concorrência
+na janela Qt; retenção e ativação da instalação original continuam pendentes. Não repetir
+migração ou aceites físicos já aprovados sem mudança pertinente.

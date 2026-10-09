@@ -284,6 +284,34 @@ def gerar_resposta(
             if fn_chunk:
                 fn_chunk(response)
             return response
+    if prompt_dict.get("_local_read_only"):
+        # Uma mudança de política não pode transformar o worker local em inferência.
+        raise PermissionError("A consulta local deixou de estar permitida.")
+    if (
+        plan.general_answer
+        and not has_attachment
+        and not any(
+            prompt_dict.get(key)
+            for key in (
+                "documentos_anexados",
+                "caminho_documento",
+                "memorias_relevantes",
+                "memorias_consultadas",
+                "task_id",
+            )
+        )
+    ):
+        from ai.general_response import answer_general
+
+        return answer_general(
+            prompt_dict,
+            history=_normalizar_historico_recente(
+                prompt_dict.get("historico", []), pergunta_direta
+            ),
+            fn_status=fn_status,
+            fn_chunk=fn_chunk,
+            should_cancel=should_cancel,
+        )
     from ai.task_runtime import handle_task_command
 
     task_response = handle_task_command(

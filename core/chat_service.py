@@ -24,6 +24,7 @@ from typing import Any
 from core.agent_modes import get_mode, resolve_mode
 from core.chat_attachments import AttachmentStore, StoredAttachment, prepare_prompt_attachments
 from core.chat_outputs import OutputAttachmentStore, collect_outputs
+from core.chat_scheduling import QueueScheduler, queue_priority
 from core.conversations import ConversationManager, get_conversation_manager
 from core.message_intent import strip_task_prefix
 from core.module_access import ModuleAccessDecision
@@ -101,6 +102,7 @@ class ChatJob:
     access_sources: list[str] | None = field(default=None, repr=False)
     principal: Any = field(default=None, repr=False)
     principal_resolver: Any = field(default=None, repr=False)
+    lane: str = "model"
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -108,6 +110,8 @@ class ChatJob:
             "conversation_id": self.conversation_id,
             "user_message_id": self.user_message_id,
             "status": self.status,
+            "lane": self.lane,
+            "priority": queue_priority(self) if self.lane == "model" else self.lane,
             "agent_mode": self.agent_mode,
             "work_agents": self.work_agents,
             "created_at": self.created_at,
@@ -149,6 +153,8 @@ class ChatCoordinator:
         memory_service=None,
         queue_limit: int = 8,
         queue_per_identity: int = 2,
+        read_queue_limit: int = 8,
+        read_queue_per_identity: int = 2,
     ):
         self.settings = settings
         self.event_hub = event_hub
@@ -172,16 +178,32 @@ class ChatCoordinator:
         self._ensure_model_ready_callback = ensure_model_ready or self._ensure_model_ready
         self.memory_service = memory_service
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="CelsiusWebChat")
+        self._read_executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="CelsiusLocalRead"
+        )
         self._jobs: dict[str, ChatJob] = {}
         self._active_job_id = ""
         self._lock = threading.RLock()
         self._closed = False
-        if not 1 <= queue_limit <= 64 or not 1 <= queue_per_identity <= 64:
+        if any(
+            not 1 <= limit <= 64
+            for limit in (
+                queue_limit,
+                queue_per_identity,
+                read_queue_limit,
+                read_queue_per_identity,
+            )
+        ):
             raise ValueError("Os limites da fila devem estar entre 1 e 64.")
         self._queue_limit = queue_limit
         self._identity_limit = queue_per_identity
         self._pending = deque()
+        self._scheduler = QueueScheduler()
         self._draining = False
+        self._read_limit = read_queue_limit
+        self._read_identity_limit = read_queue_per_identity
+        self._read_pending = deque()
+        self._read_draining = False
 
     def submit(
         self,
@@ -258,6 +280,14 @@ class ChatCoordinator:
         if not self.settings.agent.enabled:
             mode = get_mode(None)
 
+        lane = (
+            "quick"
+            if quick is not None
+            else "read"
+            if plan.independent_read(mode.id, work_agents)
+            else "model"
+        )
+
         with self._lock:
             if self._closed:
                 raise ChatBusyError(
@@ -277,9 +307,13 @@ class ChatCoordinator:
                     "Esta conversa já tem um pedido pendente. Aguarde ou cancele antes de enviar outro."
                 )
             if quick is None:
-                queued = [job for job in pending if job.quick_reply is None]
+                queued = [job for job in pending if job.lane == lane]
                 identity_count = sum(job.principal.id == principal.id for job in queued)
-                if len(queued) >= self._queue_limit or identity_count >= self._identity_limit:
+                limit = self._read_limit if lane == "read" else self._queue_limit
+                identity_limit = (
+                    self._read_identity_limit if lane == "read" else self._identity_limit
+                )
+                if len(queued) >= limit or identity_count >= identity_limit:
                     raise ChatBusyError(
                         "Limite da fila atingido. Aguarde ou cancele um pedido pendente."
                     )
@@ -315,6 +349,7 @@ class ChatCoordinator:
                 agent_mode=mode.id,
                 work_agents=work_agents or [],
                 quick_reply=quick,
+                lane=lane,
                 intent=intent.kind,
                 source=(source or "web").strip().lower(),
                 metrics=metrics,
@@ -323,7 +358,7 @@ class ChatCoordinator:
                 principal_resolver=current_resolver(),
             )
             self._jobs[job.id] = job
-            if not active_running:
+            if lane == "model" and not active_running:
                 self._active_job_id = job.id
             self._prune_jobs()
             # Respostas rápidas terminam aqui mesmo; o canal precisa conhecer
@@ -342,27 +377,54 @@ class ChatCoordinator:
                 self._run(job, clean_message, history, stored_attachments, model_id)
             else:
                 job.status = "queued"
-                job.status_message = "Aguardando na fila de execução…"
+                job.status_message = (
+                    "Aguardando na fila de consultas locais…"
+                    if lane == "read"
+                    else "Aguardando na fila de execução…"
+                )
                 self.event_hub.publish(
                     "chat.status", {"job_id": job.id, "text": job.status_message}
                 )
                 job.future = Future()
-                self._pending.append((job, clean_message, history, stored_attachments, model_id))
-                if not self._draining:
-                    self._draining = True
-                    self._executor.submit(self._drain_queue)
+                entry = (job, clean_message, history, stored_attachments, model_id)
+                if lane == "read":
+                    self._read_pending.append(entry)
+                    if not self._read_draining:
+                        self._read_draining = True
+                        self._read_executor.submit(self._drain_queue, "read")
+                else:
+                    self._pending.append(entry)
+                    if not self._draining:
+                        self._draining = True
+                        self._executor.submit(self._drain_queue)
 
         return job.public_dict()
 
-    def _drain_queue(self):
+    def _drain_queue(self, lane: str = "model"):
         while True:
             with self._lock:
-                if not self._pending:
-                    self._draining = False
+                queue = self._read_pending if lane == "read" else self._pending
+                if not queue:
+                    if lane == "read":
+                        self._read_draining = False
+                    else:
+                        self._draining = False
                     return
-                job, *arguments = self._pending.popleft()
+                scheduled_at = time.perf_counter()
+                index = (
+                    self._scheduler.next_index([entry[0] for entry in queue])
+                    if lane == "model"
+                    else 0
+                )
+                job, *arguments = queue[index]
+                del queue[index]
                 if not job.future.set_running_or_notify_cancel():
                     continue
+                if lane == "model":
+                    self._scheduler.dispatched(job)
+                    job.metrics.phases["queue_schedule"] = (
+                        time.perf_counter() - scheduled_at
+                    ) * 1000
             try:
                 self._run(job, *arguments)
             except (ChatCancelled, OperationCancelled):
@@ -414,6 +476,9 @@ class ChatCoordinator:
             job.cancel_event.set()
             if job.future and job.future.cancel():
                 self._pending = deque(item for item in self._pending if item[0].id != job.id)
+                self._read_pending = deque(
+                    item for item in self._read_pending if item[0].id != job.id
+                )
                 self._finish_cancelled(job)
             else:
                 job.status = "cancelling"
@@ -470,6 +535,7 @@ class ChatCoordinator:
         with self._lock:
             self._closed = True
             self._pending.clear()
+            self._read_pending.clear()
             for job in self._jobs.values():
                 if job.status not in self._TERMINAL_STATUSES:
                     job.cancel_event.set()
@@ -478,6 +544,7 @@ class ChatCoordinator:
                         with bind_principal(job.principal):
                             self._finish_cancelled(job)
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._read_executor.shutdown(wait=False, cancel_futures=True)
 
     def _resolve_conversation(self, conversation_id: str) -> dict[str, Any]:
         if not conversation_id:
@@ -522,7 +589,8 @@ class ChatCoordinator:
     def _run_turn(self, job, message, history, attachments, model_id):
         with self._lock:
             if job.quick_reply is None:
-                self._active_job_id = job.id
+                if job.lane == "model":
+                    self._active_job_id = job.id
                 job.metrics.phases["queue_wait"] = (time.perf_counter() - job.enqueued_at) * 1000
             job.status = "running"
             job.started_at = _now_iso()
@@ -583,6 +651,10 @@ class ChatCoordinator:
                         job.agent_mode = resolve_mode(message, requested=job.agent_mode)
                 check_cancelled()
                 direct = plan.skips_model(job.agent_mode, job.work_agents)
+                if job.lane == "read" and not plan.independent_read(
+                    job.agent_mode, job.work_agents
+                ):
+                    raise PermissionError("A consulta deixou de ser uma leitura local permitida.")
                 if plan.path == "memory":
                     direct = (
                         direct
@@ -622,6 +694,7 @@ class ChatCoordinator:
                 "work_agents": job.work_agents,
                 "source": job.source,
                 "deadline": deadline,
+                "_local_read_only": job.lane == "read",
             }
             if job.access is not None:
                 # O histórico já foi filtrado das mensagens salvas marcadas.
@@ -648,6 +721,7 @@ class ChatCoordinator:
                     job.work_agents
                     and len(job.work_agents) >= 2
                     and not direct
+                    and not plan.general_answer
                     and not (is_local_memory_read(message) and not attachments)
                 ):
                     from ai.multi_agent import run_multi_agent_work
@@ -687,6 +761,9 @@ class ChatCoordinator:
             }
             if produced:
                 metadata["attachments"] = produced
+            incomplete = job.metrics.response_state in {"incomplete", "error", "no_visible_answer"}
+            if incomplete:
+                metadata["incomplete"] = True
             job.metrics.finish()
             metadata["timings"] = job.metrics.public_dict()
             assistant_message = self.conversations.add_message(
@@ -697,6 +774,7 @@ class ChatCoordinator:
             )
             if (
                 job.quick_reply is None
+                and not incomplete
                 and (
                     memory_learning_candidate(message)
                     if job.access is not None
@@ -708,17 +786,25 @@ class ChatCoordinator:
             job.metrics.finish()
             with self._lock:
                 job.access_sources = access_metadata(job.access).get("access_modules", [])
-                job.status = "completed"
+                job.status = (
+                    "failed"
+                    if job.metrics.response_state in {"error", "no_visible_answer"}
+                    else "completed"
+                )
+                if job.status == "failed":
+                    job.error = "O modelo não concluiu uma resposta válida."
                 job.completed_at = _now_iso()
                 job.response = response
             self.event_hub.publish(
-                "chat.completed",
+                "chat.failed" if job.status == "failed" else "chat.completed",
                 {
                     "job_id": job.id,
                     "conversation_id": job.conversation_id,
                     "message": assistant_message,
                     "text": response,
                     "attachments": produced,
+                    "incomplete": incomplete,
+                    "error": job.error,
                 },
             )
         except (ChatCancelled, OperationCancelled):

@@ -74,7 +74,7 @@ def is_follow_up(question: str) -> bool:
         return False
     return len(question) <= 350 and bool(
         re.search(
-            r"\b(?:ela|ele|elas|eles|isso|disso|nisso|esse|essa|esses|essas|aquilo|"
+            r"\b(?:ela|ele|elas|eles|dele|dela|deles|delas|isso|disso|nisso|esse|essa|esses|essas|aquilo|"
             r"quem [ao] (?:criou|inventou)|em que ano|estou falando|me refiro|quis dizer|"
             r"na verdade|continue|continuar|mais detalhes|um exemplo|outro exemplo|"
             r"pergunta anterior|primeira pergunta|assunto inicial|voltando)\b",

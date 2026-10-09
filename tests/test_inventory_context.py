@@ -166,9 +166,9 @@ class TestInventoryPromptRetrieval:
 
         def fake_loop(prompt, **_kwargs):
             captured.update(prompt)
-            return "Resposta", []
+            return "Resposta"
 
-        monkeypatch.setattr(ai.engine, "loop_react", fake_loop)
+        monkeypatch.setattr("ai.general_response.answer_general", fake_loop)
 
         result = ai.engine.gerar_resposta({"pergunta": "Explique energia solar"})
 

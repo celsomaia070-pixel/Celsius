@@ -51,6 +51,62 @@ def _coordinator(chat_settings, tmp_path, responder) -> ChatCoordinator:
     )
 
 
+@pytest.mark.parametrize(
+    "outcome,status,incomplete",
+    [
+        ("complete", "completed", False),
+        ("incomplete", "completed", True),
+        ("error", "failed", True),
+        ("no_visible_answer", "failed", True),
+    ],
+)
+def test_model_outcome_survives_job_and_history(
+    chat_settings, tmp_path, outcome, status, incomplete
+):
+    from core.turn_metrics import current_metrics
+
+    def response(_prompt, **kwargs):
+        current_metrics().response_state = outcome
+        return "Texto da resposta ou aviso de interrupção."
+
+    coordinator = _coordinator(chat_settings, tmp_path, response)
+    try:
+        job = coordinator.submit(message="Explique a representação binária")
+        final = _wait_for_terminal(coordinator, job["id"])
+        assert final["status"] == status
+        assert final["timings"]["response_state"] == outcome
+        saved = coordinator.get_conversation(job["conversation_id"])["messages"][-1]
+        assert bool(saved.get("metadata", {}).get("incomplete")) is incomplete
+    finally:
+        coordinator.shutdown()
+
+
+def test_general_question_does_not_start_team_just_because_work_is_enabled(
+    chat_settings, tmp_path, monkeypatch
+):
+    calls = []
+
+    def respond(prompt, **kwargs):
+        calls.append(prompt["pergunta"])
+        return "Resposta geral do modelo."
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Pergunta geral iniciou equipe sem necessidade")
+
+    monkeypatch.setattr("ai.multi_agent.run_multi_agent_work", forbidden)
+    coordinator = _coordinator(chat_settings, tmp_path, respond)
+    try:
+        job = coordinator.submit(
+            message="Explique energia solar",
+            work_mode=True,
+            work_agents=["executor", "pesquisador"],
+        )
+        assert _wait_for_terminal(coordinator, job["id"])["status"] == "completed"
+        assert calls == ["Explique energia solar"]
+    finally:
+        coordinator.shutdown()
+
+
 @pytest.mark.parametrize("text", ["quem é voce?", "TAREFA: olá me diga as suas capacidades"])
 def test_quick_other_conversation_during_inference_preserves_cancel(chat_settings, tmp_path, text):
     started = threading.Event()

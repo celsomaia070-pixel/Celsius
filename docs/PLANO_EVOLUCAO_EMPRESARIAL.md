@@ -4,7 +4,8 @@ Data da inspeção e revisão: 07/10/2026. Revisão 2: plano consolidado após c
 Estado: E0 e E1.1/E1.2/E1.3 validadas no escopo registrado; E1.4 tem preparação,
 verificação e recuperação implementadas em cópias isoladas. E1 continua em andamento:
 ativação/aceite na base real e limites de auditoria ainda pendentes. E2.1/E2.2 validadas no escopo
-incremental registrado; E2.3.1 validada em 09/10/2026. E2 continua em andamento e E3–E9 pendentes.
+incremental registrado; E2.3.1/E2.3.2/E2.3.3 validadas em 09/10/2026 no escopo descrito.
+E2 continua em andamento e E3–E9 pendentes.
 Registro atual: [progresso empresarial](enterprise-progress.md).
 
 ## O que mudou nesta revisão
@@ -215,7 +216,7 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | --- | --- | --- | --- |
 | E0 | Auditoria atual | Inventário, baseline reproduzível e protocolo de testes | Concluída no escopo local; modelo real pendente em E3 |
 | E1 | E0 mínimo | Histórico do estoque, backup, propriedade/ACL; depois migração e fechamento | E1.1–E1.3 validadas; E1.4 prepara/recupera cópias e mantém legado local; aceite/ativação reais e limites de auditoria pendentes |
-| E2 | E0; E1 nas fontes alteradas | Consultas independentes e cancelamento; depois partida/stream/refresh | E2.1/E2.2/E2.3.1 validadas no escopo registrado; espera do JEV, pedido breve e cache de memórias corrigidos; consultas locais independentes e prioridades pendentes |
+| E2 | E0; E1 nas fontes alteradas | Consultas independentes e cancelamento; depois partida/stream/refresh | E2.1–E2.3.3 validadas no escopo registrado; chamada geral única, leituras independentes e prioridade/espera justa implementadas; corpus detalhado medido, ainda com truncamento e geração lenta; filtros/paginação e concorrência Qt pendentes |
 | E3 | E0; instrumentação de E2 | Configuração efetiva e fallback; depois orçamento de contexto | Pendente |
 | E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Pendente |
 | E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | Pendente |
@@ -745,3 +746,75 @@ Primeiro pendente **E2.3.2: perguntas gerais e consultas locais independentes**,
 prioridades/espera justa e contexto/qualidade. Primeira conexão JEV indisponível continua ~2 s;
 modo breve automático de toda pergunta geral não foi implantado. E2 e ativação original continuam
 em andamento. Não repetir migração, snapshots ou aceites físicos sem nova razão.
+
+### Ponto de retomada E2.3.2 — 09/10/2026
+
+Fechada no escopo de perguntas gerais e listagens determinísticas independentes. Pergunta geral
+usa uma chamada com histórico elegível/orçamento existente, sem ReAct, seleção de ferramentas,
+embeddings ou especialistas. Anexos, fontes autorizadas e tarefas explícitas mantêm o caminho
+operacional. Raciocínio detalhado permanece; não foi ativado modo breve para qualquer pergunta.
+
+Leituras exatas usam um worker separado no coordenador web/canais compartilhados, limite 8/2 por
+identidade, cancelamento/encerramento e permissões revalidadas. Mesma conversa conserva ordem.
+Relatórios, escrita, web e memória não usam essa fila. Janela Qt usa a nova rota geral, mas continua
+com uma resposta ativa. Registro de métricas acrescenta preparação de resposta, leitura de módulo
+e identificação da fila; não registra documentos ou conteúdo sensível.
+
+**Validação final:** 2.614 testes aprovados, 3 pulados, 10 desmarcados; 393,95 s. Ruff check/format
+passou em 12 arquivos. 15 cenários TCP reais passaram no piloto privado com 94 fontes fixadas.
+Consulta real da agenda durante inferência concluiu em 206,47 ms sem chamar modelo; cancelamento
+posterior em 82,05 ms liberou o lock. São amostras, não percentis/SLA. Perguntas gerais tiveram
+tempos variáveis, inclusive explicação mais lenta; geração detalhada atingiu primeiro token em
+24,587 s, sem resposta visível antes da interrupção. Causa interna desse tempo ainda não separada.
+Ver evidências, tentativas reprovadas e limites em `enterprise-progress.md`.
+
+Piloto atual: `http://localhost:8792/app`, script `E232-general-20261009/serve.py`, status
+`server-status-e232.json`, encerramento `stop-server-e232`; modelo frio e canais externos
+desativados. Fontes `sources-verified.json`; consolidado local
+`data/enterprise_baselines/e232-responsiveness-acceptance-2026-10-09.json`. Original, dados,
+pareamento e rascunhos preservados. Sem novo commit/push; mudanças na instalação normal entram
+na próxima inicialização. Não repetir aceites físicos/migração sem mudança pertinente.
+
+**Primeiro pendente em E2:** prioridades/espera justa dentro da fila pesada e avaliação da
+latência/qualidade de perguntas detalhadas com corpus. Separar prefill, raciocínio, decodificação,
+cache e entrega em amostras frias/quentes; não trocar modelo/configuração global antes de medir.
+Depois: consultas com filtros/paginação e integração de concorrência na janela. E2 inteira,
+retenção e ativação original permanecem em andamento.
+
+### Ponto de retomada E2.3.3 — 09/10/2026
+
+Fechada a política de despacho da fila pesada: prioridade interativa, cota de duas perguntas
+antes de uma tarefa em espera, alternância entre identidades e antiguidade após 30 s. Mantidos
+limites por identidade, ordem da conversa, cancelamento, permissões e aprovações de escrita.
+Não há preempção do ativo ou inferência paralela. Pergunta geral não inicia equipe apenas
+porque o Work tem agentes selecionados. Leituras determinísticas seguem independentes.
+
+Preferências de estilo compactadas somente na rota geral, mantendo modo/nível, continuidade,
+exemplos e incerteza. `response_state` separa conclusão do fluxo, truncamento, erro e ausência
+de resposta visível; parciais marcadas no histórico e excluídas da extração de fatos. Conclusão
+do fluxo não certifica veracidade. Corpus sintético e benchmark opt-in versionados, sem exportar
+conteúdo sensível, respostas, credenciais ou documentos.
+
+Seis turnos reais por versão, Qwen3 8B/Vulkan/RX 7600, mesma configuração: mediana terminal
+91,402 -> 75,819 s; primeiro texto visível 51,331 -> 38,305 s; prefill 22,349 -> 14,771 s.
+Carga fria ~7,3 s nas duas versões. Nenhum modelo, dependência ou ajuste global alterado.
+Todas as checagens de presença de fatos passaram, mas uma resposta posterior ainda truncou,
+uma passagem de capacidade regrediu e correções chegaram a 112 s. São amostras com cache/
+saída variáveis, não percentis, SLA ou prova geral de qualidade. Ver detalhes e tentativas
+reprovadas em `enterprise-progress.md`; não tratar a coleta anterior encerrada com assertion
+ou suítes incompletas/com falha como aprovações.
+
+Validação final: **2.653 aprovados, 3 pulados, 10 lentos/integração excluídos**, 385,15 s de CLI;
+Ruff em 23 arquivos Python e 15 cenários TCP reais aprovados. 100 fontes fixadas na suíte;
+99 comuns no piloto, todos idênticos. Piloto privado `http://localhost:8792/app`,
+`E233-priorities-20261009/serve_final.py`, status `server-status-e233-final.json`,
+marcador `stop-server-e233-final`. Modelo descarregado/canais externos desativados. Consolidado
+`data/enterprise_baselines/e233-responsiveness-acceptance-2026-10-09.json`. E2.3.2/E2.3.3
+compõem o checkpoint solicitado; dados, modelos, pareamento e 37 rascunhos preservados.
+Instalação normal receberá o código na próxima inicialização, sem substituição de dados.
+
+**Primeiro pendente: E3.1 — backend/memória e orçamento/prázo de respostas detalhadas**, em
+apoio a E2. Medir contexto/batch/VRAM e respostas completas antes de propor ajustes; avaliação
+humana com corpus maior, sem impor modo breve ou configurações globais silenciosas. Depois,
+continuar E2 com filtros/paginação e concorrência na Qt. E2 inteira, ativação original e retenção
+continuam em andamento. Não repetir migração, snapshots ou aceites físicos sem motivo novo.

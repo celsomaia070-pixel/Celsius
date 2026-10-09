@@ -124,6 +124,7 @@ def test_real_chat_pipeline_delivers_recent_and_older_public_context(tmp_path, m
             return "simples"
 
     monkeypatch.setattr(react, "get_multi_model_manager", lambda: FakeManager())
+    monkeypatch.setattr("ai.general_response.get_multi_model_manager", lambda: FakeManager())
     conversations = ConversationManager(tmp_path / "conversations")
     conversation = conversations.create()
     scope = "owner:" + conversation["id"]

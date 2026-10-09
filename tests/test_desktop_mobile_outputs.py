@@ -219,7 +219,9 @@ def test_runtime_attachment_is_unavailable_after_detaching_sink(native_settings,
         runtime.attachment(own.id)
 
 
-def test_native_chat_keeps_task_prose_and_adds_registered_download(qapp, native_settings, tmp_path):
+def test_native_chat_keeps_task_prose_and_adds_registered_download(
+    qtbot, native_settings, tmp_path, monkeypatch
+):
     from PySide6.QtCore import QUrl
     from ui.chat.chat_view import ModernChatView
     from workers.report_open_worker import ReportOpenWorker
@@ -230,7 +232,10 @@ def test_native_chat_keeps_task_prose_and_adds_registered_download(qapp, native_
     own = delivery.get_store().register(path)
     delivery.remember([own.public_dict()])
     link = "/api/v1/chat/attachments/" + own.id
+    # Entrega e clique devem ser testados sem manter efeitos visuais pendentes entre testes.
+    monkeypatch.setattr("ui.animations.fade_in", lambda *_args, **_kwargs: None)
     view = ModernChatView()
+    qtbot.addWidget(view)
     bubble = view.start_streaming()
     view.append_streaming("Texto da tarefa.")
     shown = view.finish_streaming(

@@ -636,9 +636,9 @@ class TestEngineConversationHistory:
             should_cancel=None,
         ):
             captured["history"] = history
-            return "Seu nome e Celso.", []
+            return "Seu nome e Celso."
 
-        monkeypatch.setattr(engine, "loop_react", fake_loop_react)
+        monkeypatch.setattr("ai.general_response.answer_general", fake_loop_react)
 
         resposta = engine.gerar_resposta(
             {

@@ -219,3 +219,61 @@ def test_dispatch_failure_or_cancellation_keeps_owner_and_queue(tmp_path, monkey
     finally:
         release.set()
         coordinator.shutdown()
+
+
+def test_priority_dispatch_keeps_one_active_job_and_task_quota(tmp_path):
+    respond, entered, release, calls = blocking()
+    coordinator = make_queue(tmp_path, respond)
+    requests = [
+        ("active", "TAREFA: Planeje uma aula sobre energia"),
+        ("task", "TAREFA: Planeje uma aula sobre calor"),
+        ("b", "Explique energia solar"),
+        ("c", "Explique energia eólica"),
+        ("d", "Explique energia hidráulica"),
+    ]
+    queued = []
+    try:
+        for owner, message in requests:
+            with bind_principal(Principal(owner, "user")):
+                queued.append(coordinator.submit(message=message))
+            if owner == "active":
+                assert entered.wait(2)
+        assert calls == [requests[0][1]]
+        assert [entry["priority"] for entry in queued] == [
+            "task",
+            "task",
+            "interactive",
+            "interactive",
+            "interactive",
+        ]
+        release.set()
+        for (owner, _), entry in zip(requests, queued, strict=True):
+            with bind_principal(Principal(owner, "user")):
+                assert wait(coordinator, entry)["status"] == "completed"
+        assert calls == [requests[i][1] for i in (0, 2, 3, 1, 4)]
+        with bind_principal(Principal("b", "user")):
+            assert (
+                coordinator.get_job(queued[2]["id"])["timings"]["phases_ms"]["queue_schedule"] >= 0
+            )
+    finally:
+        release.set()
+        coordinator.shutdown()
+
+
+def test_cancel_priority_job_removes_it_without_consuming_quota(tmp_path):
+    respond, entered, release, calls = blocking()
+    coordinator = make_queue(tmp_path, respond)
+    try:
+        coordinator.submit(message="TAREFA: Planeje uma aula")
+        assert entered.wait(2)
+        with bind_principal(Principal("cancelled", "user")):
+            queued = coordinator.submit(message="Explique energia solar")
+            assert coordinator.cancel(queued["id"])["status"] == "cancelled"
+        with bind_principal(Principal("survivor", "user")):
+            survivor = coordinator.submit(message="Explique energia eólica")
+            release.set()
+            assert wait(coordinator, survivor)["status"] == "completed"
+        assert calls == ["TAREFA: Planeje uma aula", "Explique energia eólica"]
+    finally:
+        release.set()
+        coordinator.shutdown()

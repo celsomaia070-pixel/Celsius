@@ -11,6 +11,7 @@ _current = ContextVar("celsius_turn_metrics", default=None)
 _PHASES = {
     "lock_wait",
     "queue_wait",
+    "queue_schedule",
     "routing",
     "module_access",
     "conversation_context",
@@ -27,6 +28,8 @@ _PHASES = {
     "model_load",
     "model_inference",
     "tool_selection",
+    "response_prepare",
+    "module_read",
     "web",
     "browser_open",
 }
@@ -40,6 +43,7 @@ class TurnMetrics:
     first_visible_token_ms: float | None = None
     total_ms: float | None = None
     model_state: str = "not_used"
+    response_state: str = "not_evaluated"
 
     def first_token(self):
         if self.first_token_ms is None:
@@ -60,6 +64,7 @@ class TurnMetrics:
             "first_visible_token_ms": self.first_visible_token_ms,
             "total_ms": self.total_ms,
             "model_state": self.model_state,
+            "response_state": self.response_state,
         }
 
 

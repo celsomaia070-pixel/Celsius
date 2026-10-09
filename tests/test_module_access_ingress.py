@@ -569,9 +569,9 @@ def test_common_engine_passes_general_question_to_model_loop_with_minimal_contex
         received.append(prompt)
         assert not module_context_allowed("memory")
         assert not module_context_allowed("knowledge")
-        return "Explicação pelo modelo de teste", []
+        return "Explicação pelo modelo de teste"
 
-    monkeypatch.setattr(engine, "loop_react", loop)
+    monkeypatch.setattr("ai.general_response.answer_general", loop)
     result = engine.gerar_resposta(
         {
             "pergunta": "Explique energia solar",

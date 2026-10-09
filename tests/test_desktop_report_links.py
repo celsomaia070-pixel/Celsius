@@ -99,10 +99,15 @@ def test_worker_revalidates_permissions_after_submission(report, qapp):
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-def test_chat_bubbles_forward_report_clicks_without_automatic_navigation(qapp, streaming):
+def test_chat_bubbles_forward_report_clicks_without_automatic_navigation(
+    qtbot, monkeypatch, streaming
+):
     from ui.chat.chat_view import ModernChatView
 
+    # O contrato de links não depende de animações que sobrevivam ao widget de teste.
+    monkeypatch.setattr("ui.animations.fade_in", lambda *_args, **_kwargs: None)
     view = ModernChatView()
+    qtbot.addWidget(view)
     bubble = view.start_streaming() if streaming else view.add_assistant_message("Relatório")
     requests = []
     view.report_open_requested.connect(requests.append)
@@ -111,3 +116,4 @@ def test_chat_bubbles_forward_report_clicks_without_automatic_navigation(qapp, s
     bubble.content_label.anchorClicked.emit(QUrl("/api/v1/reports/abcd1234/download"))
     bubble.content_label.anchorClicked.emit(QUrl("file:///C:/Windows/system.ini"))
     assert requests == ["/api/v1/reports/abcd1234/download"]
+    bubble.finish_streaming()

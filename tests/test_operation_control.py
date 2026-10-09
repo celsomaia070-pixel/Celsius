@@ -141,8 +141,10 @@ def test_timings_contain_only_numbers_and_known_labels():
         "first_visible_token_ms",
         "total_ms",
         "model_state",
+        "response_state",
     }
     assert timings.public_dict()["model_state"] == "not_used"
+    assert timings.public_dict()["response_state"] == "not_evaluated"
 
 
 @pytest.mark.parametrize(
