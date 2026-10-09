@@ -3,17 +3,19 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import tempfile
 import threading
 import unicodedata
+from contextvars import copy_context
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from core.embeddings import create_sentence_transformer
 from core.json_persistence import locked_path
+from core.module_tool_access import protect_service, protect_source
 from core.settings import get_settings
 from core.sqlite_store import (
     connect,
@@ -89,7 +91,7 @@ def _explicit_memory_recall(query: str) -> bool:
 
 
 def _is_near_duplicate(text: str, existing: list[str]) -> bool:
-    """True when most of *text*'s terms already appear in one stored memory."""
+    """Verdadeiro quando a maioria dos termos do texto já está numa memória."""
     terms = _search_terms(text)
     if not terms:
         return False
@@ -104,6 +106,7 @@ def _is_near_duplicate(text: str, existing: list[str]) -> bool:
     return False
 
 
+@protect_service("memory")
 class MemoryService:
     def __init__(self, settings=None):
         self.settings = settings or get_settings()
@@ -114,9 +117,8 @@ class MemoryService:
         self._texts: list[str] = []
         self._term_index: dict[str, set[int]] = {}
         self._lock = threading.RLock()
-        # SQLite writes normally land in the WAL file. Watching only the main
-        # database misses concurrent writes from the web or desktop process.
-        self._file_signature: tuple[int, int, int, int] | None = None
+        # Metadados do arquivo podem coincidir entre commits; a revisão é transacional.
+        self._file_signature: tuple[int, int] | None = None
         self._load_error: Exception | None = None
         self._load()
 
@@ -141,6 +143,7 @@ class MemoryService:
             self._memories = []
             with connect(self._db_path) as conn:
                 init_schema(conn)
+                conn.execute("BEGIN IMMEDIATE")
                 migrate_memories_json(self.settings.memorias_file, conn)
                 for row in conn.execute(
                     "SELECT texto, data, origem, conversation_id FROM memories ORDER BY id"
@@ -153,8 +156,8 @@ class MemoryService:
                             "conversation_id": row["conversation_id"] or "",
                         }
                     )
+                self._file_signature = self._db_path.stat().st_ino, self._revision(conn)
             self._rebuild_search_index()
-            self._file_signature = self._signature()
         except Exception as error:
             logger.warning("Erro ao ler memorias em %s: %s", self.settings.memorias_file, error)
             self._memories = []
@@ -171,9 +174,9 @@ class MemoryService:
 
             texts = self._texts
 
-            # Embeddings are optional and loaded only when a recall-style query
-            # needs semantic fallback. Ordinary chat must not initialize a large
-            # embedding model merely because memories exist.
+            # Embeddings são opcionais e só carregam quando uma busca de lembrança
+            # precisa de ajuda por significado. O chat comum não deve iniciar um
+            # modelo grande só porque existem memórias.
             if cached_embeddings is not None and len(cached_embeddings) == len(texts):
                 for texto, vetor in zip(texts, cached_embeddings, strict=True):
                     self._embeddings_cache[texto] = vetor
@@ -190,24 +193,27 @@ class MemoryService:
             for term in _search_terms(text):
                 self._term_index.setdefault(term, set()).add(index)
 
-    def _signature(self) -> tuple[int, int, int, int] | None:
-        try:
-            stat = self._db_path.stat()
-        except FileNotFoundError:
+    @staticmethod
+    def _revision(conn: sqlite3.Connection) -> int:
+        return int(
+            conn.execute("SELECT value FROM memory_meta WHERE key = 'revision'").fetchone()[0]
+        )
+
+    def _signature(self) -> tuple[int, int] | None:
+        if not self._db_path.exists():
             return None
-        wal_path = Path(f"{self._db_path}-wal")
-        try:
-            wal_stat = wal_path.stat()
-            wal_mtime, wal_size = wal_stat.st_mtime_ns, wal_stat.st_size
-        except FileNotFoundError:
-            wal_mtime, wal_size = 0, 0
-        return stat.st_mtime_ns, stat.st_size, wal_mtime, wal_size
+        with connect(self._db_path) as conn:
+            try:
+                return self._db_path.stat().st_ino, self._revision(conn)
+            except sqlite3.OperationalError:
+                # Uma cópia restaurada de esquema antigo será migrada na próxima leitura.
+                return None
 
     def _refresh_if_changed(self) -> None:
-        if self._signature() == self._file_signature:
+        if self._load_error is None and self._signature() == self._file_signature:
             return
         with locked_path(self._db_path):
-            if self._signature() != self._file_signature:
+            if self._load_error is not None or self._signature() != self._file_signature:
                 self._load_unlocked()
 
     def _persist_embeddings(self) -> None:
@@ -286,8 +292,8 @@ class MemoryService:
             lexical_matches.sort(reverse=True)
             return [item[2] for item in lexical_matches[: self.settings.top_memories]]
 
-        # Semantic retrieval is intentionally reserved for explicit recall. This
-        # avoids encoding every unrelated chat message on CPU.
+        # A busca por significado é reservada para lembrança explícita. Isso
+        # evita codificar toda mensagem sem relação na CPU.
         if not _explicit_memory_recall(query):
             return []
 
@@ -335,7 +341,7 @@ class MemoryService:
         origem: str = ORIGEM_USUARIO,
         conversation_id: str = "",
     ) -> dict | None:
-        """Save a memory only when it is not a near-duplicate of an existing one."""
+        """Salva a memória só quando não for quase igual a uma já guardada."""
         texto = str(texto or "").strip()
         if not texto:
             return None
@@ -362,7 +368,7 @@ class MemoryService:
             return memoria
 
     def search_multi(self, queries: list[str]) -> list[str]:
-        """Search several conversation turns, merging and de-duplicating results."""
+        """Busca em vários turnos, juntando e tirando resultados repetidos."""
         results: list[str] = []
         seen: set[str] = set()
         for query in queries:
@@ -377,24 +383,31 @@ class MemoryService:
             raise RuntimeError(
                 "As memorias nao foram salvas porque o arquivo existente esta invalido."
             ) from self._load_error
-        with connect(self._db_path) as conn:
-            init_schema(conn)
-            conn.execute("DELETE FROM memories")
-            conn.executemany(
-                "INSERT INTO memories (texto, data, origem, conversation_id) VALUES (?, ?, ?, ?)",
-                [
-                    (
-                        memory.get("texto", "") if isinstance(memory, dict) else str(memory),
-                        memory.get("data", "") if isinstance(memory, dict) else "",
-                        memory.get("origem", ORIGEM_USUARIO)
-                        if isinstance(memory, dict)
-                        else ORIGEM_USUARIO,
-                        memory.get("conversation_id", "") if isinstance(memory, dict) else "",
-                    )
-                    for memory in self._memories
-                ],
-            )
-        self._file_signature = self._signature()
+        try:
+            with connect(self._db_path) as conn:
+                init_schema(conn)
+                conn.execute("DELETE FROM memories")
+                conn.executemany(
+                    "INSERT INTO memories (texto, data, origem, conversation_id) VALUES (?, ?, ?, ?)",
+                    [
+                        (
+                            memory.get("texto", "") if isinstance(memory, dict) else str(memory),
+                            memory.get("data", "") if isinstance(memory, dict) else "",
+                            memory.get("origem", ORIGEM_USUARIO)
+                            if isinstance(memory, dict)
+                            else ORIGEM_USUARIO,
+                            memory.get("conversation_id", "") if isinstance(memory, dict) else "",
+                        )
+                        for memory in self._memories
+                    ],
+                )
+                saved_signature = self._db_path.stat().st_ino, self._revision(conn)
+        except BaseException:
+            # Um rollback do banco também invalida a alteração antecipada em memória.
+            self._file_signature = None
+            self._load_unlocked()
+            raise
+        self._file_signature = saved_signature
         self._persist_embeddings()
 
     def clear(self) -> None:
@@ -406,11 +419,11 @@ class MemoryService:
             self._save_unlocked()
 
     def delete_for_conversation(self, conversation_id: str) -> int:
-        """Remove auto-extracted memories tied to a deleted conversation.
+        """Remove memórias automáticas ligadas a uma conversa apagada.
 
-        Only memories with ``origem=conversa`` and the matching
-        ``conversation_id`` are removed.  User memories are never touched.
-        Returns how many memories were removed.
+        Só remove memórias com ``origem=conversa`` e o mesmo
+        ``conversation_id``. Memórias do usuário nunca são tocadas.
+        Retorna quantas memórias foram removidas.
         """
         if not conversation_id:
             return 0
@@ -434,7 +447,7 @@ class MemoryService:
             return removed
 
     def get_user_memories(self) -> list[dict]:
-        """Only the memories the user added manually (never auto-extracted)."""
+        """Só as memórias que o usuário adicionou à mão (nunca as automáticas)."""
         with self._lock:
             self._refresh_if_changed()
             return [
@@ -444,7 +457,7 @@ class MemoryService:
             ]
 
     def get_conversation_memories(self, conversation_id: str) -> list[str]:
-        """Texts auto-extracted from a specific conversation."""
+        """Textos extraídos de forma automática de uma conversa específica."""
         if not conversation_id:
             return []
         with self._lock:
@@ -496,10 +509,11 @@ class MemoryService:
             self._save_unlocked()
 
 
-# Global instance for backward compatibility
+# Instância global para compatibilidade com código antigo
 _memory_service: MemoryService | None = None
 
 
+@protect_source("memory")
 def get_memory_service() -> MemoryService:
     global _memory_service
     if _memory_service is None:
@@ -507,7 +521,7 @@ def get_memory_service() -> MemoryService:
     return _memory_service
 
 
-# Backward compatibility functions
+# Funções para compatibilidade com código antigo
 def carregar_memorias() -> list[dict]:
     return get_memory_service().get_all()
 
@@ -601,12 +615,12 @@ def remember_from_turn(
     max_facts: int = 5,
     conversation_id: str = "",
 ) -> int:
-    """Extract and persist durable user facts after a finished chat turn.
+    """Extrai e guarda fatos duráveis do usuário após um turno de chat.
 
-    Runs the LLM once (blocking) and stores only new, non-duplicate memories.
-    Memories are tagged as ``conversa`` and linked to *conversation_id* so they
-    can be removed when that conversation is deleted.
-    Returns how many memories were actually added.
+    Roda o modelo uma vez (bloqueando) e guarda só memórias novas, sem repetidas.
+    As memórias recebem a marca ``conversa`` e o *conversation_id* para serem
+    removidas quando essa conversa for apagada.
+    Retorna quantas memórias foram adicionadas de fato.
     """
     settings = get_settings()
 
@@ -663,13 +677,13 @@ def remember_from_turn(
 
 
 def extract_and_store_async(messages: list[dict], *, conversation_id: str = "") -> None:
-    """Start a background thread that learns durable facts from a chat turn."""
+    """Inicia uma thread de fundo que aprende fatos duráveis do turno de chat."""
     settings = get_settings()
     memory_settings = getattr(settings, "memory", None)
     max_facts = getattr(memory_settings, "extraction_max_facts", 5)
     thread = threading.Thread(
-        target=remember_from_turn,
-        args=(messages,),
+        target=copy_context().run,
+        args=(remember_from_turn, messages),
         kwargs={
             "max_facts": max_facts,
             "conversation_id": conversation_id,
@@ -685,11 +699,11 @@ def memory_query_context(
     *,
     extra_queries: list[str] | None = None,
 ) -> list[str]:
-    """Turn the most recent user messages into a ranked memory search query set.
+    """Transforma mensagens recentes do usuário em buscas de memória ordenadas.
 
-    Real chat rarely repeats stored vocabulary, so a single query can miss the
-    relevant facts. Building one query per recent turn (oldest first) lets the
-    lexical index match each topic the user has been talking about.
+    No chat real quase não se repete o vocabulário guardado, então uma busca
+    única pode perder os fatos importantes. Criar uma busca por turno recente
+    (do mais antigo ao mais novo) ajuda o índice a achar cada assunto.
     """
     queries = [str(text).strip() for text in (extra_queries or []) if str(text).strip()]
     for text in user_messages[-8:]:

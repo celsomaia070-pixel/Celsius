@@ -142,8 +142,10 @@ tarefas complexas não são apresentados como medidos.
 ## Preservação e limites restantes
 
 O diff inicial foi preservado em `data/logs/agent-performance-before.patch`.
-As mudanças anteriores em `core/app_context.py`, `core/settings.py` e `analyze.py`
-foram mantidas. As sobreposições em motor, ReAct, filtros, embeddings e testes
+As mudanças anteriores em `core/app_context.py` e `core/settings.py`
+foram mantidas; `analyze.py`, usado só nesta medição, saiu da raiz na limpeza
+descrita em [PROJECT_CLEANUP](PROJECT_CLEANUP.md) e continua recuperável pelo
+Git. As sobreposições em motor, ReAct, filtros, embeddings e testes
 foram integradas; o carregamento estritamente local de embeddings foi preservado.
 Não houve commit, push ou reinicialização do serviço em uso.
 

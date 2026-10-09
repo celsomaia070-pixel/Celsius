@@ -1,7 +1,7 @@
-"""Sub-agent system with embedding-based classification.
+"""Sistema de subagentes com classificação por embeddings.
 
-Uses SentenceTransformer for semantic matching between user queries
-and agent capabilities, replacing brittle keyword matching.
+Usa SentenceTransformer para comparar o pedido do usuário
+com as capacidades dos agentes, no lugar da busca frágil por palavra-chave.
 """
 
 import logging
@@ -104,7 +104,7 @@ REGISTRO_AGENTES = [
     ),
 ]
 
-# Keyword fallback for when embedding model is unavailable
+# Palavras-chave de reserva quando o modelo de embeddings não está disponível
 _KEYWORD_MAP = {
     "rag_agent": [
         "indexar",
@@ -124,13 +124,13 @@ _KEYWORD_MAP = {
     "memory_agent": ["lembrar", "memoria", "salvar fato", "buscar fato", "lembrar de"],
 }
 
-# Singleton for embedding model
+# Instância única do modelo de embeddings
 _embedding_model: "SentenceTransformer | None" = None
 _embeddings_computed = False
 
 
 def _get_embedding_model() -> "SentenceTransformer | None":
-    """Lazy load SentenceTransformer model."""
+    """Carrega o modelo SentenceTransformer só quando precisar."""
     global _embedding_model
     if _embedding_model is None:
         try:
@@ -146,12 +146,12 @@ def _get_embedding_model() -> "SentenceTransformer | None":
 
 
 def preload_embedding_model() -> None:
-    """Pre-load embedding model on main thread to avoid GC crash in worker threads."""
+    """Pré-carrega o modelo na thread principal para evitar falha nas threads."""
     _get_embedding_model()
 
 
 def _compute_agent_embeddings() -> None:
-    """Pre-compute embeddings for all agent descriptions."""
+    """Calcula antes os embeddings das descrições dos agentes."""
     global _embeddings_computed
     if _embeddings_computed:
         return
@@ -171,7 +171,7 @@ def _compute_agent_embeddings() -> None:
 
 
 def _classify_by_embedding(pergunta: str) -> SubAgent | None:
-    """Classify user query using embedding similarity."""
+    """Classifica o pedido do usuário pela similaridade dos embeddings."""
     model = _get_embedding_model()
     if model is None or not _embeddings_computed:
         return None
@@ -183,7 +183,7 @@ def _classify_by_embedding(pergunta: str) -> SubAgent | None:
         from core.operation_control import check_control
 
         check_control()
-        # Normalize for cosine similarity
+        # Normaliza para calcular a similaridade de cosseno
         norm = np.linalg.norm(query_embedding)
         if norm == 0:
             return None
@@ -209,7 +209,7 @@ def _classify_by_embedding(pergunta: str) -> SubAgent | None:
             elif score > second_score:
                 second_score = score
 
-        # Threshold: require minimum similarity (cosine similarity is 0-1 for normalized vectors)
+        # Limite: exige similaridade mínima (cosseno vai de 0 a 1 se normalizado)
         if best_score >= 0.4 and best_score - second_score >= 0.08 and best_agent:
             return best_agent
         return None
@@ -219,7 +219,7 @@ def _classify_by_embedding(pergunta: str) -> SubAgent | None:
 
 
 def _classify_by_keywords(pergunta: str) -> SubAgent | None:
-    """Fallback classification using keyword matching."""
+    """Classificação de reserva usando palavras-chave."""
     import re
 
     from core.message_intent import normalize_text
@@ -238,9 +238,9 @@ def _classify_by_keywords(pergunta: str) -> SubAgent | None:
 
 
 def classificar_tarefa(pergunta: str, *, semantic: bool = True) -> SubAgent | None:
-    """Classify user query to select the best sub-agent.
+    """Classifica o pedido para escolher o melhor subagente.
 
-    Uses cheap keywords first; uncertain semantics keep the general agent.
+    Usa primeiro palavras-chave baratas; se o sentido for incerto, mantém o geral.
     """
     if not pergunta or len(pergunta.strip()) < 3:
         return None
@@ -264,12 +264,12 @@ def classificar_tarefa(pergunta: str, *, semantic: bool = True) -> SubAgent | No
     if result:
         return result
 
-    # Fallback to keywords
+    # Volta para as palavras-chave
     return _classify_by_keywords(pergunta)
 
 
 def obter_prompt_agente(agente: SubAgent | None) -> str:
-    """Get the system prompt addition for a sub-agent."""
+    """Devolve o trecho extra de system prompt do subagente."""
     if agente is None:
         return ""
     return agente.system_prompt_extra

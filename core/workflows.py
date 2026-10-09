@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 import threading
+import uuid
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from core.business_records import BusinessRecord, BusinessRecordService, get_business_record_service
+from core.module_tool_access import report_sources, require_sources
 from core.modules import MODULE_CASES_DEADLINES, MODULE_QUOTES, MODULE_REPORTS
 from core.settings import get_settings
 from processors.report import GeradorRelatorio
@@ -31,24 +33,33 @@ class BusinessWorkflowService:
         reports_dir: Path | None = None,
     ):
         use_global_services = settings is None
+        self._use_global_services = use_global_services
         self.settings = settings or get_settings()
         self.record_service = record_service or (
             get_business_record_service()
             if use_global_services
             else BusinessRecordService(settings=self.settings)
         )
-        if operations_service is None and use_global_services:
-            from core.operations import get_operations_service
-
-            operations_service = get_operations_service()
-        if relationship_service is None and use_global_services:
-            from core.relationships import get_relationship_service
-
-            relationship_service = get_relationship_service()
-        self.operations_service = operations_service
-        self.relationship_service = relationship_service
+        self._operations_service = operations_service
+        self._relationship_service = relationship_service
         self.event_hub = event_hub
         self.reports_dir = Path(reports_dir or self.settings.data_dir / "reports").resolve()
+
+    @property
+    def operations_service(self):
+        if self._operations_service is None and self._use_global_services:
+            from core.operations import get_operations_service
+
+            self._operations_service = get_operations_service()
+        return self._operations_service
+
+    @property
+    def relationship_service(self):
+        if self._relationship_service is None and self._use_global_services:
+            from core.relationships import get_relationship_service
+
+            self._relationship_service = get_relationship_service()
+        return self._relationship_service
 
     def list_quotes(self, search: str = "") -> list[dict[str, Any]]:
         return [
@@ -138,9 +149,14 @@ class BusinessWorkflowService:
         if output_format not in {"pdf", "docx", "xlsx", "md"}:
             raise WorkflowError("Formato de relatorio invalido.")
 
+        from core.resource_access import require_module
+
+        # Recusar antes de consultar a fonte ou exportar, evitando arquivos sem permissão.
+        require_module("reports", "write")
         content, indicator = self._report_content(source, values.get("observacoes", ""))
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        filename = f"{self._slug(title)}-{stamp}.{output_format}"
+        # Pedidos simultâneos com o mesmo título devem preservar os dois arquivos.
+        filename = f"{self._slug(title)}-{stamp}-{uuid.uuid4().hex}.{output_format}"
         self.reports_dir.mkdir(parents=True, exist_ok=True)
         target = (self.reports_dir / filename).resolve()
         metadata = {
@@ -174,8 +190,12 @@ class BusinessWorkflowService:
                 "arquivo": str(target),
             }
         )
-        record = self.record_service.save_record(MODULE_REPORTS, title, fields)
+        record = self.record_service.save_generated_report(title, fields)
+        from core.module_access_context import remember_output
+
+        remember_output(target)
         item = self._report_item(record)
+        item["file_path"] = str(target)
         self._publish("reports.changed", "created", item)
         return item
 
@@ -225,7 +245,10 @@ class BusinessWorkflowService:
         return "\n".join(lines)
 
     def _report_content(self, source: str, notes: Any) -> tuple[str, str]:
-        key = source.casefold()
+        require_sources(*report_sources(source))
+        from core.message_intent import normalize_text
+
+        key = normalize_text(source)
         sections: list[str] = []
         indicator = "Resumo operacional local"
         if "estoque" in key or "execut" in key or "operacional" in key:

@@ -18,6 +18,8 @@ class _FakeRuntime:
         self.closed = False
         self.command = lambda *_: None
         self.voice = lambda *_: None
+        self.attachment = lambda *_: None
+        self.start_args = {}
 
     def attach(self, server):
         self.attached = server
@@ -35,7 +37,12 @@ def fake_runtime(monkeypatch):
     monkeypatch.setattr(app_context, "get_container", lambda: None)
     monkeypatch.setattr(app_context, "reset_container", lambda: None)
     monkeypatch.setattr(app_context, "shutdown_telemetry", lambda: None)
-    monkeypatch.setattr(app_context, "start_for_settings", lambda *a, **k: (_FakeServer(), None))
+
+    def start(*_args, **kwargs):
+        runtime.start_args = kwargs
+        return _FakeServer(), None
+
+    monkeypatch.setattr(app_context, "start_for_settings", start)
     monkeypatch.setattr(app_context, "get_mobile_runtime", lambda: runtime)
     return runtime
 
@@ -74,6 +81,62 @@ def test_start_success_and_clean_shutdown(monkeypatch, settings, fake_runtime):
     assert context.web_api_server.stopped is True
 
 
+def test_cancellation_between_steps_stops_boot_and_cleans_once(monkeypatch, settings, fake_runtime):
+    import threading
+
+    from core.operation_control import bind_control
+
+    cancellation = threading.Event()
+    context = _successful_context(monkeypatch, settings)
+    monkeypatch.setattr(context, "_log_hardware", lambda *_: cancellation.set())
+    monkeypatch.setattr(context, "_prepare_model", lambda *_: pytest.fail("carga após cancelar"))
+    cleaned = []
+    monkeypatch.setattr(context, "_backup_databases", lambda: cleaned.append(True))
+    with bind_control(cancellation.is_set):
+        assert not context.start()
+    assert not context._started
+    assert context.failure_message == "Preparação cancelada."
+    context.shutdown()
+    assert cleaned == [True]
+
+
+def test_optional_models_are_lazy_even_when_features_enabled(monkeypatch, settings, fake_runtime):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        app_context,
+        "get_feature_flags",
+        lambda: SimpleNamespace(multi_agent=True, voice_input=True),
+    )
+    context = _successful_context(monkeypatch, settings)
+    monkeypatch.setattr(context, "_preload_embeddings", lambda *_: pytest.fail("embeddings eager"))
+    monkeypatch.setattr(context, "_preload_whisper", lambda *_: pytest.fail("Whisper eager"))
+    assert context.start()
+
+
+def test_optional_preloading_can_be_requested_explicitly(monkeypatch, settings, fake_runtime):
+    context = _successful_context(monkeypatch, settings)
+    context.preload_optional = True
+    calls = []
+    monkeypatch.setattr(context, "_preload_embeddings", lambda *_: calls.append("embeddings"))
+    monkeypatch.setattr(context, "_preload_whisper", lambda *_: calls.append("voice"))
+    assert context.start()
+    assert calls == ["embeddings", "voice"]
+
+
+def test_logging_does_not_import_optional_inference_libraries(monkeypatch, settings, fake_runtime):
+    import builtins
+
+    original = builtins.__import__
+
+    def guarded(name, *args, **kwargs):
+        assert name.split(".")[0] not in {"edge_tts", "sentence_transformers", "transformers"}
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded)
+    CelsiusAppContext(settings=settings)._bootstrap_logging(settings)
+
+
 def test_refusing_model_download_fails_without_starting(monkeypatch, settings):
     def _prepare_model(self, _settings):
         self.failure_message = "download recusado"
@@ -107,6 +170,7 @@ def test_start_mobile_attaches_server_and_rotates_token(monkeypatch, settings, f
 
     assert context.start() is True
     assert fake_runtime.attached is not None
+    assert fake_runtime.start_args["attachment_callback"] is fake_runtime.attachment
     assert settings.mobile.pairing_token
     assert settings.mobile.pairing_token_issued_at
 

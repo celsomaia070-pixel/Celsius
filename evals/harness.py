@@ -274,17 +274,14 @@ def run_llm_backed_metrics(
     test_cases = list(dict.fromkeys(error_cases + loop_cases + multi_step_cases))[:max_cases]
 
     if not test_cases:
-        return dict.fromkeys(LLM_BACKED_METRICS, 0.0)
+        return dict.fromkeys(LLM_BACKED_METRICS)
 
     # Placeholder until a real model server is available in the test harness.
     # The loop instrumentation (LoopDetector, reflection, early stop) is in place
     # and will produce these numbers when driven by a live model.
     return {
-        "tool_error_recovery_rate": 0.0,
-        "loop_exhaustion_rate": 0.0,
-        "task_success_rate": 0.0,
-        "reflection_triggered_rate": 0.0,
-        "llm_backed_cases": len(test_cases),
+        **dict.fromkeys(LLM_BACKED_METRICS),
+        "llm_backed_cases": 0,
     }
 
 
@@ -299,13 +296,14 @@ def run(
     cases: tuple[Case, ...] = CASES,
 ) -> RunReport:
     from core.settings import get_settings
+    from core.turn_metrics import TurnMetrics, bind_metrics
 
     results: list[CaseResult] = []
     for case in cases:
-        offered = list(dict.fromkeys(select(case.prompt)))
-        # The prompt itself may be the explicit mode command ("modo estoque"),
-        # so hand it to the router as well.
-        actual_mode = mode(case.prompt, case.prompt)
+        with bind_metrics(TurnMetrics()):
+            offered = list(dict.fromkeys(select(case.prompt)))
+            # Production binds metrics per turn; tool and mode ranking share its query vector.
+            actual_mode = mode(case.prompt, case.prompt)
         hits = [name for name in offered if name in case.required_tools]
         notes: list[str] = []
         if case.required_tools and not hits:

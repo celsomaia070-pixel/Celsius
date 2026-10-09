@@ -2,7 +2,7 @@
 ModernChatView - Área de chat com bolhas de mensagem e streaming.
 """
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QScrollArea,
     QVBoxLayout,
@@ -15,13 +15,13 @@ from ui.theme import LIGHT_SCHEME
 
 
 def _mesclar_com_rodape(stream: str, final: str) -> str:
-    """Keep the prose the user watched and add whatever the engine appended.
+    """Mantém a prosa que o usuário viu e soma o que o motor acrescentou.
 
-    A task's final text is the accumulated output plus a status footer, so it
-    normally already contains everything that streamed.  When it does not -- the
-    engine cleaned the prose, or it answered with a confirmation request -- the
-    stream stays the source of truth and the new information goes below it, so
-    a long task never loses the work the user already read.
+    O texto final da tarefa é a saída acumulada mais um rodapé de status,
+    então em geral já contém tudo do stream. Quando não contém -- o motor
+    limpou a prosa ou respondeu pedindo confirmação -- o stream continua
+    como verdade e a novidade entra abaixo, para a tarefa longa nunca
+    perder o que o usuário já leu.
     """
     if not final.strip():
         return stream
@@ -33,7 +33,9 @@ def _mesclar_com_rodape(stream: str, final: str) -> str:
 
 
 class ModernChatView(QWidget):
-    """Modern chat view with message bubbles and streaming support."""
+    """Área de chat com balões de mensagem e suporte a streaming."""
+
+    report_open_requested = Signal(str)
 
     def __init__(self, scheme=None, parent=None):
         super().__init__(parent)
@@ -59,16 +61,21 @@ class ModernChatView(QWidget):
         self.content_widget = QWidget()
         self.content_widget.setObjectName("chatContent")
         self.content_layout = QVBoxLayout(self.content_widget)
-        self.content_layout.setContentsMargins(56, 28, 56, 28)
+        self.content_layout.setContentsMargins(24, 28, 24, 28)
         self.content_layout.setSpacing(12)
         self.content_layout.addStretch()
 
         self.scroll_area.setWidget(self.content_widget)
         layout.addWidget(self.scroll_area)
 
-        # Track scroll position for auto-scroll
+        # Acompanha a rolagem para rolagem automática
         self.scroll_area.verticalScrollBar().valueChanged.connect(self._on_scroll)
         self._apply_theme()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        margin = max(24, (self.scroll_area.viewport().width() - 900) // 2)
+        self.content_layout.setContentsMargins(margin, 28, margin, 28)
 
     def _apply_theme(self):
         s = self._scheme
@@ -97,6 +104,7 @@ class ModernChatView(QWidget):
 
     def add_assistant_message(self, content: str) -> MessageBubble:
         bubble = MessageBubble(content, is_user=False, scheme=self._scheme)
+        bubble.report_open_requested.connect(self.report_open_requested.emit)
         self.content_layout.insertWidget(self.content_layout.count() - 1, bubble)
         self.messages.append(("assistant", content))
         if self._auto_scroll:
@@ -106,6 +114,7 @@ class ModernChatView(QWidget):
     def start_streaming(self) -> MessageBubble:
         self.hide_thinking()
         bubble = MessageBubble("", is_user=False, is_streaming=True, scheme=self._scheme)
+        bubble.report_open_requested.connect(self.report_open_requested.emit)
         self.content_layout.insertWidget(self.content_layout.count() - 1, bubble)
         self._streaming_bubble = bubble
         self._streaming_content = ""
@@ -119,26 +128,29 @@ class ModernChatView(QWidget):
                 if self._auto_scroll:
                     self._scroll_to_bottom()
             except RuntimeError:
-                # Widget was deleted
+                # O widget foi apagado
                 self._streaming_bubble = None
                 self._streaming_content = ""
 
-    def finish_streaming(self, final_content: str = "", *, keep_stream: bool = False) -> str:
-        """Close the streaming bubble and return the text that ended up in it."""
+    def finish_streaming(
+        self, final_content: str = "", *, keep_stream: bool = False, delivery_links: str = ""
+    ) -> str:
+        """Fecha o balão de streaming e retorna o texto que ficou nele."""
         if not self._streaming_bubble:
-            return final_content
+            return final_content + delivery_links
         try:
-            # A task streams many ReAct turns into this one bubble, and the
-            # string it finally returns is that prose plus a status footer.
-            # With ``keep_stream`` the prose the user already watched is never
-            # dropped, and the footer is merged below it; ordinary turns still
-            # let the engine's cleaned text replace the raw stream.
+            # Uma tarefa junta muitos turnos ReAct neste balão, e o
+            # texto final é essa prosa mais um rodapé de status.
+            # Com ``keep_stream`` a prosa que o usuário já viu nunca é
+            # apagada, e o rodapé entra abaixo; turnos comuns ainda
+            # deixam o texto limpo do motor trocar o stream bruto.
             if final_content and not keep_stream:
                 self._streaming_content = final_content
             elif final_content:
                 self._streaming_content = _mesclar_com_rodape(
                     self._streaming_content, final_content
                 )
+            self._streaming_content += delivery_links
             self._streaming_bubble.update_content(self._streaming_content)
             self._streaming_bubble.finish_streaming()
             self.messages.append(("assistant", self._streaming_content))

@@ -1,10 +1,98 @@
 """Tests for embedding model helpers."""
 
+import pytest
+
 from core.embeddings import (
     clear_sentence_transformer_cache,
     create_sentence_transformer,
     resolve_embedding_model_name,
+    encode_retrieval_query,
+    encode_static_descriptions,
 )
+
+
+def test_query_instruction_is_distinct_from_static_description_encoding():
+    calls = []
+
+    class Encoder:
+        device = "cpu"
+        prompts = {"query": "instruct"}
+
+        def encode(self, texts, **kwargs):
+            calls.append((texts, kwargs))
+            return [[1.0] for _ in texts]
+
+    encoder = Encoder()
+    encode_static_descriptions(encoder, ["tool"])
+    assert encode_retrieval_query(encoder, "request") == [1.0]
+    assert calls == [
+        (["tool"], {"batch_size": 4, "show_progress_bar": False}),
+        (["request"], {"prompt_name": "query"}),
+    ]
+
+
+def test_encoding_cancellation_releases_shared_lock():
+    from core import embeddings
+    from core.operation_control import OperationCancelled, bind_control
+
+    cancelled = False
+
+    class Encoder:
+        def encode(self, texts):
+            nonlocal cancelled
+            cancelled = True
+            return [[1.0]]
+
+    with bind_control(lambda: cancelled), pytest.raises(OperationCancelled):
+        encode_static_descriptions(Encoder(), ["tool"])
+    assert embeddings._MODEL_CACHE_LOCK.acquire(blocking=False)
+    embeddings._MODEL_CACHE_LOCK.release()
+
+
+def test_query_cache_is_per_turn_and_does_not_record_message_contents():
+    from core.turn_metrics import TurnMetrics, bind_metrics
+
+    calls = []
+
+    class Encoder:
+        prompts = {"query": "Instruct: web search\nQuery: "}
+
+        def encode(self, texts, **kwargs):
+            calls.append(kwargs)
+            return [[1.0]]
+
+    encoder = Encoder()
+    first = TurnMetrics()
+    with bind_metrics(first):
+        encode_retrieval_query(encoder, "PRIVATE CONTENT")
+        encode_retrieval_query(encoder, "PRIVATE CONTENT")
+    assert len(calls) == 1
+    assert "requested action" in calls[0]["prompt"]
+    assert "PRIVATE" not in str(first.public_dict())
+    assert "PRIVATE" not in str(first._retrieval_queries)
+    with bind_metrics(TurnMetrics()):
+        encode_retrieval_query(encoder, "PRIVATE CONTENT")
+    assert len(calls) == 2
+
+
+def test_static_encoding_cancels_between_cpu_batches():
+    from core.operation_control import OperationCancelled, bind_control
+
+    cancelled = False
+    calls = []
+
+    class Encoder:
+        device = "cpu"
+
+        def encode(self, texts, **kwargs):
+            nonlocal cancelled
+            calls.append(texts)
+            cancelled = True
+            return [[1.0] for _ in texts]
+
+    with bind_control(lambda: cancelled), pytest.raises(OperationCancelled):
+        encode_static_descriptions(Encoder(), ["tool"] * 10)
+    assert len(calls) == 1 and len(calls[0]) == 4
 
 
 class TestEmbeddingModelResolution:

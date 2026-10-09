@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the local security checks used before a Celsius release."""
+"""Roda as verificações locais de segurança usadas antes de uma release."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-# Transitive dependency of llama-cpp-python. No fixed diskcache release exists.
-# It is not used with untrusted cache paths in Celsius; remove when a patch ships.
+# Dependência indireta do llama-cpp-python. Ainda não há release corrigida do diskcache.
+# Não é usada com caminhos de cache não confiáveis no Celsius; remover quando sair correção.
 TEMPORARY_AUDIT_EXCEPTIONS = ("PYSEC-2026-2447",)
 
 

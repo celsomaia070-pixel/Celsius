@@ -1,4 +1,4 @@
-"""Generate or validate the PEP 751 runtime dependency lock file."""
+"""Gera ou valida o arquivo de lock das dependências (PEP 751)."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def generate_lock() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "--check", action="store_true", help="fail when the lock is absent or stale"
+        "--check", action="store_true", help="falha se o lock não existe ou está desatualizado"
     )
     args = parser.parse_args()
     return check_lock() if args.check else generate_lock()

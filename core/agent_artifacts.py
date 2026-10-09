@@ -1,8 +1,9 @@
-"""Task workspaces and deterministic artifact verification.
+"""Espaços de trabalho das tarefas e verificação fixa dos arquivos gerados.
 
-Agents may describe success incorrectly.  This module makes produced files first
-class task evidence: every task has an isolated workspace, an inventory with
-hashes, and a small deterministic verification report saved in the checkpoint.
+Agentes podem dizer que deu certo mesmo quando não deu. Este módulo torna
+os arquivos produzidos prova da tarefa: cada tarefa tem uma pasta isolada,
+um inventário com códigos de verificação e um pequeno relatório fixo salvo
+no ponto de retomada.
 """
 
 from __future__ import annotations
@@ -22,9 +23,13 @@ _PATH_RE = re.compile(
 
 
 def task_requests_artifact(task: dict[str, Any]) -> bool:
-    """Whether the objective promises a file rather than only an answer in chat."""
+    """Diz se o objetivo promete um arquivo e não só resposta no chat."""
 
     objective = str(task.get("objective") or "").casefold()
+    from core.capabilities import capabilities_report_format
+
+    if capabilities_report_format(objective):
+        return True
     makes_file = re.search(
         r"\b(?:ger\w*|cri\w*|produz\w*|emit\w*|elabor\w*|preench\w*|complet\w*)\b", objective
     )
@@ -35,7 +40,7 @@ def task_requests_artifact(task: dict[str, Any]) -> bool:
 
 
 def workspace_for(data_dir: Path, task_id: str) -> Path:
-    """Return and create the only task-owned output directory."""
+    """Devolve e cria a única pasta de saída da tarefa."""
     root = Path(data_dir).resolve() / "agent_workspaces"
     path = (root / task_id).resolve()
     if path.parent != root:
@@ -76,7 +81,7 @@ def _artifact(path: Path, *, root: Path) -> dict[str, Any]:
 
 
 def collect_artifacts(task: dict[str, Any], data_dir: Path) -> list[dict[str, Any]]:
-    """Collect files from the isolated workspace and trusted tool-result paths."""
+    """Junta os arquivos da pasta isolada e de caminhos confiáveis do resultado."""
     workspace = workspace_for(data_dir, str(task["id"]))
     input_root = workspace / "inputs"
     candidates = {
@@ -93,8 +98,8 @@ def collect_artifacts(task: dict[str, Any], data_dir: Path) -> list[dict[str, An
             "preencher_documento_com_fontes",
             "gerar_documento_local",
         }:
-            # Document results also contain source/evidence paths. Only the
-            # confirmed written output is an artifact, never an input or preview.
+            # Resultados de documento também trazem caminhos de fonte/prova. Só o
+            # arquivo final confirmado é prova, nunca entrada ou prévia.
             try:
                 payload, _ = json.JSONDecoder().raw_decode(result_text.lstrip())
             except (ValueError, TypeError):
@@ -123,11 +128,27 @@ def collect_artifacts(task: dict[str, Any], data_dir: Path) -> list[dict[str, An
                     candidates.add(candidate)
             except (OSError, ValueError):
                 continue
+    authorization = task.get("authorization")
+    if authorization:
+        from core.module_access_checkpoint import file_record
+
+        expected = {item["path"]: item for item in authorization.get("files", [])}
+        confirmed = set(authorization.get("output_paths", []))
+        verified = set()
+        for path in candidates:
+            if str(path) not in confirmed:
+                continue
+            try:
+                if file_record(str(path)) == expected.get(str(path)):
+                    verified.add(path)
+            except OSError:
+                continue
+        candidates = verified
     return [_artifact(path, root=workspace) for path in sorted(candidates)]
 
 
 def verify_task(task: dict[str, Any], data_dir: Path) -> dict[str, Any]:
-    """Create evidence used by UI/API; no LLM is involved in this decision."""
+    """Cria a prova usada pela tela/API; nenhum modelo de texto participa da decisão."""
     artifacts = collect_artifacts(task, data_dir)
     problems: list[str] = []
     for artifact in artifacts:

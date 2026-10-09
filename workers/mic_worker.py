@@ -15,7 +15,7 @@ from core.settings import get_settings
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
-# Singleton for faster-whisper model
+# Instância única do modelo faster-whisper
 _whisper_model: "WhisperModel | None" = None
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class MicWorkerSignals(QObject):
 
 
 class MicWorker(QRunnable):
-    """QRunnable for microphone recording using faster-whisper (CTranslate2)."""
+    """QRunnable para gravar o microfone usando faster-whisper (CTranslate2)."""
 
     MAX_DURATION_SECONDS = 30
 
@@ -219,7 +219,7 @@ class MicWorker(QRunnable):
 
 
 def preload_whisper_model() -> None:
-    """Pre-load faster-whisper model in background."""
+    """Pré-carrega o modelo faster-whisper em segundo plano."""
     global _whisper_model
     if _whisper_model is None:
         settings = get_settings()

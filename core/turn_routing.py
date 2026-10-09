@@ -1,0 +1,116 @@
+"""Shared deterministic turn plan; planning never grants access or executes tools."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+from core.direct_actions import (
+    direct_tool_allowed,
+    inventory_report_arguments,
+    module_list_action,
+    simple_memory_lookup,
+    simple_news_query,
+    youtube_open_arguments,
+)
+from core.message_intent import MessageIntent, classify_intent
+
+if TYPE_CHECKING:
+    from core.module_access import ModuleAccessDecision
+
+
+@dataclass(frozen=True)
+class TurnPlan:
+    intent: MessageIntent
+    authorized_sources: frozenset[str]
+    path: str = "model"
+    tool: str = ""
+    parameters: tuple[tuple[str, object], ...] = ()
+    source: str = ""
+
+    @property
+    def arguments(self) -> dict:
+        return dict(self.parameters)
+
+    def skips_model(self, mode: str, agents: list[str] | None = None) -> bool:
+        return self.path in {"quick", "control", "capabilities_report"} or bool(
+            self.tool and direct_tool_allowed(self.tool, mode, agents)
+        )
+
+
+def plan_turn(
+    text: str,
+    *,
+    has_attachment: bool = False,
+    access: ModuleAccessDecision | None = None,
+    intent_sources=(),
+    allow_unscoped_reads: bool = True,
+) -> TurnPlan:
+    """Cria o plano barato de um turno sem executar ferramentas.
+
+    `access` é um escopo já validado. `intent_sources` serve apenas para
+    classificar o texto; nunca transforma uma sugestão em permissão.
+    """
+    sources = access.grant.modules if access is not None and not access.denial else frozenset()
+    # Requested sources help transport routing; only a validated grant authorizes execution.
+    hints = sources or frozenset(intent_sources)
+    intent = classify_intent(text, has_attachment=has_attachment, source_modules=hints)
+    # Saudações, identidade e capacidades conhecidas não precisam de modelo.
+    if intent.quick_key:
+        return TurnPlan(intent, sources, "quick")
+    if intent.kind == "control":
+        return TurnPlan(intent, sources, "control")
+    if has_attachment or (access is not None and access.denial):
+        return TurnPlan(intent, sources)
+    # Uma leitura sem acesso estrito não entra no executor; o ingress responde
+    # imediatamente com a instrução de liberar o módulo.
+    listing = module_list_action(text, sources) if (sources or allow_unscoped_reads) else None
+    if listing is not None:
+        tool, args, source = listing
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(intent, sources, "read", tool, tuple(args.items()), source)
+    from core.capabilities import capabilities_report_format
+
+    if capabilities_report_format(text):
+        return TurnPlan(intent, sources, "capabilities_report", "gerar_documento_local")
+    report = inventory_report_arguments(text, source_modules=hints)
+    if report is not None:
+        return TurnPlan(
+            intent, sources, "inventory_report", "gerar_relatorio_local", tuple(report.items())
+        )
+    browser = youtube_open_arguments(text)
+    if browser is not None:
+        return TurnPlan(intent, sources, "browser", "abrir_no_navegador", tuple(browser.items()))
+    if simple_news_query(text):
+        return TurnPlan(intent, sources, "news", "pesquisar_noticias")
+    if not intent.explicit_task and simple_memory_lookup(text, source_modules=hints):
+        return TurnPlan(intent, sources, "memory", "buscar_memoria", source="memory")
+    return TurnPlan(intent, sources)
+
+
+def resolve_turn_mode(
+    plan: TurnPlan, *, requested: str | None = None, work_mode: bool = False
+) -> str:
+    """Escolhe a fila adequada sem classificação semântica adicional."""
+    from core.agent_modes import get_mode, parse_mode_command, resolve_mode
+
+    if plan.intent.quick_key:
+        return "assistente"
+    if plan.intent.kind == "control":
+        return get_mode(requested).id
+    if plan.intent.kind in {"conversation", "general"} and not plan.intent.explicit_task:
+        return "assistente" if work_mode else get_mode(requested).id
+    if plan.path == "inventory_report":
+        from core.settings import get_settings
+
+        # A fonte identificada é inequívoca; manter a faixa Estoque sem classificador.
+        # Uma seleção explícita diferente do padrão continua tendo precedência.
+        default_mode = get_mode(get_settings().agent.default_mode).id
+        if not parse_mode_command(plan.intent.text) and (
+            not requested or get_mode(requested).id == default_mode
+        ):
+            return "estoque"
+    mode = resolve_mode(plan.intent.text, requested=requested, semantic=False)
+    if work_mode and plan.intent.kind == "task" and mode == "assistente":
+        return "executor"
+    return mode

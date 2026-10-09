@@ -1,10 +1,10 @@
-"""Persistent store for files the assistant produced, so the user can download them.
+"""Guarda local dos arquivos que o assistente criou, para baixar depois.
 
-Incoming uploads are temporary: they are deleted as soon as the turn ends. That
-is correct for user uploads, but useless for generated documents — a filled form
-must still be downloadable from the conversation days later. This module keeps
-those outputs in a separate directory that outlives the turn, and exposes them
-through the same ``{id, name, size}`` shape the chat frontend already renders.
+Envios que chegam são temporários: somem assim que o turno termina. Isso é
+certo para o que o usuário envia, mas inútil para documentos gerados — um
+formulário preenchido precisa continuar baixável dias depois. Este módulo
+guarda essas saídas numa pasta à parte que vive além do turno, e expõe no
+mesmo formato ``{id, name, size}`` que a tela de chat já mostra.
 """
 
 from __future__ import annotations
@@ -24,17 +24,18 @@ from core.chat_attachments import AttachmentError, StoredAttachment
 from core.file_security import restrict_private_file
 from core.file_validation import validate_file_content
 from core.json_persistence import atomic_write_json
+from core.resource_access import current_principal, owns
 
 _VALID_ID = re.compile(r"^[a-f0-9]{32}$")
 
-# Tools register their output through this while a chat turn is running. It stays
-# None outside the web chat, so the desktop build simply produces no attachments.
+# Ferramentas registram a saída aqui enquanto o turno roda. Fica None fora
+# do chat web, então a versão de tela simples não gera anexos.
 _active_sink: ContextVar[_OutputSink | None] = ContextVar("celsius_output_sink", default=None)
 
 
 @dataclass
 class OutputAttachmentStore:
-    """Keep generated files addressable by id after the turn that produced them."""
+    """Guarda arquivos gerados acháveis por id após o turno que os criou."""
 
     root: Path
     allowed_extensions: set[str]
@@ -48,7 +49,7 @@ class OutputAttachmentStore:
         self.prune()
 
     def register(self, path: str | Path, name: str = "") -> StoredAttachment:
-        """Copy a generated file into the store and return its public handle."""
+        """Copia um arquivo gerado para a guarda e devolve o acesso público."""
 
         source = Path(path).resolve()
         if not source.is_file():
@@ -74,10 +75,13 @@ class OutputAttachmentStore:
         with self._lock:
             shutil.copyfile(source, target)
             restrict_private_file(target)
-            # The display name lives beside the file so a download still works
-            # after a restart, when the in-memory map is gone.
-            atomic_write_json(self.root / f"{attachment_id}.json", {"name": display})
-        return StoredAttachment(attachment_id, display, target, size)
+            # O nome de exibição mora ao lado do arquivo para o download
+            # funcionar após reiniciar, quando o mapa em memória sumiu.
+            atomic_write_json(
+                self.root / f"{attachment_id}.json",
+                {"name": display, "owner_id": current_principal().id},
+            )
+        return StoredAttachment(attachment_id, display, target, size, current_principal().id)
 
     def get(self, attachment_id: str) -> StoredAttachment:
         if not _VALID_ID.fullmatch(attachment_id or ""):
@@ -93,16 +97,20 @@ class OutputAttachmentStore:
             path = matches[0]
             name = path.name
             sidecar = self.root / f"{attachment_id}.json"
+            owner_id = "local"
             if sidecar.is_file():
                 try:
                     stored = json.loads(sidecar.read_text(encoding="utf-8"))
+                    owner_id = str(stored.get("owner_id") or "local")
                     name = str(stored.get("name") or name)
                 except (json.JSONDecodeError, OSError):
-                    pass
-            return StoredAttachment(attachment_id, name, path, path.stat().st_size)
+                    raise AttachmentError("Arquivo nao encontrado ou expirado.") from None
+            if not owns(owner_id):
+                raise AttachmentError("Arquivo nao encontrado ou expirado.")
+            return StoredAttachment(attachment_id, name, path, path.stat().st_size, owner_id)
 
     def prune(self) -> int:
-        """Drop deliveries older than the retention window. Returns the count."""
+        """Apaga entregas mais velhas que a janela. Devolve a contagem."""
 
         if self.max_age_days <= 0:
             return 0
@@ -123,7 +131,7 @@ class OutputAttachmentStore:
 
 @dataclass
 class _OutputSink:
-    """Links the store to the list that will be persisted on the message."""
+    """Liga a guarda à lista que será salva na mensagem."""
 
     store: OutputAttachmentStore
     collected: list[dict[str, str | int]] = field(default_factory=list)
@@ -131,11 +139,11 @@ class _OutputSink:
 
 @contextmanager
 def collect_outputs(store: OutputAttachmentStore):
-    """Register generated files produced inside this block as chat attachments.
+    """Registra como anexos os arquivos gerados dentro deste bloco.
 
-    Yields the list that will hold one public dict per delivered file. A tool
-    that fails to register must not break the turn, so registration errors are
-    swallowed and the file simply is not offered for download.
+    Devolve a lista que terá um dicionário público por arquivo entregue. Uma
+    ferramenta que falhar ao registrar não pode quebrar o turno, então erros
+    de registro são engolidos e o arquivo só não é oferecido para baixar.
     """
 
     sink = _OutputSink(store=store, collected=[])
@@ -147,12 +155,12 @@ def collect_outputs(store: OutputAttachmentStore):
 
 
 def output_delivery_active() -> bool:
-    """Whether this turn must deliver generated files through chat attachments."""
+    """Diz se este turno deve entregar arquivos gerados como anexos."""
     return _active_sink.get() is not None
 
 
 def register_output(path: str | Path, name: str = "") -> StoredAttachment | None:
-    """Offer a generated file to the user. No-op outside an active chat turn."""
+    """Oferece um arquivo gerado ao usuário. Nada faz fora de turno ativo."""
 
     sink = _active_sink.get()
     if sink is None:

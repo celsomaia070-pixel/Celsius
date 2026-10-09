@@ -9,7 +9,7 @@ from core.operation_control import OperationTimeoutError, check_control
 
 logger = logging.getLogger(__name__)
 
-# Circuit breakers for browser operations
+# Circuit breakers das operações do navegador
 _browser_navigate_cb = get_circuit_breaker(
     "browser:navigate", failure_threshold=3, recovery_timeout=120
 )
@@ -33,8 +33,8 @@ class BrowserAgent:
         except Error as error:
             if "Executable doesn't exist" not in str(error):
                 raise
-            # Installed Windows browsers are usable without downloading a
-            # Playwright distribution or touching the user's existing profile.
+            # Os navegadores instalados no Windows funcionam sem baixar o
+            # Playwright e sem mexer no perfil atual do usuário.
             for channel in ("msedge", "chrome"):
                 try:
                     self._browser = await self._playwright.chromium.launch(
@@ -133,7 +133,7 @@ class BrowserAgent:
 
 
 def navegar_web(url: str, timeout: int = 30) -> str:
-    # Check circuit breaker before attempting
+    # Checa o circuit breaker antes de tentar
     if not _browser_navigate_cb.allow_request():
         raise CircuitBreakerOpenError(
             "Navegacao web indisponivel (circuit breaker aberto). Tente novamente em 120s."
@@ -159,8 +159,8 @@ def navegar_web(url: str, timeout: int = 30) -> str:
             await agent.stop()
 
     try:
-        # Static pages do not need a browser startup. The explicit web tool is
-        # still the only caller; the document/RAG/inference pipeline stays local.
+        # Páginas estáticas não precisam abrir o navegador. A ferramenta web
+        # segue sendo a única chamadora; o resto continua local.
         from core.web_research import clean_html, fetch_public
 
         try:

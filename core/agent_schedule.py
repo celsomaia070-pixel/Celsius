@@ -1,4 +1,4 @@
-"""Durable, local-only schedules for supervised agent tasks."""
+"""Agendamentos fixos e só locais para tarefas supervisionadas do agente."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Any
 
 from core.file_security import restrict_private_file
 from core.json_persistence import atomic_write_json, locked_path, read_json
+from core.resource_access import current_principal, owns
 
 _MIN_INTERVAL_SECONDS = 60
 
@@ -31,7 +32,10 @@ class AgentScheduleStore:
             values = self._read()
         if scope:
             values = [item for item in values if item.get("scope") == scope]
-        return sorted(values, key=lambda item: float(item.get("next_run", 0)))
+        return sorted(
+            (item for item in values if owns(item.get("owner_id"))),
+            key=lambda item: float(item.get("next_run", 0)),
+        )
 
     def create(
         self, *, scope: str, objective: str, mode: str, every_seconds: int
@@ -42,6 +46,7 @@ class AgentScheduleStore:
         item = {
             "id": secrets.token_hex(6),
             "scope": scope,
+            "owner_id": current_principal().id,
             "objective": objective.strip(),
             "mode": mode,
             "every_seconds": every_seconds,
@@ -61,7 +66,11 @@ class AgentScheduleStore:
         with locked_path(self.path):
             values = self._read()
             for item in values:
-                if item.get("id") == schedule_id and item.get("scope") == scope:
+                if (
+                    item.get("id") == schedule_id
+                    and item.get("scope") == scope
+                    and owns(item.get("owner_id"))
+                ):
                     item["enabled"] = enabled
                     self._write(values)
                     return item
@@ -73,9 +82,13 @@ class AgentScheduleStore:
             values = self._read()
             due = []
             for item in values:
-                if item.get("enabled") and float(item.get("next_run", 0)) <= now:
-                    # Lease before dispatch: another process cannot dispatch the
-                    # same schedule while this process submits it to the queue.
+                if (
+                    owns(item.get("owner_id"))
+                    and item.get("enabled")
+                    and float(item.get("next_run", 0)) <= now
+                ):
+                    # Reserva antes de enviar: outro processo não despacha o
+                    # mesmo agendamento enquanto este envia para a fila.
                     item["last_run"] = now
                     item["next_run"] = now + max(_MIN_INTERVAL_SECONDS, int(item["every_seconds"]))
                     due.append(dict(item))
@@ -87,7 +100,7 @@ class AgentScheduleStore:
         with locked_path(self.path):
             values = self._read()
             for item in values:
-                if item.get("id") == schedule_id:
+                if item.get("id") == schedule_id and owns(item.get("owner_id")):
                     item["last_error"] = str(error)[:240]
                     break
             self._write(values)
@@ -96,7 +109,7 @@ class AgentScheduleStore:
         with locked_path(self.path):
             values = self._read()
             for item in values:
-                if item.get("id") == schedule_id:
+                if item.get("id") == schedule_id and owns(item.get("owner_id")):
                     item["last_error"] = ""
                     item["last_job_id"] = str(job_id)
                     item["run_count"] = int(item.get("run_count", 0)) + 1
@@ -104,12 +117,12 @@ class AgentScheduleStore:
             self._write(values)
 
     def defer(self, schedule_id: str, error: str, *, retry_seconds: int = 30) -> None:
-        """Release a failed dispatch lease for a near-term retry."""
+        """Libera um envio com falha para tentar de novo em breve."""
         retry_at = time.time() + max(5, min(int(retry_seconds), _MIN_INTERVAL_SECONDS))
         with locked_path(self.path):
             values = self._read()
             for item in values:
-                if item.get("id") == schedule_id:
+                if item.get("id") == schedule_id and owns(item.get("owner_id")):
                     item["last_error"] = str(error)[:240]
                     item["next_run"] = retry_at
                     break

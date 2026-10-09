@@ -1,4 +1,4 @@
-"""Routing contracts shared by desktop, web and WhatsApp."""
+"""Contratos de roteamento usados pelo desktop, web e WhatsApp."""
 
 import pytest
 
@@ -8,7 +8,7 @@ from core.quick_response import quick_response
 
 @pytest.fixture
 def actual_agents(monkeypatch):
-    # The suite globally stubs ai.agents; exercise its real cheap classifier.
+    # A suíte simula `ai.agents` no geral; aqui usa o classificador real e barato.
     import importlib.util
     import sys
     from pathlib import Path
@@ -104,6 +104,49 @@ def test_local_paraphrases_reach_tools_instead_of_general_chat(text):
     assert classify_intent(text).operational
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "escreva uma função python que inverte uma string",
+        "me ajude a refatorar este código",
+        "quantos parafusos temos?",
+        "quais informações o sistema tem sobre esta máquina?",
+        "descubra informações atuais sobre o mercado de energia solar",
+        "liste as pastas do diretório de trabalho",
+        "qual o saldo do item 123?",
+        "qual o IP desta máquina?",
+        "tente consultar o webhook que sempre falha",
+        "o que eu disse sobre João?",
+    ],
+)
+def test_missing_operational_requests_are_not_general_chat(text):
+    assert classify_intent(text).operational
+
+
+@pytest.mark.parametrize(
+    "text,brief",
+    [
+        ("Explique em duas frases por que o céu é azul", True),
+        ("Quanto é 2 + 2? Responda somente com o resultado", True),
+        ("Responda apenas o número: 2 + 2", True),
+        ("Demonstre passo a passo e responda brevemente", False),
+        ("Responda em uma frase curta: o que é um bit na computação?", True),
+        ("TAREFA: Responda em 1 frase: o que é um bit?", False),
+        ("Explique numa frase o que é uma variável.", True),
+        ("O que é uma variável? Responda em apenas uma frase.", True),
+        ("Em uma frase, demonstre passo a passo o teorema.", False),
+        ("Acesse estoque e gere um relatório em uma frase.", False),
+        ("Analise profundamente em duas frases", False),
+        ("Gere um relatório breve do estoque", False),
+        ("Explique a teoria da relatividade", False),
+    ],
+)
+def test_brief_policy_preserves_deliberate_and_operational_requests(text, brief):
+    from core.message_intent import prefers_brief_answer
+
+    assert prefers_brief_answer(text) is brief
+
+
 def test_clear_inventory_lookup_does_not_need_semantic_retrieval(monkeypatch):
     import ai.react as react
 
@@ -113,6 +156,21 @@ def test_clear_inventory_lookup_does_not_need_semantic_retrieval(monkeypatch):
     assert "listar_estoque" in {
         tool.nome for tool in react._filtrar_ferramentas("Olá, consulte meu estoque")
     }
+
+
+@pytest.mark.parametrize(
+    "text,tool",
+    [
+        ("liste os clientes", "listar_clientes"),
+        ("quais fornecedores estão cadastrados?", "listar_fornecedores"),
+        ("quais compromissos tenho esta semana?", "listar_agenda"),
+    ],
+)
+def test_clear_business_lookup_avoids_semantic_retrieval(monkeypatch, text, tool):
+    import ai.react as react
+
+    monkeypatch.setattr(react.tool_retrieval, "score_tools", lambda *a: pytest.fail("embedding"))
+    assert tool in {t.nome for t in react._filtrar_ferramentas(text)}
 
 
 def test_filters_share_compound_request_decision(monkeypatch):
@@ -138,6 +196,13 @@ def test_general_selection_and_classification_never_load_embeddings(monkeypatch,
     assert react._filtrar_ferramentas("O que é um estoque?") == []
     assert agents.classificar_tarefa("Explique energia solar") is None
     assert modes.resolve_mode("quem é voce?") == "assistente"
+
+
+def test_bare_price_reference_does_not_start_a_public_search(monkeypatch):
+    import ai.react as react
+
+    monkeypatch.setattr(react.tool_retrieval, "score_tools", lambda *a: pytest.fail("retrieval"))
+    assert react._filtrar_ferramentas("e o preço dele?") == []
 
 
 def test_known_mode_does_not_load_another_semantic_specialist(monkeypatch, actual_agents):

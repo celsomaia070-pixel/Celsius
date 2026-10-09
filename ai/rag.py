@@ -1,13 +1,13 @@
-"""Hybrid RAG Service with dense vector search, BM25 keyword search, and cross-encoder re-ranking.
+"""Serviço RAG híbrido com busca vetorial, BM25 e reordenação cross-encoder.
 
-Implements:
-- Semantic chunking (respects document structure)
-- Dense vector search via a local SQLite vector store
-- BM25 keyword search via rank-bm25
-- Hybrid scoring: configurable weighted combination of BM25 + dense
-- Cross-encoder re-ranking using sentence-transformers CrossEncoder
-- Circuit breaker protection
-- Thread-safe with RLock
+Faz:
+- Fatiamento semântico (respeita a estrutura do documento)
+- Busca vetorial densa no banco vetorial local SQLite
+- Busca por palavras com BM25 via rank-bm25
+- Nota híbrida: mistura ajustável de BM25 + denso
+- Reordenação cross-encoder com CrossEncoder do sentence-transformers
+- Proteção com circuit breaker
+- Seguro para threads com RLock
 """
 
 import re
@@ -22,6 +22,7 @@ from sentence_transformers import CrossEncoder
 from core.circuit_breaker import get_circuit_breaker
 from core.decisions import DecisionClient, evaluate_rag_chunk, get_decision_client
 from core.embeddings import create_sentence_transformer
+from core.module_tool_access import protect_service, protect_source
 from core.settings import get_settings
 from core.vector_store import LocalVectorCollection
 
@@ -35,18 +36,19 @@ except Exception:
 
     logger = logging.getLogger(__name__)
 
-# Circuit breaker for RAG search (local vectors + embeddings)
+# Circuit breaker da busca RAG (vetores locais + embeddings)
 _rag_search_cb = get_circuit_breaker("rag:search", failure_threshold=5, recovery_timeout=60)
 _rag_index_cb = get_circuit_breaker("rag:index", failure_threshold=3, recovery_timeout=120)
 
 
 def _tokenize_for_bm25(text: str) -> list[str]:
-    """Simple whitespace + lowercasing tokenizer for BM25."""
+    """Tokenizador simples para BM25: minúsculas e espaços."""
     return text.lower().split()
 
 
+@protect_service("knowledge")
 class RAGService:
-    """Thread-safe hybrid RAG with local vectors, BM25 and cross-encoder reranking."""
+    """RAG híbrido seguro para threads, com vetores locais, BM25 e reranking."""
 
     CHUNK_SIZE = 600
     CHUNK_OVERLAP = 80
@@ -63,13 +65,13 @@ class RAGService:
         self._lock = threading.RLock()
         self._legacy_rebuild_checked = False
 
-        # BM25 state
+        # Estado do BM25
         self._bm25: BM25Okapi | None = None
         self._bm25_corpus_tokens: list[list[str]] = []
         self._bm25_doc_ids: list[str] = []
         self._bm25_documents_by_id: dict[str, str] = {}
         self._bm25_metadata_by_id: dict[str, dict[str, Any]] = {}
-        self._bm25_dirty = False  # Lazy rebuild flag
+        self._bm25_dirty = False  # Marca para reconstruir depois
 
         rag_settings = getattr(self.settings, "rag", self.settings)
         self.CHUNK_SIZE = getattr(rag_settings, "chunk_size", self.CHUNK_SIZE)
@@ -92,7 +94,7 @@ class RAGService:
         )
         self._rerank_top_k = getattr(rag_settings, "rerank_top_k", 10)
 
-        # Normalize weights
+        # Normaliza os pesos
         total_w = self._bm25_weight + self._dense_weight
         if total_w > 0:
             self._bm25_weight /= total_w
@@ -135,11 +137,11 @@ class RAGService:
                 self._bm25_dirty = True
 
     def warmup(self) -> None:
-        """Prepay first-use costs (index rebuild, models) in the background.
+        """Paga antes os custos do primeiro uso (índice, modelos) em segundo plano.
 
-        Initially all this work runs inline on the first user question, making
-        the very first response take minutes. Running it once at startup moves
-        the cost out of the first interaction.
+        No começo tudo isso rodava na primeira pergunta, e a primeira
+        resposta demorava minutos. Rodar uma vez na abertura tira
+        esse custo da primeira conversa.
         """
         try:
             with self._lock:
@@ -160,7 +162,7 @@ class RAGService:
         return self._collection
 
     def _ensure_bm25_ready(self) -> None:
-        """Lazy rebuild of BM25 index only when dirty."""
+        """Reconstrói o índice BM25 só quando está marcado como sujo."""
         if not self._bm25_dirty and self._bm25 is not None:
             return
         try:
@@ -188,7 +190,7 @@ class RAGService:
             self._bm25 = None
 
     def _rebuild_managed_documents_once(self) -> None:
-        """Rebuild the derived index from source files after the Chroma migration."""
+        """Reconstrói o índice derivado dos arquivos após a migração do Chroma."""
         if self._legacy_rebuild_checked or self.collection.count() > 0:
             return
         self._legacy_rebuild_checked = True
@@ -226,13 +228,13 @@ class RAGService:
             logger.warning("local_vector_index_rebuild_failed error=%s", exc)
 
     def _chunk_text_semantic(self, text: str) -> list[str]:
-        """Semantic chunking that respects document structure.
+        """Fatiamento semântico que respeita a estrutura do documento.
 
-        Strategy:
-        1. Split by major section breaks (\\n\\n, headers)
-        2. Within sections, split by sentences
-        3. Merge small sentences into chunks of target size
-        4. Add overlap for context continuity
+        Passos:
+        1. Quebra nas grandes divisões de seção (\\n\\n, títulos)
+        2. Dentro da seção, quebra por frases
+        3. Junta frases curtas em trechos do tamanho alvo
+        4. Soma sobreposição para manter o contexto
         """
         if not text or not text.strip():
             return []
@@ -709,6 +711,7 @@ class RAGService:
 _rag_service: RAGService | None = None
 
 
+@protect_source("knowledge")
 def get_rag_service() -> RAGService:
     global _rag_service
     if _rag_service is None:

@@ -16,7 +16,7 @@ from ui.theme.schemes import ColorScheme, get_scheme
 
 
 class CommandPalette(QDialog):
-    """Command palette (Cmd+K) for quick actions."""
+    """Paleta de comandos (Cmd+K) para ações rápidas."""
 
     action_triggered = Signal(str)  # action_id
 
@@ -242,7 +242,7 @@ class CommandPalette(QDialog):
             self.results_list.setCurrentRow(0)
 
     def _refresh_items(self):
-        """Re-render current filtered items with updated theme."""
+        """Redesenha os itens filtrados com o tema atual."""
         current_text = self.search_input.text()
         self._filter_actions(current_text)
 
@@ -284,7 +284,7 @@ class CommandPalette(QDialog):
 
 
 class CommandPaletteManager:
-    """Manages command palette registration and shortcuts."""
+    """Gerencia o registro da paleta de comandos e os atalhos."""
 
     def __init__(self, window):
         self.window = window

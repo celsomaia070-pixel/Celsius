@@ -136,6 +136,11 @@ class SidebarPreferencesPayload(BaseModel):
     show_conversations: StrictBool | None = None
 
 
+class ModuleSuggestPayload(BaseModel):
+    segment: str = ""
+    needs: list[str] | None = None
+
+
 @router.patch("/settings/sidebar")
 async def patch_sidebar_preferences(
     payload: SidebarPreferencesPayload,
@@ -354,14 +359,52 @@ async def put_settings_endpoint(
 # ──────────────────────────────────────────────
 
 
+@router.get("/voice/profiles", tags=["settings"])
+async def get_voice_profiles() -> dict[str, Any]:
+    """Return available TTS voice profiles for the settings dialog."""
+    profiles = [
+        {
+            "id": profile.id,
+            "name": profile.name,
+            "provider": profile.provider,
+            "voice": profile.voice,
+            "rate": profile.rate,
+            "pitch": profile.pitch,
+            "volume": profile.volume,
+            "description": profile.description,
+            "experimental": profile.experimental,
+        }
+        for profile in available_tts_profiles(None)
+    ]
+    return {"ok": True, "profiles": profiles}
+
+
 @router.post("/modules/suggest", tags=["settings"])
 async def post_modules_suggest(
     request: Request,
-    segment: str = "",
-    needs: list[str] | None = None,
+    payload: ModuleSuggestPayload | None = None,
     user: Any = Depends(_get_current_user),
 ) -> dict[str, Any]:
     """Return suggested module ids based on segment/needs (mirrors desktop 'Sugerir modulos')."""
+    segment = ""
+    needs: list[str] | None = None
+    if payload is not None:
+        segment = payload.segment or ""
+        needs = payload.needs
+    else:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if isinstance(body, dict):
+            segment = str(body.get("segment", "") or "")
+            raw_needs = body.get("needs", [])
+            needs = list(raw_needs) if isinstance(raw_needs, list) else []
+    if not segment:
+        segment = request.query_params.get("segment", "")
+    if needs is None:
+        raw = request.query_params.get("needs", "")
+        needs = [item.strip() for item in raw.split(",") if item.strip()] if raw else []
     suggested = suggest_modules_for_company(segment=segment, needs=needs or [])
     return {"ok": True, "suggested": suggested}
 

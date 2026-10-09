@@ -38,11 +38,6 @@ def locked_path(path: Path, timeout: float = 10.0) -> Iterator[None]:
             raise TimeoutError(f"Tempo esgotado ao bloquear em processo {path.name}") from None
     try:
         with lock_path.open("a+b") as handle:
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b"\0")
-                handle.flush()
-
             deadline = time.monotonic() + timeout
             while True:
                 try:
@@ -65,6 +60,12 @@ def locked_path(path: Path, timeout: float = 10.0) -> Iterator[None]:
                     time.sleep(0.05)
 
             try:
+                # Windows permite bloquear além do EOF. Inicializar só sob o lock:
+                # outro processo pode já ter bloqueado esse byte no arquivo vazio.
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\0")
+                    handle.flush()
                 yield
             finally:
                 handle.seek(0)
@@ -97,12 +98,13 @@ def atomic_write_json(path: Path, data: Any) -> None:
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            # O arquivo já recebe proteção enquanto é temporário, antes de expor seu conteúdo.
+            restrict_private_file(tmp_name)
             json.dump(data, handle, ensure_ascii=False, indent=2)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, path)
-        restrict_private_file(path)
-    except Exception:
+    except BaseException:
         with suppress(FileNotFoundError):
             os.unlink(tmp_name)
         raise

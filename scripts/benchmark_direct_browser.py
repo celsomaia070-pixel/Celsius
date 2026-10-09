@@ -1,6 +1,6 @@
-"""Measure routing and approvals with real persistence and a simulated OS browser launch.
+"""Mede roteamento e aprovações com persistência real e abertura simulada do navegador.
 
-Never sends WhatsApp messages, opens the browser or calls a model/encoder.
+Nunca envia mensagens de WhatsApp, abre o navegador nem chama modelo/encoder.
 """
 
 from __future__ import annotations

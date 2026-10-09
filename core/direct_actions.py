@@ -3,7 +3,8 @@
 import re
 from urllib.parse import parse_qs, quote_plus, urlparse
 
-from core.message_intent import is_local_memory_read, normalize_text, strip_task_prefix
+from core.message_intent import normalize_text, strip_task_prefix
+from core.module_access_context import is_access_memory_read as is_local_memory_read
 
 
 def direct_tool_allowed(tool: str, mode_id: str | None, work_agents: list[str] | None) -> bool:
@@ -13,15 +14,131 @@ def direct_tool_allowed(tool: str, mode_id: str | None, work_agents: list[str] |
     return any(get_mode(mode).allows(tool) for mode in modes)
 
 
-def simple_memory_lookup(text: str) -> bool:
+def _read_words(text: str) -> str:
+    """Normaliza uma consulta de leitura e remove apenas preâmbulos seguros."""
     words = normalize_text(strip_task_prefix(text))
-    return is_local_memory_read(text) and not bool(
+    words = re.sub(r"^(?:ola|oi|bom dia|boa tarde|boa noite)(?: celsius)?\s+", "", words)
+    words = re.sub(r"^por favor\s+|\s+por favor$", "", words)
+    return re.sub(
+        r"^(?:(?:voce )?(?:pode|poderia|consegue)(?: me)? |"
+        r"(?:quero|preciso|gostaria) que (?:voce )?(?:me )?)",
+        "",
+        words,
+    )
+
+
+def agenda_list_arguments(text: str) -> dict | None:
+    """Only shortcut complete listing requests; leave filters and compound tasks to the agent."""
+    words = _read_words(text)
+    if re.fullmatch(
+        r"quais (?:sao )?(?:os )?(?:meus )?compromissos"
+        r"(?: (?:eu )?tenho| (?:estao )?(?:marcados|agendados|cadastrados))?",
+        words,
+    ):
+        return {"dias": 14}
+    match = re.fullmatch(
+        r"(?:por favor )?(?:liste|listar|traga|mostre|mostrar|exiba|exibir|consulte|consultar|veja|verifique|confira) "
+        r"(?:(todos) )?(?:(?:os|a) )?(?:(?:meus|minha) )?"
+        r"(?:compromissos|agenda)(?: (?:que (?:estao|foram) )?"
+        r"(?:listados|cadastrados|agendados|registrados|marcados))?"
+        r"(?: (?:da|na) (?:minha )?agenda)?"
+        r"(?: (?:nos |dos |para os )?proximos (\d{1,3}) dias)?(?: por favor)?",
+        words,
+    )
+    if not match or (match[1] and match[2]):
+        return None
+    if match[2]:
+        days = int(match[2])
+        return {"dias": days} if 1 <= days <= 365 else None
+    return {"todos": True} if match[1] else {"dias": 14}
+
+
+def simple_memory_lookup(text: str, *, source_modules=None) -> bool:
+    from core.message_intent import is_local_memory_read as classify_memory_read
+
+    words = normalize_text(strip_task_prefix(text))
+    memory_read = (
+        is_local_memory_read(text)
+        if source_modules is None
+        else classify_memory_read(text, source_modules=source_modules)
+    )
+    return memory_read and not bool(
         re.search(
             r"\b(?:analise|analisar|resuma|resumir|compare|comparar|explique|explicar|"
             r"interprete|interpretar|sugira|sugerir|avalie|avaliar|deduza|conclua)\b",
             words,
         )
     )
+
+
+def document_list_arguments(text: str) -> dict | None:
+    """Retorna argumentos somente para uma listagem sem filtro ou segunda ação."""
+    words = _read_words(text)
+    if re.fullmatch(
+        r"(?:mostrar|exibir|exiba|consultar|consultar|ver|veja) quais "
+        r"(?:(?:sao )?(?:os|as) )?(?:(?:meus|minhas|todos os meus|todos os) )?documentos"
+        r"(?: (?:eu )?(?:tenho|estao|existem|ha|disponiveis|anexados|indexados|cadastrados|locais))*",
+        words,
+    ):
+        return {}
+    if re.fullmatch(
+        r"quais(?: sao)? (?:(?:os|as) )?(?:(?:meus|minhas|todos os meus|todos os) )?documentos"
+        r"(?: (?:eu )?(?:tenho|estao|existem|ha|disponiveis|anexados|indexados|cadastrados|locais))*",
+        words,
+    ):
+        return {}
+    if re.fullmatch(
+        r"(?:por favor )?(?:liste|listar|mostre|mostrar|exiba|exibir|consulte|consultar|veja|ver quais|verifique quais|quais(?: sao)?) "
+        r"(?:(?:os|meus|todos os|todos os meus) )?documentos"
+        r"(?: (?:eu|estao|tenho|existem|ha|disponiveis|anexados|indexados|cadastrados|locais))*"
+        r"(?: (?:nesse|neste|no|na|do|da) (?:meu |minha )?"
+        r"(?:modulo|base|biblioteca)(?: de documentos)?)?(?: por favor)?",
+        words,
+    ):
+        return {}
+    return None
+
+
+def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
+    """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
+    args = agenda_list_arguments(text)
+    if args is not None:
+        return "listar_agenda", args, "agenda"
+    args = document_list_arguments(text)
+    if args is not None:
+        return "listar_documentos_rag", args, "knowledge"
+    targets = (
+        ("inventory", "listar_estoque", r"estoque|inventario|itens|pecas|componentes|materiais"),
+        ("customers", "listar_clientes", r"clientes"),
+        ("suppliers", "listar_fornecedores", r"fornecedores"),
+        (
+            "products_services",
+            "listar_produtos_servicos",
+            r"produtos e servicos|produtos|servicos|catalogo",
+        ),
+        ("quotes", "listar_orcamentos", r"orcamentos"),
+        ("cases_deadlines", "listar_processos_prazos", r"processos e prazos|processos|prazos"),
+    )
+    words = _read_words(text)
+    listing = r"(?:liste|listar|mostre|mostrar|exiba|exibir|consulte|consultar|veja|traga)"
+    for source, tool, target in targets:
+        if re.fullmatch(
+            rf"(?:{listing} (?:(?:todos|todas) )?(?:(?:os|as) )?(?:(?:meus|minhas|meu) )?"
+            rf"(?:{target})|quais (?:sao )?(?:(?:os|as) )?(?:(?:meus|minhas) )?(?:{target}))"
+            r"(?: (?:eu )?tenho| (?:estao )?(?:cadastrados|cadastradas|registrados|registradas|disponiveis))?",
+            words,
+        ):
+            return tool, ({} if source == "inventory" else {"limite": 200}), source
+    if len(sources) == 1 and re.fullmatch(rf"{listing} (?:tudo|todos|todas)", words):
+        source = next(iter(sources))
+        if source == "agenda":
+            return "listar_agenda", {"todos": True}, source
+        if source == "knowledge":
+            return "listar_documentos_rag", {}, source
+        for candidate, tool, _ in targets:
+            if candidate == source:
+                return tool, ({} if source == "inventory" else {"limite": 200}), source
+    return None
 
 
 def memory_lookup_response(text: str, memories: list[str]) -> str | None:
@@ -107,7 +224,7 @@ def simple_news_query(text: str) -> str | None:
     return None
 
 
-def inventory_report_arguments(text: str) -> dict | None:
+def inventory_report_arguments(text: str, *, source_modules=()) -> dict | None:
     words = normalize_text(strip_task_prefix(text))
     words = re.sub(r"^(?:ola|oi|bom dia|boa tarde|boa noite)(?: celsius)?\s+", "", words)
     match = re.fullmatch(
@@ -118,6 +235,16 @@ def inventory_report_arguments(text: str) -> dict | None:
         r"(?: (?:em |no formato )?(pdf|docx|word|xlsx|excel|markdown|md))?(?: por favor)?",
         words,
     )
+    # O comando «acesse estoque» já definiu a fonte: não exigir que ela seja repetida.
+    # O atalho continua limitado ao pedido inteiro, sem ignorar filtros ou outras ações.
+    if not match and frozenset(source_modules) == {"inventory"}:
+        match = re.fullmatch(
+            r"(?:por favor )?(?:pode |poderia |quero que (?:voce )?|preciso que (?:voce )?)?"
+            r"(?:gere|gerar|crie|criar|faca|produza|emita) (?:um |uma |o |meu )?"
+            r"relatorio(?: completo| geral| atual)?"
+            r"(?: (?:em |no formato )?(pdf|docx|word|xlsx|excel|markdown|md))?(?: por favor)?",
+            words,
+        )
     if not match:
         return None
     output_format = {"word": "docx", "excel": "xlsx", "markdown": "md"}.get(

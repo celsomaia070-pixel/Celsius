@@ -1,18 +1,19 @@
 import json
-import logging
-import os
-import tempfile
+import sqlite3
 import threading
 import uuid
-from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from core.file_security import validate_managed_path
+from core.json_persistence import locked_path, read_json
+from core.legacy_storage import legacy_signature, require_unchanged_legacy
+from core.module_tool_access import protect_service, protect_source
+from core.operation_control import check_control
 from core.settings import get_settings
-
-logger = logging.getLogger(__name__)
+from core.sqlite_store import connect, db_path_for
 
 
 def _now() -> str:
@@ -51,55 +52,102 @@ class Supplier:
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
+@protect_service("suppliers")
 class SupplierService:
     def __init__(self, data_file: Path | None = None, settings: Any | None = None):
         self.settings = settings or get_settings()
         self.data_file = Path(data_file) if data_file else self.settings.data_dir / "suppliers.json"
-        self._suppliers: dict[str, Supplier] = {}
+        self.data_file = validate_managed_path(self.data_file, data_root=self.data_file.parent)
+        self._db_path = validate_managed_path(
+            db_path_for(self.data_file), data_root=self.data_file.parent
+        )
         self._lock = threading.RLock()
         self._load()
 
     def _load(self) -> None:
-        with self._lock:
-            self._suppliers = {}
-            if not self.data_file.exists():
+        with self._lock, locked_path(self._db_path), connect(self.data_file) as connection:
+            check_control()
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS suppliers (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS suppliers_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            imported = connection.execute(
+                "SELECT value FROM suppliers_meta WHERE key = 'legacy_imported'"
+            ).fetchone()
+            if imported:
+                row = connection.execute(
+                    "SELECT value FROM suppliers_meta WHERE key = 'legacy_signature'"
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError("Migração de fornecedores sem assinatura; verificar a base.")
+                self._legacy_signature = json.loads(row["value"])
+                self._check_legacy()
                 return
 
-            try:
-                raw = json.loads(self.data_file.read_text(encoding="utf-8"))
-                suppliers_raw = raw.get("suppliers", []) if isinstance(raw, dict) else []
-                for supplier_data in suppliers_raw:
-                    supplier = Supplier.from_dict(supplier_data)
-                    self._suppliers[supplier.id] = supplier
-            except Exception as exc:
-                logger.error("Erro ao ler fornecedores: %s", exc)
-
-    def _save(self) -> None:
-        with self._lock:
-            data = {"suppliers": [supplier.to_dict() for supplier in self._suppliers.values()]}
-            self.data_file.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                prefix=f".{self.data_file.name}.",
-                suffix=".tmp",
-                dir=self.data_file.parent,
-                text=True,
+            signature = legacy_signature(self.data_file)
+            raw = read_json(self.data_file, {"suppliers": []})
+            if not isinstance(raw, dict) or not isinstance(raw.get("suppliers"), list):
+                raise ValueError("Base de fornecedores legada inválida; migração cancelada.")
+            for values in raw["suppliers"]:
+                check_control()
+                if not isinstance(values, dict):
+                    raise ValueError("Fornecedor legado inválido; esperado um objeto.")
+                if any(
+                    not isinstance(value, str)
+                    for key, value in values.items()
+                    if key in Supplier.__dataclass_fields__
+                ):
+                    raise ValueError("Fornecedor legado inválido; campos devem ser texto.")
+                if not values.get("id", "").strip() or not values.get("nome", "").strip():
+                    raise ValueError(
+                        "Fornecedor legado inválido; identificação e nome obrigatórios."
+                    )
+                self._insert(connection, Supplier.from_dict(values))
+            require_unchanged_legacy(self.data_file, signature)
+            connection.execute("INSERT INTO suppliers_meta VALUES ('legacy_imported', '1')")
+            connection.execute(
+                "INSERT INTO suppliers_meta VALUES ('legacy_signature', ?)",
+                (json.dumps(signature),),
             )
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as file:
-                    json.dump(data, file, ensure_ascii=False, indent=2)
-                os.replace(tmp_name, self.data_file)
-            except Exception as exc:
-                logger.error("Erro ao salvar fornecedores: %s", exc)
-                with suppress(OSError):
-                    os.unlink(tmp_name)
+            check_control()
+            self._legacy_signature = signature
+
+    def _check_legacy(self) -> None:
+        require_unchanged_legacy(self.data_file, self._legacy_signature)
+
+    @staticmethod
+    def _insert(connection: sqlite3.Connection, supplier: Supplier) -> None:
+        connection.execute(
+            "INSERT INTO suppliers VALUES (?, ?)",
+            (supplier.id, json.dumps(supplier.to_dict(), ensure_ascii=False)),
+        )
+
+    @staticmethod
+    def _get(connection: sqlite3.Connection, supplier_id: str) -> Supplier | None:
+        row = connection.execute(
+            "SELECT payload FROM suppliers WHERE id = ?", (supplier_id,)
+        ).fetchone()
+        return Supplier.from_dict(json.loads(row["payload"])) if row else None
 
     def list_all(self) -> list[Supplier]:
-        with self._lock:
-            return sorted(self._suppliers.values(), key=lambda supplier: supplier.nome.lower())
+        with self._lock, connect(self.data_file) as connection:
+            self._check_legacy()
+            suppliers = [
+                Supplier.from_dict(json.loads(row["payload"]))
+                for row in connection.execute("SELECT payload FROM suppliers")
+            ]
+            check_control()
+            return sorted(suppliers, key=lambda supplier: supplier.nome.lower())
 
     def get(self, supplier_id: str) -> Supplier | None:
-        with self._lock:
-            return self._suppliers.get(supplier_id)
+        with self._lock, connect(self.data_file) as connection:
+            self._check_legacy()
+            supplier = self._get(connection, supplier_id)
+            check_control()
+            return supplier
 
     def add(
         self,
@@ -119,7 +167,10 @@ class SupplierService:
         if not nome:
             raise ValueError("Nome do fornecedor e obrigatorio.")
 
-        with self._lock:
+        with self._lock, connect(self.data_file) as connection:
+            check_control()
+            connection.execute("BEGIN IMMEDIATE")
+            self._check_legacy()
             supplier = Supplier(
                 id=str(uuid.uuid4())[:8],
                 nome=nome,
@@ -134,8 +185,8 @@ class SupplierService:
                 status=status.strip() or "Ativo",
                 observacoes=observacoes.strip(),
             )
-            self._suppliers[supplier.id] = supplier
-            self._save()
+            self._insert(connection, supplier)
+            check_control()
             return supplier
 
     def update(
@@ -157,8 +208,11 @@ class SupplierService:
         if not nome:
             raise ValueError("Nome do fornecedor e obrigatorio.")
 
-        with self._lock:
-            supplier = self._suppliers.get(supplier_id)
+        with self._lock, connect(self.data_file) as connection:
+            check_control()
+            connection.execute("BEGIN IMMEDIATE")
+            self._check_legacy()
+            supplier = self._get(connection, supplier_id)
             if supplier is None:
                 return None
 
@@ -174,16 +228,21 @@ class SupplierService:
             supplier.status = status.strip() or "Ativo"
             supplier.observacoes = observacoes.strip()
             supplier.updated_at = _now()
-            self._save()
+            connection.execute(
+                "UPDATE suppliers SET payload = ? WHERE id = ?",
+                (json.dumps(supplier.to_dict(), ensure_ascii=False), supplier.id),
+            )
+            check_control()
             return supplier
 
     def delete(self, supplier_id: str) -> bool:
-        with self._lock:
-            if supplier_id not in self._suppliers:
-                return False
-            del self._suppliers[supplier_id]
-            self._save()
-            return True
+        with self._lock, connect(self.data_file) as connection:
+            check_control()
+            connection.execute("BEGIN IMMEDIATE")
+            self._check_legacy()
+            result = connection.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+            check_control()
+            return result.rowcount > 0
 
     def search(self, term: str) -> list[Supplier]:
         query = term.strip().lower()
@@ -207,6 +266,7 @@ class SupplierService:
 _supplier_service: SupplierService | None = None
 
 
+@protect_source("suppliers")
 def get_supplier_service() -> SupplierService:
     global _supplier_service
     if _supplier_service is None:

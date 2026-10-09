@@ -21,6 +21,11 @@ def is_web_lookup(text: str) -> bool:
         return False
     if has_local_source(text):
         return False
+    if re.search(r"\b(?:informacoes atuais|mercado atual|webhook)\b", words) and not re.search(
+        r"\b(?:estoque|inventario|meus?|minhas?|clientes?|fornecedores?|documentos?|anexos?)\b",
+        words,
+    ):
+        return True
     if re.search(r"\b(?:noticias?|internet|web|previsao|meteorolog\w*|cotacao|clima)\b", words):
         return True
     return bool(re.search(r"\bpesquis\w*\b", words)) and not bool(

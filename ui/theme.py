@@ -23,30 +23,30 @@ class ThemeMode(Enum):
 
 @dataclass
 class LegacyColorScheme:
-    # Backgrounds
+    # Fundos
     bg_primary: str
     bg_secondary: str
     bg_tertiary: str
     bg_hover: str
     bg_active: str
 
-    # Text
+    # Textos
     text_primary: str
     text_secondary: str
     text_muted: str
     text_inverse: str
 
-    # Accent
+    # Destaques
     accent_primary: str
     accent_hover: str
     accent_pressed: str
 
-    # Borders
+    # Bordas
     border_subtle: str
     border_default: str
     border_strong: str
 
-    # Semantic
+    # Semânticas
     success: str
     success_bg: str
     warning: str
@@ -56,23 +56,23 @@ class LegacyColorScheme:
     info: str
     info_bg: str
 
-    # User/Assistant bubbles
+    # Balões do usuário/assistente
     user_bubble_bg: str
     user_bubble_text: str
     assistant_bubble_bg: str
     assistant_bubble_text: str
 
-    # Code
+    # Código
     code_bg: str
     code_text: str
     code_border: str
 
-    # Scrollbar
+    # Barra de rolagem
     scrollbar_bg: str
     scrollbar_handle: str
     scrollbar_handle_hover: str
 
-    # Shadows
+    # Sombras
     shadow_1: str
     shadow_2: str
     shadow_3: str
@@ -81,26 +81,26 @@ class LegacyColorScheme:
 def _scheme_to_legacy(scheme: ColorScheme) -> LegacyColorScheme:
     """Converte um ColorScheme novo para o formato legacy."""
     return LegacyColorScheme(
-        # Backgrounds
+        # Fundos
         bg_primary=scheme.background,
         bg_secondary=scheme.surface,
         bg_tertiary=scheme.surfaceVariant,
         bg_hover=scheme.surfaceHover,
         bg_active=scheme.surfaceActive,
-        # Text
+        # Textos
         text_primary=scheme.onSurface,
         text_secondary=scheme.onSurfaceVariant,
         text_muted=scheme.onSurfaceDisabled,
         text_inverse=scheme.onPrimary,
-        # Accent
+        # Destaques
         accent_primary=scheme.primary,
         accent_hover=scheme.primaryHover,
         accent_pressed=scheme.primaryActive,
-        # Borders
+        # Bordas
         border_subtle=scheme.borderSubtle,
         border_default=scheme.border,
         border_strong=scheme.borderHover,
-        # Semantic
+        # Semânticas
         success=scheme.success,
         success_bg=scheme.successContainer,
         warning=scheme.warning,
@@ -109,20 +109,20 @@ def _scheme_to_legacy(scheme: ColorScheme) -> LegacyColorScheme:
         error_bg=scheme.dangerContainer,
         info=scheme.info,
         info_bg=scheme.infoContainer,
-        # Bubbles
+        # Balões
         user_bubble_bg=scheme.primary,
         user_bubble_text=scheme.onPrimary,
         assistant_bubble_bg=scheme.surfaceVariant,
         assistant_bubble_text=scheme.onSurface,
-        # Code
+        # Código
         code_bg=scheme.surfaceVariant,
         code_text=scheme.onSurface,
         code_border=scheme.border,
-        # Scrollbar
+        # Barra de rolagem
         scrollbar_bg=scheme.background,
         scrollbar_handle=scheme.borderHover,
         scrollbar_handle_hover=scheme.onSurfaceDisabled,
-        # Shadows
+        # Sombras
         shadow_1=f"rgba(0, 0, 0, {0.04 if scheme.is_light else 0.2})",
         shadow_2=f"rgba(0, 0, 0, {0.08 if scheme.is_light else 0.3})",
         shadow_3=f"rgba(0, 0, 0, {0.12 if scheme.is_light else 0.4})",

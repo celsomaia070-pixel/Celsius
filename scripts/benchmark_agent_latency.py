@@ -1,12 +1,13 @@
-r"""Local, isolated latency evaluation. Never opens user documents or invokes tools.
+r"""Avaliação local e isolada de latência. Nunca abre documentos do usuário nem usa ferramentas.
 
-Run: .venv\Scripts\python scripts\benchmark_agent_latency.py [--model]
-Reports contain case IDs, timings and counts, never prompt/response contents.
+Uso: .venv\Scripts\python scripts\benchmark_agent_latency.py [--model]
+Relatórios têm IDs de caso, tempos e contagens, nunca o conteúdo de pergunta/resposta.
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import statistics
 import sys
 import tempfile
@@ -26,7 +27,9 @@ from core.turn_metrics import TurnMetrics, bind_metrics
 from core.web_api.events import EventHub
 
 
-def run_fast(original):
+def run_fast(original, *, samples=30):
+    if not 1 <= samples <= 100:
+        raise ValueError("samples must be between 1 and 100")
     root = validate_path(original.base_dir / "data" / "latency_benchmarks", allow_create=True)
     root.mkdir(parents=True, exist_ok=True)
     cases = {
@@ -52,7 +55,7 @@ def run_fast(original):
         try:
             for case, text in cases.items():
                 durations = []
-                for _ in range(25):
+                for _ in range(samples):
                     start = time.perf_counter()
                     job = coordinator.submit(
                         message=text,
@@ -68,7 +71,7 @@ def run_fast(original):
                     "samples": len(durations),
                     "median_ms": statistics.median(durations),
                     "max_ms": max(durations),
-                    "p95_ms": sorted(durations)[23],
+                    "p95_ms": sorted(durations)[math.ceil(0.95 * len(durations)) - 1],
                     "last_timings": job["timings"],
                     "model_calls": 0,
                 }
@@ -240,20 +243,23 @@ def run_model(settings, *, pipeline=False, verbose=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--model", action="store_true", help="Load the configured GGUF for real local inference"
+        "--model", action="store_true", help="Carrega o GGUF configurado para inferência local real"
     )
     parser.add_argument(
         "--pipeline",
         action="store_true",
-        help="Also evaluate the common responder on the same model",
+        help="Avalia também o respondedor comum no mesmo modelo",
     )
     parser.add_argument(
-        "--verbose-model", action="store_true", help="Record native offload diagnostics"
+        "--verbose-model", action="store_true", help="Registra diagnóstico nativo de offload"
     )
     parser.add_argument("--output", default="data/logs/agent-latency-after.json")
+    parser.add_argument("--samples", type=int, default=30)
     args = parser.parse_args()
+    if not 1 <= args.samples <= 100:
+        parser.error("samples must be between 1 and 100")
     settings = get_settings()
-    report = {"fast_coordinator_real_persistence": run_fast(settings)}
+    report = {"fast_coordinator_real_persistence": run_fast(settings, samples=args.samples)}
     path = validate_path(settings.base_dir / args.output, allow_create=True)
     atomic_write_json(path, report)
     print(report, flush=True)

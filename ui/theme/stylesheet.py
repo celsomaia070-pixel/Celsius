@@ -894,11 +894,6 @@ def generate_input_stylesheet(scheme: ColorScheme) -> str:
     padding-left: {px(sp.space_2)};
 }}
 
-.InputComposer__modelSelector {{
-    min-width: {px(160)};
-    max-width: {px(240)};
-}}
-
 .InputComposer__sendBtn {{
     background: {s.accent_primary};
     color: {s.text_on_accent};

@@ -351,19 +351,19 @@ class LoopDetector:
 
 
 def _error_fingerprint(resultado: Any) -> str | None:
-    """A stable key for "the same failure", ignoring the varying noise.
+    """Uma chave estável para "a mesma falha", sem o ruído que varia.
 
-    Tool errors carry paths, ids and counters that change between identical
-    failures; comparing the whole string would report a fresh problem every
-    time and defeat the detector.
+    Erros de ferramenta trazem caminhos, ids e contadores que mudam entre
+    falhas iguais; comparar o texto todo diria que é um problema novo toda
+    vez e quebraria o detector.
 
-    Prefers ``ToolResult.error.code`` when available; falls back to a
-    normalised string prefix for legacy results.
+    Prefere ``ToolResult.error.code`` quando há; senão usa o começo
+    normalizado do texto para resultados antigos.
     """
     if resultado is None:
         return None
 
-    # Structured error: use the code + message prefix for stable grouping
+    # Erro estruturado: usa código + começo da mensagem para agrupar
     if isinstance(resultado, ToolResult) and not resultado.ok and resultado.error:
         return f"{resultado.error.code.value}:{resultado.error.message[:80]}"
 
@@ -371,5 +371,5 @@ def _error_fingerprint(resultado: Any) -> str | None:
     if not texto:
         return None
     collapsed = " ".join(texto.split())
-    # Keep only the leading clause: it carries the error kind and the field.
+    # Guarda só o trecho inicial: ele traz o tipo do erro e o campo.
     return collapsed[:120]

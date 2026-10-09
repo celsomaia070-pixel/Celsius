@@ -98,6 +98,86 @@ def require_write_confirmation(path: str | Path, operation: str = "escrever") ->
     return True
 
 
+def validate_agent_path(path: str | Path, *, settings=None, write: bool = False) -> Path:
+    """Apply request capabilities in addition to the agent's configured file roots."""
+    from core.module_access_context import current_access, is_turn_output
+    from core.module_tool_access import require_sources
+    from core.settings import get_settings
+
+    settings = settings or get_settings()
+    target = Path(path).expanduser()
+    if not target.is_absolute():
+        target = settings.base_dir / target
+    target = target.resolve()
+    decision = current_access()
+    if decision is None:
+        return target
+    require_sources()
+    parts = {part.casefold() for part in target.parts}
+    forbidden = {"keys", "logs", "conversations", "backups", ".git", ".venv"}
+    sensitive_names = {"celsius_settings.json", "customer_profile.json", "licenses.json"}
+    private_stores = {
+        Path(settings.inventory_file).resolve(),
+        Path(settings.memorias_file).resolve(),
+        Path(settings.data_dir / "business_records.json").resolve(),
+        Path(settings.data_dir / "suppliers.json").resolve(),
+        Path(settings.customer_profile_file).resolve(),
+        Path(settings.local_preferences_file).resolve(),
+    }
+    if (
+        parts & forbidden
+        or target in private_stores
+        or target.name.casefold() in sensitive_names
+        or any(
+            target.parent == store.parent
+            and target.name.casefold().startswith(store.name.casefold() + ".")
+            for store in private_stores
+        )
+        or target.name.casefold().startswith(".env")
+        or target.suffix.casefold() in {".db", ".sqlite", ".sqlite3", ".pem", ".key", ".gguf"}
+        or target.name.casefold().endswith(("-wal", "-shm", ".db.lock", ".embeddings_cache.npy"))
+    ):
+        raise PermissionError("Arquivo privado de infraestrutura: use a ferramenta do módulo.")
+    exact_attachment = str(target) in decision.grant.attached_paths
+    roots = [Path(settings.base_dir).resolve()]
+    roots.extend(Path(root).expanduser().resolve() for root in settings.security.allowed_file_roots)
+    data_root = Path(settings.data_dir).resolve()
+    roots.append(data_root)
+    if not exact_attachment and not any(target.is_relative_to(root) for root in roots):
+        raise PermissionError("Caminho fora das pastas autorizadas.")
+    if exact_attachment or is_turn_output(target):
+        return target
+    if target == data_root or (
+        target.is_relative_to(data_root)
+        and not any(
+            target.is_relative_to(data_root / folder)
+            for folder in ("documents/files", "reports", "agent_workspaces", "chat_outputs")
+        )
+    ):
+        raise PermissionError("Pasta privada de infraestrutura: use a ferramenta do módulo.")
+    if write and not target.exists():
+        return target
+    if any(
+        target.is_relative_to(data_root / folder) for folder in ("agent_workspaces", "chat_outputs")
+    ):
+        raise PermissionError(
+            "Resultado de outra tarefa: anexe o arquivo neste pedido para autorizar sua leitura."
+        )
+    require_sources("reports" if target.is_relative_to(data_root / "reports") else "knowledge")
+    return target
+
+
+def validate_consented_attachment(path: str | Path, *, approved_paths: tuple[str, ...]) -> Path:
+    """Allow only the exact files selected by trusted UI code, without extending roots."""
+    target = Path(path).resolve()
+    approved = {Path(item).resolve() for item in approved_paths}
+    if target not in approved:
+        raise PermissionError("Arquivo não selecionado para este pedido.")
+    if not target.is_file():
+        raise FileNotFoundError("Anexo não encontrado.")
+    return target
+
+
 def restrict_private_file(path: str | Path) -> bool:
     """Restrict a private file when the operating system permits it.
 

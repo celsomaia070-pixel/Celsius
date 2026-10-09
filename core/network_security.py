@@ -1,4 +1,4 @@
-"""Outbound URL validation shared by browser and multimodal loaders."""
+"""Validação de URLs de saída usada pelo navegador e leitores multimodais."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 
 class UnsafeNetworkTargetError(ValueError):
-    """Raised when an outbound URL can reach a local or privileged network."""
+    """Sinaliza quando uma URL de saída alcança rede local ou privilegiada."""
 
 
 def _is_public_address(address: str) -> bool:
@@ -17,7 +17,7 @@ def _is_public_address(address: str) -> bool:
 
 
 def validate_public_http_url(url: str) -> str:
-    """Allow only public HTTP(S) targets and reject credentials/private DNS results."""
+    """Permite só destinos HTTP(S) públicos e barra credenciais e DNS privado."""
     parsed = urlsplit(str(url or "").strip())
     if parsed.scheme.lower() not in {"http", "https"}:
         raise UnsafeNetworkTargetError("Somente URLs http ou https sao permitidas.")

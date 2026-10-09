@@ -7,6 +7,19 @@ import pytest
 from core import web_research as research
 
 
+@pytest.mark.parametrize(
+    "text,web",
+    [
+        ("descubra informações atuais sobre o mercado de energia solar", True),
+        ("tente consultar o webhook que sempre falha", True),
+        ("consulte informações atuais nos meus documentos", False),
+        ("Explique o que é um webhook", False),
+    ],
+)
+def test_current_public_information_keeps_local_and_conceptual_requests_separate(text, web):
+    assert research.is_web_lookup(text) is web
+
+
 def test_news_calendar_windows_and_expanded_topic():
     today = date(2026, 10, 2)
     assert research.news_window("notícias de IA desta semana", today) == (

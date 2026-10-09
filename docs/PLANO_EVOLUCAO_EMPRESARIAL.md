@@ -1,0 +1,747 @@
+# Celsius — diagnóstico e plano de evolução empresarial
+
+Data da inspeção e revisão: 07/10/2026. Revisão 2: plano consolidado após comparação com o Muse Spark.
+Estado: E0 e E1.1/E1.2/E1.3 validadas no escopo registrado; E1.4 tem preparação,
+verificação e recuperação implementadas em cópias isoladas. E1 continua em andamento:
+ativação/aceite na base real e limites de auditoria ainda pendentes. E2.1/E2.2 validadas no escopo
+incremental registrado; E2.3.1 validada em 09/10/2026. E2 continua em andamento e E3–E9 pendentes.
+Registro atual: [progresso empresarial](enterprise-progress.md).
+
+## O que mudou nesta revisão
+
+- Mantidos os identificadores E0–E9 para permitir retomada sem confundir planos anteriores.
+- Incorporados início rápido da janela, recursos opcionais sob demanda, streaming econômico,
+  paginação da interface, acessibilidade e empacotamento seguro.
+- Acrescentados achados sobre inicialização, atualização de texto, compatibilidade de configuração,
+  Docker e gravação dos backups de conversa. Referências são do estado inspecionado.
+- Integridade dos dados e isolamento continuam anteriores à reorganização ampla do código.
+- Removidas como premissas: modelo 7B-VL obrigatório para toda pergunta, documentação sem índice,
+  congelamento de todo relatório, desempenho garantido por quantidade de RAM e prazo fechado.
+- Novos modelos, agentes, cortes de memória e contexto maior ficam condicionados a medições.
+
+## Decisão principal
+
+O Celsius tem uma base funcional de assistente com ferramentas e tarefas locais. Para se tornar
+um produto empresarial confiável, deve priorizar integridade dos dados, isolamento de usuários,
+conclusão verificável das tarefas e desempenho medido. Aumentar contexto ou acrescentar agentes
+isoladamente não resolve esses requisitos.
+
+A arquitetura recomendada mantém uma aplicação local modular. Uma mesma operação de negócio
+deve atender desktop, web, celular e WhatsApp. O modelo interpreta e redige; serviços determinísticos
+consultam, calculam e alteram dados. Computadores modestos executam consultas sem depender de um
+LLM grande; máquinas potentes podem receber mais capacidade após medições. Microserviços e novos
+agentes não são pré-requisitos desta evolução.
+
+## Escopo, limites e evidência
+
+- Inspeção de `ai/`, `core/`, `workers/`, `ui/`, `processors/`, API web, integração WhatsApp,
+  avaliação, configuração, dependências e CI. Análise estrutural e verificações locais.
+- O diretório tem muitas alterações anteriores, inclusive exclusões e scripts auxiliares novos.
+  Elas foram preservadas. Este plano descreve o estado de trabalho, não uma release publicada.
+- A auditoria inicial não alterou serviços, modelos, configurações globais ou dados empresariais.
+  As alterações posteriores de código e a ausência de ativação estão no registro de progresso.
+- Não houve novo benchmark de inferência GGUF, carga multiusuário ou qualidade de pesquisa web.
+  Não declarar tokens/s, consumo de VRAM ou taxa de sucesso empresarial desta rodada.
+- Achados estruturais têm referências abaixo. Alertas de ferramenta e riscos ainda não reproduzidos
+  são identificados como tal. A varredura não constitui prova de ausência de outras falhas.
+
+Política preservada: todos os módulos instalados devem ser acessíveis por comando explícito
+`acesse <módulo>`, independentemente da visibilidade na sidebar. Esse comando libera a consulta
+daquele pedido sem uma segunda confirmação. Não concede privilégios de outra pessoa nem permite
+ações destrutivas automaticamente. Histórico, PDFs e respostas do modelo não concedem acesso.
+Pedidos compostos precisam liberar cada fonte privada necessária; solicitar apenas a fonte faltante.
+
+## Regras de produto e de execução do plano
+
+1. Não criar botões de liberação de módulos. Comando escrito ou reconhecido por voz usa a mesma
+   interpretação de `acesse <módulo>`, inclusive acentos, caixa e pontuação como “Acesse, agenda”.
+   Seleção de modo, sidebar, documento anexado ou resposta do LLM não substitui esse comando para
+   módulos privados. Sem liberação, indicar a fonte necessária sem fazer varredura nela.
+   Arquivo enviado no próprio pedido tem autorização limitada ao anexo conforme a política
+   existente; isso não libera a biblioteca de Documentos nem outros arquivos de tarefas anteriores.
+2. Consultas já liberadas não pedem uma segunda autorização. Aprovação de ação destrutiva ou
+   envio externo continua específica à ação e ao usuário; não ampliar privilégios pelo modo usado.
+3. Histórico conversacional ajuda a manter assunto, mas não reabre fontes privadas. Cache, resumo,
+   embeddings e memória derivados de módulos têm origem/escopo e passam pela política vigente.
+4. Preservar processamento documental, RAG e inferência locais. Pesquisa web e entrega externa
+   são capacidades separadas: quando a configuração exige offline integral, não abrir sockets
+   externos e explicar a limitação, sem inventar uma pesquisa concluída.
+5. Não mudar modelo, instalar recursos, reduzir proteção ou configuração global para melhorar
+   uma demonstração sem antes identificar o gargalo. Não retirar funcionalidades para obter um
+   repositório visualmente menor; explicar compatibilidade e migrar consumidores primeiro.
+6. Tratar metas e estimativas como propostas. Não prometer “zero alucinação”, tokens/s, suporte
+   a 8 GB ou aprovação em edital antes de apresentar os respectivos resultados.
+
+## Bases que devem ser mantidas
+
+- `core/turn_routing.py`: plano barato compartilhado e caminhos sem modelo para pedidos conhecidos.
+- `core/module_access*.py` e `core/module_tool_access.py`: escopo de fontes e revalidação nas ferramentas.
+- `core/operation_control.py`: cancelamento cooperativo e espera por locks com verificação de controle.
+- `core/sqlite_store.py` e `core/json_persistence.py`: transações, WAL, backup e escrita durável.
+- `core/chat_outputs.py`, `core/agent_artifacts.py`: entrega persistente e verificação de arquivos reais.
+- `core/whatsapp_outbox.py`: entrega separada da execução; evita refazer uma operação para reenviar a resposta.
+- Workers e streaming: manter a interface livre durante processamento pesado.
+- CI, suíte extensa e testes offline: melhorar sua cobertura real, preservando os controles existentes.
+
+## Achados, riscos e prioridades da auditoria inicial
+
+Referências abaixo retratam o código em 07/10 antes da implementação. Correções e resultados
+posteriores ficam em `enterprise-progress.md`; não tratar achado já corrigido como comportamento
+atual sem conferir o registro e o serviço efetivamente carregado.
+
+P0: integridade/segurança para uso empresarial. P1: capacidade e desempenho dos fluxos essenciais.
+P2: manutenção, escala e distribuição. Prioridade não significa que toda falha já foi explorada.
+
+| ID | Prioridade | Evidência no código atual | Implicação e melhoria |
+| --- | --- | --- | --- |
+| D01 | P0 | `core/inventory.py:209` apaga e reinsere itens e movimentações; grava só `[-200:]` | Custo cresce com a coleção e o histórico mais antigo deixa o banco nessa gravação. Migrar para comandos SQL incrementais e histórico durável, com retenção explícita/exportação. Não recuperar registros já descartados sem backup. |
+| D02 | P0 | `core/inventory.py:201` compara tamanho/mtime do arquivo principal do SQLite, enquanto o store usa WAL | A assinatura pode não representar mudanças presentes no WAL. Reproduzir com desktop e web em processos distintos; usar versão de dados transacional/invalidação explícita. |
+| D03 | P0 | `core/suppliers.py:79` tem persistência própria com replace, sem fsync/helper compartilhado; captura erro e só registra log | Operação pode parecer concluída apesar de falhar a persistência; lock é apenas de threads e cache não é atualizado entre processos. Unificar transações, propagar falhas e testar concorrência. |
+| D04 | P0 | `core/web_api/chat.py:53`, `:58`, `:100` acessam stores globais sem parâmetro de proprietário; `get_job`/`cancel_job` também | Autenticação não equivale a isolamento. Adicionar proprietário/ACL para conversa, job, upload, download, cancelamento e exclusão. Pode haver dados compartilhados da empresa, mas conversas pessoais devem seguir política explícita. |
+| D05 | P0 | `core/web_api/events.py:45` distribui cada evento a todos; `core/web_api/app.py:735` autentica conexão, mas envia a fila inteira | Usuários autenticados podem receber eventos de outros usuários. Filtrar no servidor por identidade/empresa/conversa; UUID desconhecido não é controle de acesso. Testar com duas contas isoladas. |
+| D06 | P0 | `core/web_api/agents.py:48` condiciona identidade ao rollout de acesso; agendamentos usam scope de conversa | Propriedade de tarefas/agendamentos deve existir independentemente da flag. Definir principal confiável e ACL por operação, também em confirmações e retomadas. |
+| D07 | P1 | `core/modules.py:107`/`:144` marcam Financeiro e Notificações como prontos; `_SOURCE_TOOLS` em `core/module_tool_access.py:75` não contém fontes correspondentes | Existe cadastro/integração parcial, mas falta contrato agêntico equivalente. Implementar ferramentas e validadores ou mostrar disponibilidade parcial. Envio por WhatsApp existe em outro fluxo; não confundir com um módulo completo de notificações. |
+| D08 | P1 | `core/business_records.py` usa `fields: dict[str,str]`; listagem carrega todos os registros do módulo; buscas filtram em memória | Cadastros genéricos não bastam para finanças, relacionamentos e milhares de registros. Adotar schemas de domínio, chaves/referências, Decimal, datas/timezone, paginação e índices. Manter migração compatível. |
+| D09 | P1 | `core/chat_service.py:166` usa um worker e `:241` recusa qualquer novo job enquanto o anterior está ativo | Serializar inferência em GPU pequena é adequado; bloquear todas as conversas não é escalabilidade empresarial. Criar fila limitada com prioridades, cancelamento e consultas independentes fora da fila pesada. Não aumentar threads de inferência indiscriminadamente. |
+| D10 | P1 | `core/model_router.py:234` retorna padrões do perfil antes dos ajustes globais | Override de contexto/GPU pode não valer. Reprodução sintética: solicitado 24.576/CPU; retornado 16.384/-1 para Qwen3 8B. Criar resolução única, prioridade explícita e diagnóstico de configuração efetiva. |
+| D11 | P1 | `core/model_selector.py:149` aceita faixa com VRAM mínima quando `not profile.has_gpu` | Perfil sintético de 32 GB/6 núcleos sem GPU recebe `completo`, com parâmetros de GPU. Corrigir faixas, testar CPU/iGPU/GPU dedicada e dimensionar pelo backend efetivo e memória disponível. |
+| D12 | P1 | `core/llama_cpp.py:144` não informa contexto real; `:234` reutiliza modelo pelo ID; `:332` tenta CPU para qualquer exceção de carga | Mudança de parâmetros pode não recarregar; falha de arquivo/backend não é necessariamente falta de VRAM. Comparar configuração efetiva, classificar falhas, reduzir contexto quando apropriado e informar degradação. |
+| D13 | P1 | `core/settings.py:598`/`:604`: 3.072/1.536 tokens; `ai/context_budget.py:133`: reserva de 15%; parcelas somam 105% dos tokens livres | Tetos independentes não garantem entrada+saída dentro da janela real. Em 16k, reserva de 2.457 é menor que teto de tarefa de 3.072. Sincronizar orçamento, ferramentas, template e saída; registrar truncamento. Os máximos somarem 105% não prova overflow de cada pedido. |
+| D14 | P1 | `ai/react.py:2382` busca RAG antes da resolução posterior de documento; `ai/rag.py:569` não recebe filtro de documento | Selecionar PDF autorizado antes da busca, filtrar por ID/hash, preservar página/trecho e tratar ambiguidade de título. Evitar resposta apoiada no documento errado. |
+| D15 | P1 | `ai/rag.py` mantém RLock na busca/reranking/gate; `core/vector_store.py:115` lê vetores e calcula distância em Python sobre toda a coleção | Busca cresce com a base e processamento disputa lock. Medir escala; restringir corpus, usar cálculo vetorizado/chunks e snapshots. Adotar índice aproximado somente quando ganho e recall forem demonstrados, preservando execução offline. |
+| D16 | P1 | `ai/rag.py:482` avalia candidatos no JEV; pruning pode estar desligado; embeddings, reranker e classificação têm caminhos próprios | Custo pode não trazer melhoria. Medir cada etapa; cache por versão; mover calibração não necessária para fora da resposta; semântica/reranking/reflexão apenas quando agregarem benefício demonstrado. |
+| D17 | P1 | `core/conversation_context.py:86` seleciona por termos; `ai/context_budget.py` usa resumo mecânico; memória de trabalho tem slots limitados | Continuidade longa precisa guardar objetivo, entidades, correções e evidências com origem, respeitando acesso do novo turno. Evitar promover afirmação anterior do modelo a fato confirmado. |
+| D18 | P1 | `ai/task_runtime.py:244` conta texto novo como progresso; `:478` verifica ferramentas/arquivos e evidência em alguns tipos de tarefa | Sucesso da ferramenta e existência de PDF não provam cumprimento do pedido. Criar critérios por tarefa e marcos verificáveis; uma prova precisa de fonte correta, número de questões e arquivo; relatório precisa reconciliar valores. |
+| D19 | P1 | `ai/multi_agent.py:295` faz contribuições sequenciais e `:361` chama supervisor | Mais agentes podem multiplicar a latência e duplicar contexto. Usar uma execução quando suficiente; delegar só partes independentes e compartilhar evidência validada. Benchmark antes de paralelizar inferência. |
+| D20 | P1 | `core/web_research.py` usa RSS/busca/HTML e valida URLs; `core/whatsapp.py`/outbox tratam transporte separadamente | Validar qualidade, datas, localidade e suporte de cada afirmação; medir execução e entrega separadas. WhatsApp por QR depende da ponte; reconexão, duplicação e atualização da ponte exigem testes próprios. |
+| D21 | P2 | `ai/react.py` tem 3.688 linhas; `ai/tools.py` 2.420; `ui/window.py` 1.789; frontend concentrado em `app.js` | Responsabilidades misturadas dificultam regressão e paridade de canais. Extrair componentes por fronteira estável, após testes de contrato; não reescrever o sistema inteiro nem fundir diretórios úteis só para reduzir pastas. |
+| D22 | P2 | Scripts `add_*`, `fix_*`, `check_*` novos na raiz; lint global falha; 12 arquivos de UI fora da formatação | Separar ferramentas de desenvolvimento do produto distribuído e padronizar. Referência/import ausente não prova que um utilitário está morto. Remover só com evidência e recuperação; preservar dados/modelos. |
+| D23 | P2 | `evals/harness.py:43` declara sucesso com LLM/recuperação como não medidos; CI tem testes e native smoke, mas não matriz de latência empresarial | A suíte protege contratos, porém não comprova inteligência diária. Criar cenários ponta a ponta, baselines, avaliação humana e metas por hardware. |
+| D24 | P2 | `tools/release_preflight.py:52` trata mypy como não bloqueante; `pylock.toml` está desatualizado na checagem | Release precisa reproduzir dependências e validar tipos das fronteiras críticas. CI contém auditoria com exceções; revisar validade/prazo das exceções antes de publicar. Não foi consultada base atual de vulnerabilidades nesta rodada. |
+| D25 | P2 | Handlers async em chat executam algumas operações de arquivos/stores diretamente; streaming e áudio móvel compartilham eventos | Medir bloqueio do loop/Qt e separar I/O pesado, TTS e entrega. Upload tem limite, mas gravação/validação e JSON extensos podem ultrapassar orçamento de interface. |
+| D26 | P0/P2 | Auditoria já minimiza conteúdo; stores/outbox/arquivos possuem políticas distintas de retenção/backup | Definir ciclo de vida único, backup consistente, restauração testada e redaction de erro/argumentos. Revisar permissões de arquivos e destinos. Não alegar conformidade ou backup completo apenas pela presença de helpers. |
+| D27 | P1 | `main.py:267` chama `context.start()` antes de mostrar a janela; `core/app_context.py:204` importa bibliotecas opcionais e `:314` prepara embeddings quando habilitados | O caminho de partida contém trabalho pesado antes da janela principal. Separar configuração essencial de carga opcional; recursos sinalizam preparando/pronto/falhou. Cronometrar partida real e não atribuir um número de segundos sem medir. |
+| D28 | P1 | `ui/chat/chat_view.py:119` acumula cada token e atualiza o conteúdo integral do balão | Pode aumentar custo de renderização em respostas longas. Agrupar atualizações, renderizar parcialmente durante o stream e finalizar Markdown ao término; medir custo, seleção de texto e rolagem. Congelamento e complexidade exata ainda precisam de reprodução. |
+| D29 | P2 | `core/config.py:264` mantém Settings legado, mas `get_settings()` encaminha ao canônico; há ModelRouter em `core/llama_cpp.py:682` e `core/model_router.py:478` | Há dívida de compatibilidade e potencial divergência; não são duas configurações ativas comprovadas em todos os caminhos. Mapear imports/consumidores/testes, migrar e manter adaptadores temporários antes de remover classes. O comentário sobre 7B-VL não determina o modelo configurado. |
+| D30 | P1/P2 | `Dockerfile` usa `COPY . .`; `.dockerignore` não existe no estado inspecionado | O contexto de build pode incluir dados, modelos, ambientes e segredos locais. Definir allowlist/exclusões e conferir o artefato; separar pacote desktop de serviço web sem interface gráfica. Não construir/publicar imagem com o contexto atual antes dessa correção. |
+| D31 | P0/P2 | `core/conversations.py:66`/`:70` grava backup versionado com `Path.write_text`, fora do helper atômico | Interrupção pode deixar backup incompleto. Usar escrita atômica durável e permissões antes da exposição; testar interrupção, recuperação e ordenação das versões. Presença de arquivo não prova backup recuperável. |
+| D32 | P2 | UI usa textos distribuídos; `ui/chat/input_area.py` contém nomes acessíveis em controles específicos, sem evidência de auditoria completa nesta rodada | Avaliar teclado, foco, leitura assistida, contraste e erro por canal. Organizar catálogo pt-BR sem exigir tradução integral para o primeiro piloto. Ausência de auditoria não prova que todo controle seja inacessível. |
+
+Bandit apontou duas ocorrências de severidade média: construção de SQL em
+`core/business_records.py:157` e parsing XML em `core/web_research.py:143`. Na inspeção, o SQL usa
+placeholders e valores parametrizados: o alerta não comprova injeção. XML externo deve ter
+parsing defensivo e testes de payload adversarial; a leitura já tem limite de bytes. Zero alertas
+altos desse scanner não significa ausência de vulnerabilidade, especialmente nas ACLs acima.
+
+Dois contratos falharam de forma reproduzível nesta rodada. Em
+`test_browser_refusal_is_reported_as_task_failure`, a recusa simulada do navegador produziu
+mensagem de falha seguida de “Tarefa ... concluida”; a avaliação deve distinguir o efeito obtido
+do término do fluxo. Em
+`test_legacy_file_changed_by_old_version_does_not_replace_sqlite_records`, a alteração do JSON
+legado não foi sinalizada como o teste espera: `BusinessRecordService._check_legacy_signature`
+apenas atualiza a assinatura. Isso não demonstrou perda dos registros SQLite; exige uma decisão
+explícita sobre avisar/reconciliar escritas de versões antigas e atualizar o contrato com evidência.
+
+### Ajustes à proposta do Muse Spark
+
+- A documentação já tem índice em `docs/README.md`; melhorar o índice existente.
+- Perguntas rápidas já dispõem de desvios sem modelo; preservar e medir esses desvios, em vez de
+  carregar um modelo de 0,6B/3B para respostas que não precisam de inferência.
+- Função síncrona executada num worker não demonstra bloqueio de Qt. Rastrear o chamador de cada
+  relatório/refresh; a inicialização antes da janela e atualização de stream são achados próprios.
+- `api_key="dummy"` em `local://llama` é compatibilidade, não credencial exposta comprovada.
+  Remover apenas quando consumidores deixarem de depender do contrato.
+- `except Exception` pode ser legítimo na fronteira do worker. Distinguir captura final com
+  registro/propagação de erro ocultado; preservar cancelamento e timeouts. Não substituir todos
+  os tratamentos por uma classe genérica que apague a causa.
+- `print` é aceitável em ferramentas CLI; proibir saída acidental/sensível no runtime e usar
+  logs estruturados. Tipagem mais rigorosa começa nas fronteiras críticas, sem exigir modo
+  estrito global antes de corrigir os erros existentes.
+- Não usar 500 linhas como limite de qualidade. Extrair responsabilidades e testar contratos;
+  não dividir uma classe só para satisfazer contagem.
+- Limites de listagem são paginação, não corte silencioso de resultados. Não restringir memória
+  a top-1 nem reduzir iterações de toda tarefa como solução universal.
+- Warm-up respeita o lock do backend e a fila. Não gerar simultaneamente no mesmo modelo para
+  disfarçar tempo de carga. Manter durabilidade de banco; qualquer mudança de fsync/synchronous
+  precisa de teste de queda e política explícita, não apenas de benchmark mais rápido.
+
+## Cobertura empresarial a entregar
+
+Disponibilidade real exige schema, serviço, API/tela, ferramenta do agente, permissão e teste de
+conclusão. Cadastro visível não basta para declarar um módulo completo.
+
+| Módulo | Base atual observada | Fluxo prioritário e validação |
+| --- | --- | --- |
+| Estoque | Itens, entradas/saídas, status e relatórios | Saldo transacional, histórico completo, reposição, busca/paginação; entrada duplicada não altera saldo duas vezes. |
+| Clientes | Cadastro via registros empresariais e ferramentas de listar/cadastrar | Busca exata, dados de contato e vínculo a orçamento/atendimento; não misturar clientes homônimos. |
+| Fornecedores | Cadastro próprio, busca e ferramentas | Persistência confiável, vínculo ao produto e lead time; concorrência desktop/web. |
+| Produtos e serviços | Catálogo comercial e operações | Código único, preço/custo Decimal, vínculo válido e indicadores consistentes. |
+| Orçamentos | Cadastro e workflow; campos genéricos | Itens, totais calculados, versão e estado; PDF reconcilia com os dados da proposta. |
+| Financeiro | Catálogo/cadastro genérico; sem ferramentas correspondentes no mapa | Contas a pagar/receber, categorias, vencimento, estado e fluxo de caixa; não simular integração bancária ou contabilidade fiscal. |
+| Agenda | Compromissos, lembretes e ferramentas | Datas/timezone, intervalo explícito, recorrência e cancelamento; nenhum compromisso omitido sem aviso de paginação. |
+| Processos e prazos | Cadastro e workflow | Datas, responsáveis, pendências e histórico; lembretes não equivalem a aconselhamento jurídico. |
+| Documentos | Biblioteca, processamento, RAG e preenchimento | Arquivo selecionado, dados com origem, preservação do modelo e download de DOCX/PDF verificado. |
+| Relatórios | Geração local e artefatos | Fonte explicitamente autorizada, cálculos conferidos e conteúdo correspondente ao pedido. |
+| Memórias | Busca local e aprendizado de fatos | Origem, correção e revogação; separar pessoa/empresa/conversa e hipótese/fato. |
+| Canais e notificações | Integrações e outbox; sem ferramentas equivalentes no mapa | Canal/contato autorizados, confirmação de efeito externo, entrega rastreada e reenvio sem reexecutar negócio. |
+
+## Arquitetura alvo
+
+```text
+Desktop / Web / Celular / WhatsApp
+             |
+      Ingresso comum: identidade + intenção + fontes autorizadas
+             |
+      Operação tipada e critérios de conclusão
+        /                 |                    \
+Consulta determinística  Tarefa com ferramentas  Pergunta para o modelo
+        \                 |                    /
+         Serviços de domínio e repositórios locais
+             |
+      Evidência -> validação -> artefato -> entrega por canal
+```
+
+Uma camada central de autorização atende todos os caminhos, incluindo cache, jobs e downloads.
+Dados compartilhados pela empresa e dados privados por usuário têm políticas diferentes. Uma
+instalação por empresa é o ponto inicial; hospedagem de várias empresas no mesmo serviço depende
+de isolamento específico validado, não de acrescentar um login.
+
+## Plano incremental e retomável
+
+O estado abaixo acompanha a implementação. Cada etapa entrega diff, testes e registro de medição.
+Não é necessário terminar toda a reorganização para corrigir integridade ou latência.
+
+| Etapa | Dependência | Primeiro pacote verificável | Estado |
+| --- | --- | --- | --- |
+| E0 | Auditoria atual | Inventário, baseline reproduzível e protocolo de testes | Concluída no escopo local; modelo real pendente em E3 |
+| E1 | E0 mínimo | Histórico do estoque, backup, propriedade/ACL; depois migração e fechamento | E1.1–E1.3 validadas; E1.4 prepara/recupera cópias e mantém legado local; aceite/ativação reais e limites de auditoria pendentes |
+| E2 | E0; E1 nas fontes alteradas | Consultas independentes e cancelamento; depois partida/stream/refresh | E2.1/E2.2/E2.3.1 validadas no escopo registrado; espera do JEV, pedido breve e cache de memórias corrigidos; consultas locais independentes e prioridades pendentes |
+| E3 | E0; instrumentação de E2 | Configuração efetiva e fallback; depois orçamento de contexto | Pendente |
+| E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Pendente |
+| E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | Pendente |
+| E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | Pendente |
+| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | Pendente |
+| E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | Pendente |
+| E9 | Etapas aprovadas no escopo do piloto | Piloto, comparação e dossiê | Pendente |
+
+Empacotamento seguro, correção de falha de autorização e tratamento de dados não aguardam uma
+refatoração em E8. Protótipo interno de demonstração pode antecipar um roteiro de E9 com dados
+sintéticos e limitações declaradas; não equivale a produto pronto. Prazo/custo por pacote serão
+estimados após E0, com base no trabalho restante, sem compromisso de 4–6 semanas nesta revisão.
+
+### E0 — baseline e definição do produto
+
+- Congelar uma cópia de referência dos resultados, sem reverter as mudanças atuais.
+- Inventariar operações realmente entregues, versões do Python/backend/modelos e extras instalados.
+- Criar conjunto de cenários sintéticos por módulo, por canal e por classe de hardware.
+- Identificar consumidores de Settings/routers legados e operações de UI que chamam I/O/modelo.
+- Registrar conflitos/sobreposições com mudanças do usuário/OpenCode por arquivo; reaproveitar
+  correções já feitas e manter cópia recuperável do estado que será alterado, sem commit automático.
+- Classificar as duas falhas reproduzidas: defeito de comportamento ou contrato desatualizado.
+  Corrigir comportamento incorreto; não apagar teste apenas para produzir relatório verde.
+- Separar golden tests que carregam modelos reais, com timeout e execução explícita. Montar
+  a bateria curta e a bateria real, com relatório dos cenários não executados.
+- Separar serviço monoempresa compartilhado de conversas pessoais e funcionalidades futuras.
+- Entrega: matriz de capacidade/risco, baseline e parâmetros do piloto. Aceite: comandos repetíveis,
+  sem dados pessoais, distinguindo modelo frio/quente, mocks e testes reais.
+
+### E1 — dados e permissões confiáveis [P0, D01–D06, D26, D31]
+
+- Corrigir histórico e escrita incremental do estoque; testar falha no meio da transação e saldo.
+- Migrar fornecedores com backup/checagem de integridade e rollback de schema.
+- Definir detecção/aviso para alterações em arquivos legados por versões antigas; demonstrar que
+  registros não são sobrescritos nem alterações legítimas ignoradas sem aviso.
+- Adicionar propriedade e ACL a jobs, conversas, anexos, eventos e agendamentos.
+- Aplicar papéis por módulo/ação; `acesse` libera escopo apenas dentro dos privilégios da conta.
+- Migrar gravação dos backups de conversa para o helper durável; restaurar num diretório isolado
+  e verificar contagem, saldos e vínculos antes de considerar um backup útil.
+- Tornar rastreáveis alterações por serviço, inclusive caminhos diretos: ator, operação, fonte,
+  resultado e versão. Ocultar conteúdo sensível nos logs; identificar efeito sem copiar documento.
+- Definir retenção/exportação por classe de dado e tratamento de interrupção entre efeito e resposta.
+- Entrega: testes com dois usuários, dois processos e ações duplicadas. Aceite: zero leitura/ação
+  cruzada não autorizada nos cenários; nenhuma perda de movimentação; restauração demonstrada.
+
+### E2 — responsividade diária, partida e interface [P1, D09, D16, D25, D27–D28]
+
+- Ampliar consultas diretas com filtros/schemas, mantendo o modelo para ambiguidade real.
+- Criar fila limitada por identidade, prioridade interativa, backpressure e cancelamento visível.
+- Consultas locais não devem esperar relatório/LLM; serializar o modelo conforme recursos disponíveis.
+- Instrumentar prefill, geração, busca, locks, persistência, artefatos e entrega; retirar trabalho
+  de calibração/extrator não urgente do caminho de resposta.
+- Fazer ingressos web/desktop/WhatsApp usar o mesmo encaminhamento. Conversa e pergunta geral
+  não viram tarefa só pelo modo Work; leituras simples evitam modelo, sem proibir análise que
+  realmente exige combinar fontes. Preservar comandos explícitos e autorizações.
+- Partida: mostrar a janela com configuração/identidade prontas; carregar embeddings, voz e
+  recursos opcionais sob demanda ou numa fila de fundo. Cache de hardware com invalidação;
+  diagnóstico de saúde não faz stop/start bloqueante na thread Qt.
+- Recursos pesados têm preparando/pronto/falhou/cancelado; impedir duas cargas concorrentes do
+  mesmo modelo. Cancelamento ou shutdown libera locks, iteradores e workers com resultado claro.
+- Stream: testar agregação entre 50–100 ms como parâmetro inicial, sem perder texto final, seleção,
+  rolagem ou cancelamento. Status do agente permanece recolhido por padrão, igual entre canais.
+- Listagens, agenda e Kanban: leitura em worker quando pesada, paginação e atualização por versão;
+  medir antes de virtualizar. Visualizador/voz reduzem trabalho segundo recursos e preferência.
+- Aceite: metas da tabela abaixo, inclusive durante um relatório longo; cancelar libera recursos
+  e não repete efeito já executado. Benchmark demonstra o benefício antes de ampliar paralelismo.
+
+### E3 — backend e contexto por hardware [P1, D10–D13]
+
+- Unificar prioridade configuração explícita -> perfil medido -> padrão seguro; respeitar CPU.
+- Informar modelo/hash, backend, contexto real, configuração de carga e motivo de fallback.
+- Aplicar perfil apenas como recomendação segura quando não houver override explícito; verificar
+  suporte efetivo do backend instalado. “GPU detectada” não significa camadas realmente na GPU.
+- Medir modelo residente, memória livre e uso real por etapa. Evitar descarregar/recarregar a cada
+  pergunta e evitar modelos adicionais residentes no perfil de 8 GB sem orçamento demonstrado.
+- Reservar saída conforme operação e espaço efetivo; incluir schemas/templates na contagem.
+- Pedidos curtos continuam curtos; documentos usam seções/continuação verificável. Truncamento
+  fica explícito, como já ocorre em parte de `ai/react.py`; não cortar silenciosamente.
+- Testar 16k e 24k no setup atual. Só adotar 24k após estabilidade/latência aceitáveis; 32k é experimento.
+- Testar batch, threads, offload e atenção otimizada separadamente, quando suportados; não definir
+  valores universais pelo nome da placa. CPU/RAM/iGPU usam perfil próprio.
+- Comparar qualquer troca de modelo em velocidade, qualidade, tamanho em disco, licença e modo
+  offline; modelo menor não será adotado apenas por acelerar um caso fácil.
+- Aceite: overrides efetivos, reload necessário funcionando, fallback explicado e teste frio/quente
+  sem OOM. `FileNotFoundError` solicita correção de arquivo, não redução de contexto.
+
+### E4 — módulos empresariais completos [P1, D07–D08]
+
+- Contratos e operações tipadas para cada linha da matriz, usando serviços existentes.
+- Financeiro começa por controle gerencial local; notificações expõem canais disponíveis de verdade.
+- Consultas SQL paginadas, filtros, relacionamentos, Decimal e validação de datas.
+- Parser compartilhado para filtros comuns: clientes de uma cidade, estoque abaixo do mínimo,
+  compromissos por período. Entrada ambígua pergunta só pelo campo necessário, sem inventar dados.
+- Acesso explícito ao módulo não troca modo nem amplia escrita. Relatórios locais recebem uma
+  capacidade adequada ao pedido e à política, com fonte autorizada e operação pesada em worker.
+- Aceite: fluxo ponta a ponta por módulo nos canais disponíveis; `acesse` funciona com sidebar oculta;
+  nenhuma consulta a módulos alheios; relatórios reconciliados com a mesma versão dos dados.
+
+### E5 — inteligência com evidência [P1, D14–D18]
+
+- Resolver entidade/documento antes da busca; fontes estruturadas com arquivo, página/hash e data.
+- Estado de conversa incremental com objetivos, correções e pendências; aprendizagem seletiva.
+- Separar fatos do usuário, evidência de ferramenta e hipótese do modelo; preservar correções,
+  datas, conflitos e incerteza. Memória persistente permite revisar/corrigir/excluir registros.
+- Combinar histórico recente e resumo de estado, com orçamento e origem; não aumentar contexto
+  indefinidamente para guardar conversa. Testar referência como “esse PDF”, mudança de assunto
+  e retomada sem herdar permissões do turno anterior.
+- Resultado de ferramenta distingue sucesso vazio, falha, evidência útil e efeito confirmado.
+- Falha de abertura/consulta nunca recebe rodapé de sucesso. Progresso corresponde a documentos
+  lidos, entidades resolvidas, cálculos ou artefatos validados; texto diferente não basta.
+- Validadores por tarefa; tratar ambiguidade, falta de fonte e ausência de progresso com motivo útil.
+- Aceite: prova de dez questões fundamentada no PDF correto; formulário preenchido no DOCX;
+  memória corrigida respeitada; resposta local desconhecida não inventa instituição/sede/vínculo.
+
+### E6 — pesquisa e entrega confiáveis [P1, D20]
+
+- Pesquisa com consulta adequada, fontes abertas, datas/localidade e suporte de afirmações.
+- Cache com validade e origem; timeout proporcional; parsing web/XML defensivo.
+- Modo offline integral falha cedo para rede; em modo com web, distinguir ausência de evidência,
+  erro de conexão e fonte ambígua. Não usar resposta local inventada como fallback de pesquisa.
+- WhatsApp com reconexão, deduplicação, estado de entrega e formatação própria de texto/anexos.
+- QR e sessão têm estados visíveis e recuperação; texto evita tabelas Markdown extensas no
+  WhatsApp. Identidade do remetente vincula a conta autorizada; contato/ação externa é inequívoco.
+- Usar fila de saída persistente, retentativa limitada e idempotência. Resultado gerado,
+  enviado e recebido/confirmado pelo transporte são estados diferentes, sem prometer leitura humana.
+- Aceite: clima/notícia usam evidência obtida; falha de conexão informada; PDF correto entregue;
+  repetir entrega não executa novamente entrada/saída; nenhuma mensagem real a terceiros em testes.
+
+### E7 — escala local e hardware potente [P1/P2, D15, D19]
+
+- Medir busca e cadastros com 1k/10k/100k registros sintéticos e coleções vetoriais crescentes.
+- Aumentar capacidade conforme memória livre, backend e latência, com orçamento compartilhado
+  para LLM, embeddings, OCR e voz. Uma política única não pode impor a todos a limitação de 8 GB.
+- Paralelizar I/O e processamento independente antes de tentar vários LLMs residentes.
+- RAG: pré-filtrar por documento/escopo, vetorização e cache por versão. Busca lexical/híbrida e
+  reranking seletivo são alternativas a comparar em tempo e qualidade; não reduzir top-k às cegas.
+- JEV/reflexão/semântica recebem orçamento próprio e fallback que conserva políticas. Registrar
+  o ganho de qualidade por custo; indisponibilidade nunca elimina autorização determinística.
+- Aceite: relatórios p50/p95, RAM/VRAM e tarefas concorrentes; scheduler não gera starvation;
+  escala superior demonstra benefício de throughput sem reduzir sucesso/isolamento.
+
+### E8 — organização, acessibilidade e distribuição [P2, D21–D24, D29–D30, D32]
+
+- Extrair de ReAct: contexto, seleção/dispatch de ferramentas, execução, evidência e apresentação.
+- Registro declarativo único liga módulo, serviço, schemas, ferramentas, políticas e canais.
+- Modularizar frontend/desktop mantendo comportamento; reduzir dependências obrigatórias pesadas
+  conforme uso, preservando extras e funcionamento offline.
+- Organizar utilitários e fechar lint/formatação/tipagem crítica; sincronizar lock; CI por categoria
+  (rápida, integração, modelo real, offline, segurança e build/instalador).
+- Deprecar Settings/routers legados depois de migrar consumidores; adaptadores documentados durante
+  transição. Arquivar scripts com finalidade/recuperação; não deletar só por falta de import.
+- Erros com código por domínio, causa técnica em log privado e mensagem acionável no canal;
+  preservar cancelamento. Tipar mensagens, ferramentas, autorização, persistência e scheduler
+  primeiro; aumentar rigor por pacote. Manter stdout adequado em utilitários CLI.
+- PT-BR: consolidar textos e glossário, explicar o propósito dos componentes em documentação
+  para iniciantes e comentar decisões não óbvias. Outras línguas dependem do piloto, sem duplicar
+  cada linha do código em comentários. Auditar teclado, foco, contraste e leitura assistida.
+- Pacote desktop e serviço web têm entradas/dependências distintas. Corrigir contexto Docker
+  e verificar que build/instalador não levam `.env`, chaves, sessões WhatsApp, bancos, documentos,
+  modelos ou ambientes de desenvolvimento. Adicionar smoke test em ambiente limpo.
+- Versionar instalador a partir da release, documentar atualização/rollback e avaliar assinatura
+  e custo operacional. Consolidar launchers por destino, preservando atalhos em uso.
+- Atualizar changelog, guias e índice existente. Suporte gera pacote local de diagnóstico com
+  prévia/redaction e escolha explícita de envio; telemetria externa continua opt-in e respeita offline.
+- Revisar exceções de auditoria com motivo, responsável, prazo e verificação compensatória.
+  Testar dependências e build de fato; ferramenta de lint não substitui teste de autorização.
+- Aceite: release reproduzível em ambiente limpo, versão rastreável, rollback e installer sem dados
+  pessoais. Não basta a aplicação iniciar no ambiente de desenvolvimento.
+
+### E9 — pilotos e dossiê para financiamento [depende de E1–E8 no escopo vendido]
+
+- Pilotos delimitados: estoque/orçamento em PME; documentos/agenda em educação; registro de
+  tarefas administrativas. Dados sintéticos antes de dados reais com consentimento e isolamento.
+- Comparar baseline com as melhorias no mesmo modelo/hardware/dataset; medir tempo humano economizado,
+  sucesso verificável, correções exigidas, offline, consumo e custo operacional.
+- Demonstrar um fluxo empresarial completo e um documental: entrada/consulta/relatório reconciliado
+  e leitura de PDF/preenchimento de DOCX com arquivo real. Incluir um caso de falha e recuperação.
+- Preparar matriz de funcionalidades com disponível/parcial/planejado e limitações por hardware;
+  roteiro reproduzível de demo com modelo frio/quente, dados sintéticos e fallback explícito.
+- Entrega: demonstrador instalado, resultados reproduzíveis, arquitetura, riscos, cronograma e
+  orçamento por pacote; plano de manutenção e de resposta a falhas.
+- Separar melhoria de engenharia de hipótese de pesquisa. Hipóteses possíveis: planejamento com
+  evidência em modelos pequenos; recuperação incremental de conversa; agendamento sob restrição de
+  recursos. A inovação e o enquadramento devem ser demonstrados frente a comparadores e ao edital.
+- Não declarar nível de maturidade, conformidade ou vantagem competitiva só com número de testes.
+
+## Perfis de execução propostos (a validar)
+
+| Perfil | Hardware de referência | Estratégia inicial |
+| --- | --- | --- |
+| Essencial | CPU, 8–16 GB RAM, sem GPU dedicada | Operações de negócio sem LLM; modelo pequeno instalado e certificado; contexto conservador; OCR/indexação agendados; voz/visão opcionais. Testar 8 GB para definir suporte, não prometer paridade de velocidade. |
+| Intermediário limitado | 16 GB RAM, GPU 4–6 GB ou memória compartilhada | Avaliar modelo/quantização e offload parcial com memória efetiva. Recursos opcionais e contexto conservadores; GPU integrada não recebe a mesma classificação de uma dedicada. |
+| Equilibrado | 16–32 GB RAM, GPU dedicada 6–8 GB | Um modelo principal residente, consultas diretas e orçamento para embeddings/voz. Contexto depende do backend/modelo; começar conservador e testar 24k. |
+| Avançado | 32–64+ GB RAM, GPU 12–24+ GB | Modelo/ctx mais amplos quando medidos, mais I/O concorrente e serviço local multiusuário com fila. Múltiplos modelos só com benefício de qualidade/throughput comprovado. |
+
+Essas classes são propostas de teste, não mínimos certificados ou estimativas de tokens/s.
+RAM total, VRAM nominal e suporte declarado de GPU não substituem teste do backend instalado.
+SSD, modelo/hash, quantização, tokens de entrada/saída e carga simultânea devem constar dos resultados.
+
+O setup Ryzen 5 5500/RX 7600 8 GB/32 GB/SSD 1 TB é a referência inicial do perfil equilibrado,
+não a definição de hardware potente para todos os cenários. Medir também espaço livre/temporários,
+tempo de carga em SSD e disputa de memória com outros aplicativos da empresa. Modelos maiores
+e vários modelos residentes no perfil avançado dependem de medição e não são entregas obrigatórias.
+
+## Metas de aceite iniciais (propostas, não resultados)
+
+| Cenário | Meta inicial | Condições |
+| --- | --- | --- |
+| Identidade/capacidades | p95 <= 500 ms | Núcleo local, persistência incluída, zero inferência/embeddings/RAG; medir canal separadamente. |
+| Janela pronta para interação | <= 15 s como alvo inicial | Partida fria no hardware de referência, sem aguardar modelo/embeddings opcionais; medir separadamente a disponibilidade de cada recurso. Reavaliar no perfil essencial. |
+| Consulta empresarial direta | p95 <= 1 s | Perfil equilibrado, 10k registros, índice/filtro, sem LLM; alvo no essencial definido após baseline. |
+| Pergunta curta com modelo quente | primeiro conteúdo útil p95 <= 3 s; completa <= 15 s | Perfil equilibrado, entrada <= 1k e saída até 256 tokens, sem rede. Excluir status genérico da medida. Validar viabilidade. |
+| Cancelamento | confirmação na UI <= 300 ms; liberação cooperativa p95 <= 2 s | Medir prefill/OCR/RAG separadamente; chamada nativa não interrompível deve ter limite e comportamento documentado. |
+| Relatório operacional direto | p95 <= 5 s | Até 10k registros e exportação padrão; inspeção do arquivo e download incluídos; sem redação longa pelo LLM. |
+| Tarefa documental generativa | >= 90% de conclusão correta no corpus de piloto | Pelo menos 100 casos variados; avaliador confere formato, conteúdo, fonte e campos. Latência segmentada por OCR/páginas/tokens. |
+| Acesso e efeitos | 0 acessos cruzados e 0 efeitos duplicados na bateria | Casos adversariais, interrupção e reconexão; resultado da bateria não garante ausência universal. |
+
+Para rede/WhatsApp, medir até recepção/ack do transporte. Latência interna não equivale a entrega
+ao usuário. Aumentar teto de saída permite respostas longas e também aumenta o tempo de geração.
+Interface permanece utilizável em carga, com indicador de recurso indisponível e cancelamento.
+Trabalho pesado acima de 100 ms deve ser retirado da thread Qt; perfis de renderização e I/O
+registram eventuais bloqueios, além do tempo total de resposta. Não estabelecer tokens/s mínimos
+ou perda percentual ao aumentar contexto antes do benchmark real.
+
+## Protocolo de medição e evidência
+
+- Baseline versionado; ambientes isolados; dados sintéticos com seed/hash, sem documentos pessoais.
+- Faixas de entrada/saída, modelo frio/quente, ao menos 30 amostras de latência por cenário,
+  p50/p95/pior caso e falhas. Qualidade precisa de casos variados, não só repetir uma pergunta.
+- Medir primeiro token nativo, primeiro conteúdo útil, resposta final, arquivo pronto e entrega.
+- Separar espera de fila/lock, leitura, RAG, classificação, carga, prefill e geração.
+- Registrar consumo e fallback; picos requerem coleta ao longo do teste, não uma leitura final.
+- Cenários: acentos/pontuação/`TAREFA:`, saudações compostas, mudança de assunto, correção,
+  homônimos, PDF ambíguo, base vazia, cache desatualizado, offline, timeout, cancelamento,
+  queda entre efeito e resposta, envio duplicado e acesso entre contas/processos.
+- Tipagem/lint/testes não substituem avaliação do modelo real. Comparações só com mesmo cenário,
+  hardware, modelo e carga; medidas históricas de outro modelo não são baseline desta rodada.
+
+## Verificações da auditoria original — não repetidas na revisão documental
+
+- Configuração local lida: Qwen3 8B Q4_K_M, contexto 16.384, num_predict 8.192, chat 1.536,
+  tarefa 3.072; acesso explícito e JEV ligados; pruning JEV desligado.
+- Hardware detectado: Ryzen 5 5500 (6C/12T), RX 7600 8.192 MB, 32 GB RAM.
+- Reprodução sem modelo: perfil simulado sem GPU escolhido como `completo`; override de 24k/CPU
+  retornado como 16k/-1; reserva de contexto 2.457 vs teto de tarefa 3.072; parcelas máximas 105%.
+- Benchmark de coordenador/persistência: 25 amostras por quatro frases; zero chamadas ao modelo.
+  Identidade: mediana 184,38 ms/p95 192,56; capacidades: 184,21/187,77;
+  identidade com prefixo: 184,92/192,74; capacidades com prefixo: 210,39/372,24.
+  Artefato: `data/logs/enterprise-audit-fast-2026-10-07.json`.
+  Houve suíte/checks concorrentes nesta máquina; não comparar esses números diretamente com dias
+  anteriores nem concluir regressão de latência. Máximo isolado de 1.206 ms no último cenário.
+- Ruff global: 106 ocorrências; 104 em utilitários novos da raiz e 2 de whitespace em
+  `ui/chat/input_area.py`. Formatação de runtime: 12 arquivos da UI pendentes.
+- Manifestos: sync de requirements aprovado; checagem do lock informou `pylock.toml` desatualizado.
+- Bandit: 2 alertas médios, nenhum alto nessa execução, com configuração de exclusões existente;
+  análise e limites descritos acima. Não foi feita auditoria atual de dependências pela internet.
+- Mypy em `core/ workers/ ai/ --ignore-missing-imports --no-error-summary`: reprovado;
+  ocorrências em tipos de mensagens/histórico, autorização, ReAct, engine, tarefas, WhatsApp e
+  composição dos serviços web. Vários avisos indicam ausência de estreitamento de tipos;
+  não significam automaticamente falha em runtime. Devem ser corrigidos nas fronteiras críticas.
+- Suíte ampla `-m "not slow and not integration"`: 2.279 itens coletados; execução interrompida
+  durante `tests/test_golden_set.py`, que chama o codificador real sem marca de teste lento.
+  Uma falha já apareceu em `tests/test_direct_browser.py`. A suíte ampla não foi aprovada nesta
+  rodada. Separar testes de modelo real por marca/timeout é parte de E8.
+- Bateria dirigida de contratos: **494 aprovados, 2 falhas, 57,20 s**, abrangendo encaminhamento,
+  acesso a módulos/ferramentas, consultas sem confirmação extra, agenda, chat, capacidades,
+  navegador, funcionamento offline, escopo no WhatsApp e tarefas. As duas falhas são os contratos
+  de JSON legado e recusa do navegador descritos acima; ambas também reproduzidas isoladamente.
+  Os testes usam isolamento e mocks quando aplicável; não comprovam inferência real, pareamento
+  do WhatsApp ou entrega externa. Houve 11.745 avisos, predominantemente de depreciação do plugin
+  asyncio no Python instalado. Não equivalem a 11.745 falhas da aplicação; compatibilidade da
+  ferramenta de testes deve entrar na manutenção de E8.
+
+## Termos usados no plano
+
+| Termo | Significado prático |
+| --- | --- |
+| Baseline | Medições de referência feitas antes da mudança, nas mesmas condições da comparação. |
+| p50 / p95 | Tempos abaixo dos quais ficam 50% / 95% das amostras; p95 evidencia respostas lentas que a média esconde. |
+| Modelo frio / quente | Ainda precisa ser carregado / já está residente e pronto para inferência. |
+| Primeiro conteúdo útil | Momento em que começa a resposta efetiva, excluindo avisos como “estou pensando”. |
+| Prefill / geração | Processamento do texto de entrada / produção dos tokens da resposta. |
+| RAG | Busca de trechos em fontes locais para fundamentar a resposta do modelo. |
+| Worker | Execução em segundo plano, permitindo que a interface continue respondendo. |
+| Lock / fila | Controle de acesso simultâneo a um recurso / organização dos pedidos que aguardam execução. |
+| ACL / escopo | Quem pode acessar cada recurso / quais fontes aquele pedido pode consultar. |
+| Idempotência | Repetir a tentativa não duplica uma entrada de estoque, pagamento ou outro efeito. |
+| Artefato | Arquivo de resultado real, como DOCX/PDF, validado e disponível para baixar. |
+| Critério de aceite | Evidência necessária para considerar a entrega concluída, sem apenas presumir sucesso. |
+
+## Como retomar
+
+Próximo pacote: **aceite real e fechamento do escopo de E1.4**.
+Para retomar, usar: “Continue a etapa E1.4 de docs/PLANO_EVOLUCAO_EMPRESARIAL.md, lendo também
+docs/enterprise-progress.md e docs/propriedade-e-permissoes.md; preserve as alterações existentes
+e registre os resultados”.
+E0.1/E0.2 foram entregues no escopo local; E1.1 e E1.2 implementadas e testadas com dados sintéticos.
+E1.2 migra fornecedores, protege backups/arquivos legados e acrescenta 30 regressões. A bateria
+ampliada passou com 626 testes; detalhes, verificação final e limitações em enterprise-progress.md.
+Não iniciar ativação dos serviços existentes ou declarar avaliação de modelo real como concluída
+sem o respectivo procedimento e evidência. E1.3 implementa propriedade, permissões, identidade dos
+workers/canais e isolamento de eventos; detalhes e bateria final no registro de progresso.
+Validação final: 932 testes aprovados em 145,103 s; Ruff nos 27 arquivos Python do pacote.
+E1.4 deve preparar migração explícita e reversível do legado, validar vínculos da janela/celular,
+concluir rastreabilidade/retenção pendentes e demonstrar restauração antes da ativação real.
+
+Atualização E1.4: por decisão do usuário, manter dados antigos no operador `local`. Ferramenta
+administrativa offline com `plan/prepare/verify/restore`, backup conjunto, catálogo de integridade,
+preparação de fontes legadas e suspensão de efeitos pendentes implementados. Caches de modelos
+e relatórios de testes são excluídos explicitamente, preservando os originais. Foram adicionadas
+auditoria de gravações diretas/contas, proteção entre processos e omissão de argumentos/erros
+sensíveis; política de retenção/exportação e protocolo em `migracao-e-retencao.md`.
+Não há troca automática da instalação ativa, transferência para contas ou garantia de auditoria
+transacional universal. Ler a evidência e o primeiro item pendente de E1.4 em
+`enterprise-progress.md`; não repetir E1.1–E1.3 nem alterar o modelo para avançar esta etapa.
+
+Continuação E1.4: aceite do legado local já registrado. Diário transacional implementado para
+gravações protegidas de estoque/fornecedores/memórias/cadastros e contas, incluindo exclusão e
+revogação de sessões; JSONL é projeção auxiliar. Exportação paginada privada disponível.
+Evidências finais/cópia real e primeiro item pendente constam na última seção do progresso.
+E1 permanece sem aceite funcional de produção enquanto vínculos/caminhos/canais não forem
+validados. A nova garantia não cobre automaticamente SQL externo, arquivos e outros stores;
+rotação manual privada dos logs históricos está disponível, sem purgar o diário. Definir
+periodicidade e retenção continua requisito para piloto prolongado.
+
+Atualização de 08/10/2026: preparo e recuperação do conjunto real concluídos. Inventário da
+recuperação corresponde ao backup; verificação independente de 10 bancos, 57 documentos e
+2 arquivos de contas passou. Os 111 checkpoints históricos sinalizados estão encerrados e
+com autorização fechada; preservar sem reatribuição ou replay. O manifesto continua pedindo
+revisão e não autoriza ativação. Uma falha de auditoria por SQL previamente preparado foi
+reproduzida e corrigida pela invalidação dos statements ao vincular a origem da operação.
+Evidência e teste final em `enterprise-progress.md`. Primeiro pendente: mapear as raízes reais
+de runtime e validar login/permissões, `acesse`, downloads e canais em ativação controlada.
+Comparar novamente as origens antes de usar a cópia; não substituir a instalação com um
+snapshot antigo que divergiu, nem iniciar o aplicativo sobre a pasta de recuperação.
+
+Continuação de 08/10/2026: `scripts/enterprise_migration.py review` verifica a integridade do
+conjunto, mapeia todas as raízes e pode conferir a atualização das origens com escritores
+encerrados. É revisão administrativa, sem troca automática da instalação. Contratos de login,
+`acesse`, concessões, revogação e download privado são testados após preparar/copiar um candidato
+sintético em runtime separado. Resultados e atualização da base real no registro de progresso.
+Aceite do runtime ativo e transporte real continuam separados desses testes.
+Revisão real concluída: bundle íntegro e sete raízes corretas; snapshot diverge em dois arquivos
+de configuração/estado do WhatsApp alterados antes desta continuação. Preservados os originais.
+Primeiro pendente atualizado: preparar/recuperar/revisar conjunto novo antes da ativação.
+Bateria ampliada com 1.036 aprovados e verificação final de migração com 47 aprovados; escopos,
+hashes e tempos no registro de progresso, sem interpretar esses números como testes do LLM.
+
+Continuação do snapshot atualizado (08/10/2026): novo conjunto preparado e verificado em
+`.tmp/enterprise-plan/E14-real-20261008-refresh/bundle`; revisão concluída com sete raízes
+corretas e zero diferenças nas origens. Recuperação integral em pasta separada concluída,
+com 38.397 arquivos e conferência independente de 10 bancos, 57 documentos e 2 arquivos de contas.
+Acrescentada opção administrativa `restore --backup-only-recovery`, mantendo a verificação
+integral do original sem depender de candidato danificado; padrão preservado. Bateria final
+de migração passou com 55 testes (oito novos); não são medições do modelo nem aceite ativo.
+Consultar o resultado final/primeiro item pendente no fim de `enterprise-progress.md` antes
+de repetir qualquer procedimento em diretórios já existentes.
+Consolidado privado: `data/enterprise_baselines/e14-refresh-closure-2026-10-08.json`.
+Pacote offline concluído; E1 ainda requer aceite funcional com contas/interfaces/canais reais.
+Primeiro pendente: ativação controlada com login/concessões, `acesse` e downloads, preservando
+o legado local e sem replay de tarefas/mensagens. Revalidar origens se usadas antes da troca.
+
+Continuação do aceite E1.4 em 08/10/2026: piloto TCP com cópia real revisada, login observado,
+comandos seletivos, PDF baixado na interface e isolamento/revogação/WebSocket verificados.
+Modelo nativo medido na RX 7600 com 37/37 camadas offloaded. Eliminada espera repetida pelo
+JEV/KEV indisponível; saídas protegidas antes de exportar e nomes únicos de relatórios.
+Detalhes e limites no último registro de `enterprise-progress.md`; não confundir com ativação
+da instalação original. Primeiro pendente: janela Windows e resposta/arquivo nos canais físicos
+celular/WhatsApp; depois rever origens antes da substituição controlada. E1 permanece em andamento.
+
+Em cada etapa registrar: status, arquivos alterados, cenários, comandos, resultados reais,
+falhas conhecidas, parâmetros do ambiente e próximo item pendente. Uma etapa só é concluída com
+aceite demonstrado; implementação parcial fica explicitamente pendente. Registrar nova versão de
+baseline a cada entrega. Esta análise não autoriza commit, push, envio externo ou publicação.
+
+### Registro obrigatório ao interromper ou concluir um pacote
+
+```text
+Etapa/pacote:
+Estado: pendente | em andamento | concluído | bloqueado
+Objetivo e critérios de aceite:
+Alterações anteriores encontradas e sobreposições:
+Arquivos alterados nesta etapa:
+Validação executada (ambiente, comando/cenário, resultado):
+Medições reais / mocks / metas ainda não medidas:
+Migração, backup e recuperação quando aplicável:
+Falhas, limitações e decisões pendentes:
+Primeiro item pendente e próximo comando/cenário:
+```
+
+Ao retomar, ler este plano e o registro mais recente, conferir o diff atual e executar apenas o
+primeiro pacote pendente. Não repetir benchmark antigo como medição nova. Não mudar “pendente”
+para “concluído” só por alcançar o limite de uso ou por deixar a implementação parcialmente pronta.
+Cada entrega requer comparação apropriada e ausência de regressão no escopo afetado.
+
+Continuação E1.4 em 08/10/2026: o usuário confirmou que o PDF da janela Windows ficou correto.
+Conservada a fonte do relatório genérico após `acesse estoque`; evitado encoder pesado; link Qt
+abre apenas relatório registrado e validado em worker. Companion web agora entrega anexos e
+registra o turno antes das respostas imediatas. Aceite TCP/TLS sintético passou, incluindo QR,
+download, isolamento, recusa sem `acesse` e revogação; não confundir com telefone real.
+
+**Primeira etapa pendente ao retomar:** disponibilidade/pareamento do WhatsApp e aceite físico
+de resposta/arquivo, mantendo canais/dados originais. Verificar também o companion legado da Qt,
+que usa LOCAL e ainda não recebeu integração/aceite de anexos por conta. Depois revalidar origens
+antes de ativar a instalação. E1 continua em andamento. Consultar o último registro de
+`enterprise-progress.md` e `e14-desktop-mobile-acceptance-2026-10-08.json` antes de repetir testes.
+
+Novo ponto de retomada de 08/10/2026: integração de arquivos do companion da Qt implementada e
+aceita localmente por TLS/worker/PDF reais; WhatsApp físico teve aceite humano de resposta e PDF
+aberto. A Qt continua LOCAL e não recebeu login multiusuário. Primeira pendência passa a ser
+o companion no navegador do telefone, seguido de voz e revisão das origens/auditoria antes da
+ativação de dados. Resultados e falhas conhecidas no último registro de `enterprise-progress.md`;
+consolidado do pacote `e14-native-mobile-acceptance-2026-10-08.json`. Preservar a instância normal
+e o pareamento; não repetir tarefas antigas ou substituir a base original para esse aceite.
+
+Atualização do ponto de retomada — 08/10/2026: usuário confirmou voz (transcrição/resposta/fala)
+e download do PDF no navegador do celular. Whisper móvel foi protegido contra download automático,
+tokenizer ausente, cache incorreto, concorrência e cancelamento em esperas. Corrigida inicialização
+concorrente do arquivo de lock Windows encontrada na bateria de auditoria. Consultar o último
+registro de `enterprise-progress.md` e a evidência `e14-voice-audit-acceptance-2026-10-08.json`.
+Primeiro pendente: identificar versão/processo do serviço do aceite e obter um período sem
+escritores para comparar origens/snapshot/diários antes de ativar dados. O bundle antigo não tem
+freshness atual certificada. Preservar sessões/pareamentos; não repetir os aceites já confirmados.
+
+Novo ponto de retomada — 08/10/2026, após o aceite móvel: novo bundle preparado, recuperação
+verificada em pasta separada e revisão das sete raízes concluída com zero divergências no instante
+da revisão. Piloto atualizado em `http://localhost:8792/app`, fontes conferidas contra os 71 hashes
+da bateria de 283 testes e **15 cenários TCP reais aprovados**. Copiados 290 arquivos empresariais/
+runtime; 43.179 chaves de sessões WhatsApp excluídas somente do piloto sem transporte, mantendo
+backup/candidato completos. Original, pareamento e históricos preservados. Detalhes, tempos e
+limites em `enterprise-progress.md`, consolidado `e14-post-mobile-closure-2026-10-08.json`.
+
+**Primeiro pendente:** revisão do lançamento/identidade da instalação normal para a ativação
+final; depois E2 (responsividade e partida). Não repetir snapshots/testes físicos já aceitos
+sem mudança ou risco novo que justifique. Conferir freshness antes de eventual substituição
+de dados, que este consolidado não autoriza. O aceite do piloto está fechado no escopo acima;
+E1 não é declarado pronto para produção, Qt segue LOCAL e retenção operacional prolongada
+continua pendente. Não iniciar serviço sobre `recovered` nem escrever no bundle verificado.
+
+### Ponto de retomada E2.1 — 08/10/2026
+
+Revisão do lançamento normal realizada: atalhos da área de trabalho apontam para os batchs do
+projeto; atalho do Menu Iniciar apontava para executável ausente e foi corrigido para a `.venv`
+e `main.py`, com cópia reversível do anterior. Configuração efetiva lida sem iniciar serviços:
+`acesse` ativo, móvel habilitado e GGUF Qwen3 8B disponível. Não houve substituição de dados,
+replay de tarefas ou ativação da instalação original por este aceite. Retenção prolongada e
+escopo LOCAL da Qt continuam limites de produção, sem impedir E2 nas fronteiras já testadas.
+
+E2.1: bootstrap sem imports/preload de modelos opcionais, RAG aquecido somente quando necessário,
+checagem/recuperação em worker sem aquecer modelo frio, respostas prontas em conversas independentes
+durante inferência. Bateria de 178 testes passou; revisão final da entrada com 21 testes passou
+(há sobreposição, não somar); 15 cenários TCP reais passaram no piloto reiniciado. Medição isolada
+do logging: 38.421,690 ms antes e 0,485 ms depois, sem medir startup completo ou inferência.
+Evidência `e21-startup-acceptance-2026-10-08.json`, detalhes em `enterprise-progress.md`.
+
+**Primeiro pendente E2.2:** abertura da janela sem aguardar GGUF/serviços, estados de preparação
+e falha/cancelamento, e depois fila limitada por identidade com consultas determinísticas
+independentes. Construção da janela ainda levou 2,394 s no smoke isolado e a carga GGUF continua
+no caminho principal. Não declarar E2 inteira concluída nem repetir migração/aceites físicos.
+
+### Ponto de retomada E2.2 — 08/10/2026
+
+Partida em worker implementada: janela aparece antes da carga, mantém identidade/capacidades rápidas,
+mostra preparação/falha/cancelamento e permite tentar novamente. Diálogo de download usa thread Qt;
+fechamento e cancelamento não duplicam limpeza. Fila FIFO limitada no coordenador: 8 pedidos pesados
+no total e 2 por identidade, incluindo ativo; cancelamento remove espera, histórico mantém ordem e
+`queue_wait` é medido. A janela Qt ainda conserva uma resposta por vez; prioridade e consultas locais
+independentes não foram implementadas neste pacote.
+
+Suíte revista: 2.561 aprovados, 3 pulados, 10 lentos/integração excluídos; 15 cenários TCP reais passaram.
+Tentativa anterior abortou em Qt; corrigida preparação de dois testes, sem prova isolada da causa nativa.
+Janela offscreen/cópia privada: construção/show 831 ms, carga pronta 16 s depois, identidade durante
+preparação 321 ms após show. GGUF real reconheceu RX 7600/Vulkan, sem fallback CPU. Não é partida
+completa da instalação normal nem comparação controlada de todas as configurações.
+
+Pergunta geral real: 40,6 s fria, 31,4 s carregada e 6,1 s na repetição; respostas conhecidas paralelas
+188/171 ms. Coletor inicial atingiu HTTP 429 a 10 Hz; coleta a 2 Hz passou, sem alterar a proteção HTTP.
+Tempos são amostras; não atribuir variação à cache/contexto sem separar prefill/geração. Consolidado
+`data/enterprise_baselines/e22-startup-acceptance-2026-10-08.json`, detalhes em `enterprise-progress.md`.
+Piloto E22 apenas na cópia privada em 8792; status/marcador próprios, original/canais preservados.
+
+**Primeiro pendente E2.3:** medir preparação/prefill/geração e contexto da pergunta geral sem ferramentas;
+selecionar otimização com evidência; consultas locais independentes e prioridade/espera justa. Depois
+construção da janela, stream e refresh. Modelo, dependências e configurações globais preservados.
+Não declarar E2 completa ou ativação original concluídas; não repetir snapshots/aceites físicos.
+
+### Ponto de retomada E2.3.1 — 09/10/2026
+
+Implementadas mudanças pequenas após perfil real: a preparação quente era quase toda conexão
+com JEV indisponível, não verificação de GGUF. Intervalo após falha agora 60/120/240/300 s, com
+recuperação antecipada pela saúde positiva do modelo configurado. Decisões concorrentes seguem
+fallback sem criar fila adicional; cancelamento/limite são conferidos antes/depois do provedor.
+`model_prepare` conserva o agregado; `model_readiness`, `model_routing` e `local_decision` mostram
+as parcelas, incluindo a consulta JEV dentro da seleção. Não somar parcelas e agregado.
+
+Corrigido pedido breve singular: “responda em uma frase curta” agora usa o caminho breve já existente
+do template Qwen. Pedidos detalhados, operações e prefixo explícito `TAREFA:` mantêm a política anterior.
+Perguntas gerais continuam geradas pelo modelo. Sem troca de modelo, dependências ou configurações
+globais. Mudanças anteriores do usuário/OpenCode preservadas; cópias `before-*` no pacote privado.
+
+HTTP real indisponível, intervalo de 30 s: segunda consulta 2.044,634 ms antes e 0,031 ms depois.
+Primeira falha continua ~2,06 s. GGUF Qwen3 8B/Vulkan, mesma pergunta sintética após pré-carga:
+8,547 s antes e 4,182 s depois; repetição 7,407 s e 0,875 s. São amostras, sem sementes/percentis
+ou avaliação de qualidade. Contadores nativos e limites em `enterprise-progress.md`; prefill
+da repetição reaproveita contexto, não representa inferência fria. 350 regressões e 15 cenários
+TCP passaram; suíte final ampla aprovada após a correção de memória descrita abaixo. Piloto E23 inicial frio em 8792, 86 fontes fixadas,
+`server-status-e23.json`/`stop-server-e23`, sem canais externos ou substituição da instalação normal.
+
+**Primeiro pendente após fechamento da revisão abaixo: E2.3.2**, para
+avaliar rota de perguntas gerais sem ferramentas e consultas locais independentes, contexto/qualidade,
+prioridades e métricas nativas contínuas. Não aplicar modo breve a raciocínio complexo sem avaliação;
+não declarar E2 completa. Primeira conexão JEV falha e cancelamento nativo ainda são cooperativos.
+
+Revisão da suíte E23: primeira execução ampla teve 2.577 aprovados/1 falha/3 pulados/10 excluídos.
+Falha reproduzida como cache de memórias desatualizado, sem perda dos dois registros salvos.
+Aplicada revisão transacional no esquema 4, preservando dados; migração/rollback/concorrência
+validados em 250 testes selecionados. 88 fontes finais fixadas em `sources-final.json`; piloto
+`serve_final.py`, status `server-status-e23-final.json`/marcador `stop-server-e23-final`.
+Ruff passou em 12 arquivos; suíte ampla final aprovada. Consultar a revisão adicional no
+registro de progresso; não contar a primeira suíte como aprovada nem somar baterias sobrepostas.
+
+**Fechamento E2.3.1 — 09/10/2026:** 2.581 testes aprovados, 3 pulados, 10 lentos/integração
+excluídos; 352,60 s de CLI. 15 cenários TCP aprovados na revisão final, fontes conferidas,
+modelo descarregado e canais externos preservados. Consolidado
+`data/enterprise_baselines/e23-responsiveness-acceptance-2026-10-09.json`.
+Primeiro pendente **E2.3.2: perguntas gerais e consultas locais independentes**, seguido de
+prioridades/espera justa e contexto/qualidade. Primeira conexão JEV indisponível continua ~2 s;
+modo breve automático de toda pergunta geral não foi implantado. E2 e ativação original continuam
+em andamento. Não repetir migração, snapshots ou aceites físicos sem nova razão.

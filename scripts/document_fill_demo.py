@@ -1,7 +1,7 @@
-"""Build reproducible DOCX -> DOCX fixtures and run the actual Celsius pipeline.
+"""Cria exemplos DOCX -> DOCX reproduzíveis e roda o pipeline real do Celsius.
 
-Run from the project root: python scripts/document_fill_demo.py --output-dir <folder>
-Fixtures are fictional and the expected document is authored independently.
+Rode da raiz do projeto: python scripts/document_fill_demo.py --output-dir <pasta>
+Os exemplos são fictícios e o documento esperado foi feito de forma independente.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def create_demo(root: Path, *, fixtures_only: bool = False) -> dict:
     table.cell(3, 1).paragraphs[0].runs[0].text = "( ) Sim ( ) Não"
     template.save(root / "modelo.docx")
 
-    # Expected result does not call the implementation under test.
+    # O resultado esperado não usa o código que está sendo testado.
     expected = Document(root / "modelo.docx")
     expected_values = [
         "João da Silva",

@@ -33,6 +33,8 @@ dist/
 .coverage
 coverage.xml
 htmlcov/
+.tmp/
+pytest_output.txt
 
 # Local app data
 data/

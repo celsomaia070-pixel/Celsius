@@ -11,7 +11,7 @@ from typing import Final
 class ColorTokens:
     """Tokens de cor semânticos (referenciam cores primitivas)."""
 
-    # Primitive colors (escala 0-900)
+    # Cores primitivas (escala 0-900)
     gray_0: str = "#FFFFFF"
     gray_50: str = "#FAFAFA"
     gray_100: str = "#F5F5F5"
@@ -25,7 +25,7 @@ class ColorTokens:
     gray_900: str = "#171717"
     gray_950: str = "#0A0A0A"
 
-    # Brand colors (escala 0-900)
+    # Cores da marca (escala 0-900)
     brand_50: str = "#F0F9FF"
     brand_100: str = "#E0F2FE"
     brand_200: str = "#BAE6FD"
@@ -49,7 +49,7 @@ class ColorTokens:
     accent_800: str = "#1E293B"
     accent_900: str = "#0F172A"
 
-    # Semantic colors
+    # Cores semânticas
     success_50: str = "#F0FDF4"
     success_100: str = "#DCFCE7"
     success_500: str = "#22C55E"
@@ -125,13 +125,13 @@ class RadiusTokens:
 class TypographyTokens:
     """Tokens de tipografia."""
 
-    # Font families
+    # Famílias de fonte
     font_sans: str = "Segoe UI"
     font_mono: str = "JetBrains Mono"
     font_fallback_sans: str = "Segoe UI, system-ui, -apple-system, sans-serif"
     font_fallback_mono: str = "Consolas, 'Courier New', monospace"
 
-    # Font sizes (px)
+    # Tamanhos de fonte (px)
     text_xs: int = 11
     text_sm: int = 12
     text_base: int = 13
@@ -141,13 +141,13 @@ class TypographyTokens:
     text_3xl: int = 22
     text_4xl: int = 28
 
-    # Font weights
+    # Pesos de fonte
     weight_normal: int = 400
     weight_medium: int = 500
     weight_semibold: int = 600
     weight_bold: int = 700
 
-    # Line heights
+    # Alturas de linha
     leading_tight: float = 1.25
     leading_normal: float = 1.5
     leading_relaxed: float = 1.625

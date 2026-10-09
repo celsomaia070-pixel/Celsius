@@ -1,9 +1,15 @@
-"""Cheap, shared routing. No model, embeddings, storage or network imports."""
+"""Classificação barata e compartilhada, sem modelo, embeddings ou rede.
+
+Esta camada normaliza a escrita e identifica a intenção geral. Ela não lê
+dados privados e não decide autorização; essa responsabilidade pertence a
+``core.module_access`` e às políticas das ferramentas.
+"""
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -15,6 +21,21 @@ def normalize_text(text: str) -> str:
 
 def strip_task_prefix(text: str) -> str:
     return re.sub(r"^\s*TAREFA\s*:\s*", "", str(text or ""), flags=re.I).strip()
+
+
+def prefers_brief_answer(text: str) -> bool:
+    words = normalize_text(strip_task_prefix(text))
+    if classify_intent(text).kind != "general" or re.search(
+        r"\b(?:analise|compare|demonstre|prove|profund\w*|detalh\w*|raciocin\w*|passo a passo)\b",
+        words,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:em (?:apenas |somente )?(?:duas|2|uma|1|tres|3) frases?|numa frase|(?:apenas|somente|so) (?:com )?(?:o )?(?:numero|resultado)|resumidamente|brevemente|resposta curta|sem explicacao)\b",
+            words,
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -39,9 +60,9 @@ _CAPABILITIES = (
     r"(?:as )?suas (?:capacidades|funcoes|funcionalidades|habilidades|ferramentas)|"
     r"o que (?:voce |vc )?(?:faz|sabe fazer|pode (?:fazer|realizar))|ajuda|help|me ajuda)"
 )
-_DOMAIN = r"\b(?:estoque|inventario|pecas?|componentes?|itens?|quantidades?|movimentacoes|clientes?|fornecedores?|documentos?|arquivos?|pasta|agenda|compromissos?|orcamentos?|relatorios?|memorias?|lembretes?|reuniao|catalogo|produtos?|vendas?|contratos?|formularios?|planilhas?|anexos?|reposicao|prazos?|vencimentos?|cotad\w*|armazenad\w*|arquivad\w*|guardad\w*|pdf|docx|odt|word|pei|paee|pdi)\b"
+_DOMAIN = r"\b(?:estoque|inventario|pecas?|componentes?|item|itens|quantidades?|movimentacoes|clientes?|fornecedores?|documentos?|arquivos?|pastas?|diretorios?|logs?|banco de dados|agenda|compromissos?|orcamentos?|relatorios?|memorias?|lembretes?|reuniao|catalogo|produtos?|vendas?|contratos?|formularios?|planilhas?|anexos?|reposicao|prazos?|vencimentos?|cotad\w*|armazenad\w*|arquivad\w*|guardad\w*|pdf|docx|odt|word|pei|paee|pdi)\b"
 _READ = r"\b(?:consulte|consultar|mostre|mostra|mostrar|liste|listar|leia|ler|busque|buscar|procure|procurar|verifique|verificar|pesquise|pesquisar|analise|analisar|resuma|resumir|inspecione|inspecionar|veja|ver)\b"
-_WRITE = r"\b(?:gere|gerar|crie|criar|salve|salvar|preencha|preencher|edite|editar|execute|executar|rode|rodar|cadastre|cadastrar|registre|registrar|adicione|adicionar|remova|remover|exclua|excluir|apague|apagar|envie|enviar|mande|mandar|agende|agendar|organize|organizar|converta|converter|faca|exporte|exportar|implemente|implementar|atualize|atualizar|abra|abrir|entrada|baixa)\b"
+_WRITE = r"\b(?:gere|gerar|crie|criar|salve|salvar|preencha|preencher|edite|editar|escreva|escrever|refatore|refatorar|execute|executar|rode|rodar|cadastre|cadastrar|registre|registrar|adicione|adicionar|remova|remover|exclua|excluir|apague|apagar|envie|enviar|mande|mandar|agende|agendar|organize|organizar|converta|converter|faca|exporte|exportar|implemente|implementar|atualize|atualizar|abra|abrir|entrada|baixa)\b"
 _WEB = r"\b(?:pesquis\w*|noticias?|internet|web|google|previsao|meteorolog\w*|cotacao|clima|ultimas novidades)\b"
 
 
@@ -57,11 +78,36 @@ def has_local_source(text: str) -> bool:
     )
 
 
-def is_local_memory_read(text: str) -> bool:
+def is_local_project_fact(text: str) -> bool:
+    """Afiliação e origem do projeto local precisam de evidência, não de palpite."""
+    words = normalize_text(strip_task_prefix(text))
+    if re.search(
+        r"\b(?:internet|web|google|publicos?|publicas?|graus?|escala|fahrenheit|"
+        r"termometro|celsius network)\b",
+        words,
+    ):
+        return False
+    subject = bool(
+        re.search(r"\bcelsius\b|\b(?:meu|minha|nosso|nossa) (?:projeto|empresa|startup)\b", words)
+    )
+    fact = bool(
+        re.search(
+            r"\b(?:faz parte|incubad\w*|vincul\w*|afiliad\w*|pertenc\w*|particip\w*|"
+            r"universidad\w*|instituic\w*|sede|localizad\w*|fundad\w*|fundacao|origem|"
+            r"criador\w*|quem (?:criou|fundou|desenvolveu)|onde (?:fica|nasceu))\b",
+            words,
+        )
+    )
+    return subject and fact
+
+
+def is_local_memory_read(text: str, *, source_modules: Iterable[str] = ()) -> bool:
     words = normalize_text(strip_task_prefix(text))
     return (
-        has_local_source(text)
-        and bool(re.search(r"\bmemorias?\b", words))
+        (
+            (has_local_source(text) and bool(re.search(r"\bmemorias?\b", words)))
+            or frozenset(source_modules) == {"memory"}
+        )
         and not bool(re.search(_WRITE, words))
         and not bool(
             re.search(
@@ -72,14 +118,16 @@ def is_local_memory_read(text: str) -> bool:
     )
 
 
-def classify_intent(text: str, *, has_attachment: bool = False) -> MessageIntent:
+def classify_intent(
+    text: str, *, has_attachment: bool = False, source_modules: Iterable[str] = ()
+) -> MessageIntent:
     raw = str(text or "").strip()
     explicit = bool(re.match(r"^TAREFA\s*:", raw, re.I))
     body = strip_task_prefix(raw)
     words = normalize_text(body)
     if re.match(r"^(?:AUTORIZAR\s|CANCELAR\s|RETOMAR\s|TAREFAS\s*$)", raw, re.I):
         return MessageIntent("control", raw)
-    # A greeting may precede a request; it never decides the rest of the sentence.
+    # Uma saudação pode vir antes do pedido; ela nunca decide o resto da frase.
     remainder = re.sub(rf"^{_SOCIAL}\b\s*", "", words).strip()
     quick = ""
     if not has_attachment:
@@ -120,13 +168,17 @@ def classify_intent(text: str, *, has_attachment: bool = False) -> MessageIntent
     )
     domain = bool(re.search(_DOMAIN, words))
     read = bool(re.search(_READ, words))
-    web = bool(re.search(_WEB, words)) and not conceptual
+    web = (
+        bool(re.search(_WEB, words))
+        or bool(re.search(r"\b(?:informacoes atuais|mercado atual)\b", words))
+        or bool(re.search(r"\b(?:acesse|acessar|consulte|consultar)\b.*\bwebhook\b", words))
+    ) and not conceptual
     write = bool(re.search(_WRITE, words)) and not conceptual
     code_request = (
-        bool(re.search(r"\b(?:codigo|script|programa)\b", words))
+        bool(re.search(r"\b(?:codigo|script|programa|funcao)\b", words))
         and bool(
             re.search(
-                r"\b(?:monte|montar|desenvolva|construa|corrija|implemente|rode|execute|crie|gerar|gere)\b",
+                r"\b(?:monte|montar|desenvolva|construa|corrija|implemente|rode|execute|crie|gerar|gere|escreva|escrever|refatorar|refatore)\b",
                 words,
             )
         )
@@ -134,13 +186,30 @@ def classify_intent(text: str, *, has_attachment: bool = False) -> MessageIntent
     )
     personal = words in {"quem sou eu", "o que voce sabe sobre mim"} or bool(
         re.search(
-            r"\b(?:memorias?|ja conversamos|conversas anteriores|lembra|lembre|lembrar)\b", words
+            r"\b(?:memorias?|ja conversamos|conversas anteriores|lembra|lembre|lembrar|o que eu disse|o que eu falei)\b",
+            words,
         )
+    )
+    sources = frozenset(source_modules)
+    memory_read = is_local_memory_read(text, source_modules=sources)
+    project_fact = is_local_project_fact(text)
+    personal = (
+        personal
+        or memory_read
+        or (project_fact and not has_attachment and "knowledge" not in sources)
     )
     system_query = bool(
         re.search(
-            r"\b(?:informacoes (?:do )?sistema|ip desta maquina|processos em execucao)\b", words
+            r"\b(?:informacoes (?:do )?sistema|ip (?:desta|da|dessa) maquina|processos em execucao)\b",
+            words,
         )
+    )
+    implicit_local_query = (
+        bool(re.search(r"\b(?:quantos?|quais|quando|qual|temos|tenho)\b", words))
+        and bool(
+            re.search(r"\b(?:temos|tenho|maquina|computador|armazem|disponibilidade)\b", words)
+        )
+        and not conceptual
     )
     operational = (
         has_attachment
@@ -149,11 +218,13 @@ def classify_intent(text: str, *, has_attachment: bool = False) -> MessageIntent
         or web
         or code_request
         or personal
+        or project_fact
         or system_query
+        or implicit_local_query
         or words in {"quem sou eu", "o que voce sabe sobre mim"}
     )
     kind = "task" if explicit or write or code_request else "tools" if operational else "general"
-    if conceptual and not own and not explicit and not has_attachment:
+    if conceptual and not own and not explicit and not has_attachment and not project_fact:
         kind = "general"
     needs_rag = (
         kind in {"tools", "task"}
@@ -161,6 +232,7 @@ def classify_intent(text: str, *, has_attachment: bool = False) -> MessageIntent
             re.search(
                 r"\b(?:documentos?|base|indexad\w*|pei|paee|pdi|aluno|segundo o arquivo)\b", words
             )
+            or ("knowledge" in sources and (read or write or domain or project_fact))
         )
         and not has_attachment
     )

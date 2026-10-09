@@ -36,6 +36,7 @@ class UpdateUserRequest(BaseModel):
     display_name: str | None = None
     role: str | None = None
     is_active: bool | None = None
+    module_permissions: dict[str, list[str]] | None = None
 
 
 class UpdateProfileRequest(BaseModel):
@@ -53,6 +54,7 @@ class UserResponse(BaseModel):
     updated_at: str
     last_login: str
     avatar_url: str
+    module_permissions: dict[str, list[str]]
 
 
 def _user_to_response(user: User) -> UserResponse:
@@ -66,6 +68,7 @@ def _user_to_response(user: User) -> UserResponse:
         updated_at=user.updated_at,
         last_login=user.last_login,
         avatar_url=user.avatar_url,
+        module_permissions=user.module_permissions,
     )
 
 
@@ -107,7 +110,7 @@ async def require_admin(user: User = Depends(get_current_user)) -> User:
 @router.post("/register", response_model=UserResponse, status_code=201)
 async def register(body: RegisterRequest, request: Request) -> UserResponse:
     service = request.app.state.user_service
-    if service.list_users():
+    if service.has_registered_users():
         await require_admin(await get_current_user(request))
     else:
         from core.web_api.auth import credential_is_valid, request_token
@@ -294,6 +297,7 @@ async def update_user(
             display_name=body.display_name,
             role=role,
             is_active=body.is_active,
+            module_permissions=body.module_permissions,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -1,4 +1,9 @@
-"""Asynchronous chat coordination shared by local web clients."""
+"""Coordena conversas assíncronas compartilhadas pelos clientes locais.
+
+O coordenador valida a entrada, prepara o escopo de acesso, escolhe a rota
+rápida ou o worker e publica eventos de estado. Ele mantém a interface livre e
+não substitui as verificações de segurança das ferramentas.
+"""
 
 from __future__ import annotations
 
@@ -6,26 +11,39 @@ import contextlib
 import logging
 import re
 import threading
+import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from core.agent_modes import get_mode, is_conversational_greeting, resolve_mode
+from core.agent_modes import get_mode, resolve_mode
 from core.chat_attachments import AttachmentStore, StoredAttachment, prepare_prompt_attachments
 from core.chat_outputs import OutputAttachmentStore, collect_outputs
 from core.conversations import ConversationManager, get_conversation_manager
-from core.direct_actions import (
-    direct_tool_allowed,
-    inventory_report_arguments,
-    simple_memory_lookup,
-    simple_news_query,
-    youtube_open_arguments,
+from core.message_intent import strip_task_prefix
+from core.module_access import ModuleAccessDecision
+from core.module_access_context import (
+    access_metadata,
+    access_reply,
+    bind_module_access,
+    current_access,
+    filter_access_history,
+    memory_learning_candidate,
+    module_context_allowed,
+    preflight_access,
+    prepare_access_prompt,
 )
-from core.message_intent import classify_intent, is_local_memory_read, strip_task_prefix
+from core.module_access_context import (
+    classify_access_intent as classify_intent,
+)
+from core.module_access_context import (
+    is_access_memory_read as is_local_memory_read,
+)
 from core.operation_control import (
     OperationCancelled,
     OperationTimeoutError,
@@ -34,7 +52,9 @@ from core.operation_control import (
     deadline_for_intent,
 )
 from core.quick_response import quick_response
+from core.resource_access import personal_scope
 from core.turn_metrics import TurnMetrics, bind_metrics, phase
+from core.turn_routing import plan_turn, resolve_turn_mode
 
 
 def _now_iso() -> str:
@@ -50,7 +70,7 @@ class ChatNotFoundError(LookupError):
 
 
 class ChatCancelled(BaseException):
-    """Internal cooperative cancellation signal that bypasses model Exception handlers."""
+    """Sinal interno de cancelamento que passa pelos tratadores de Exception."""
 
 
 @dataclass
@@ -76,6 +96,11 @@ class ChatJob:
     source: str = "web"
     status_message: str = ""
     metrics: TurnMetrics = field(default_factory=TurnMetrics, repr=False)
+    enqueued_at: float = field(default_factory=time.perf_counter, repr=False)
+    access: ModuleAccessDecision | None = field(default=None, repr=False)
+    access_sources: list[str] | None = field(default=None, repr=False)
+    principal: Any = field(default=None, repr=False)
+    principal_resolver: Any = field(default=None, repr=False)
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -91,11 +116,14 @@ class ChatJob:
             "response": self.response,
             "error": self.error,
             "chunk_count": self.chunk_count,
-            # Lets the polling fallback deliver generated files too, not just SSE.
+            # Deixa o retorno por consulta entregar os arquivos também, não só SSE.
             "attachments": self.attachments,
             "intent": self.intent,
             "status_message": self.status_message,
             "timings": self.metrics.public_dict(),
+            "access_modules": self.access_sources
+            if self.access_sources is not None
+            else access_metadata(self.access).get("access_modules", []),
         }
 
 
@@ -103,7 +131,7 @@ Responder = Callable[..., str]
 
 
 class ChatCoordinator:
-    """Run one native inference at a time and publish its lifecycle as events."""
+    """Roda uma inferência nativa por vez e publica o ciclo de vida em eventos."""
 
     _VALID_CONVERSATION_ID = re.compile(r"^[a-f0-9]{12}$")
     _TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
@@ -119,6 +147,8 @@ class ChatCoordinator:
         image_responder: Responder | None = None,
         ensure_model_ready: Callable | None = None,
         memory_service=None,
+        queue_limit: int = 8,
+        queue_per_identity: int = 2,
     ):
         self.settings = settings
         self.event_hub = event_hub
@@ -130,8 +160,8 @@ class ChatCoordinator:
             allowed_extensions=settings.all_extensions,
             max_size_mb=settings.max_file_size_mb,
         )
-        # Generated files are kept after the turn so the user can still download
-        # them from the conversation, unlike the temporary uploads above.
+        # Arquivos gerados ficam após o turno para o usuário ainda baixar
+        # da conversa, ao contrário dos envios temporários acima.
         self.outputs = OutputAttachmentStore(
             root=Path(settings.data_dir) / "chat_outputs",
             allowed_extensions=set(settings.all_extensions),
@@ -145,6 +175,13 @@ class ChatCoordinator:
         self._jobs: dict[str, ChatJob] = {}
         self._active_job_id = ""
         self._lock = threading.RLock()
+        self._closed = False
+        if not 1 <= queue_limit <= 64 or not 1 <= queue_per_identity <= 64:
+            raise ValueError("Os limites da fila devem estar entre 1 e 64.")
+        self._queue_limit = queue_limit
+        self._identity_limit = queue_per_identity
+        self._pending = deque()
+        self._draining = False
 
     def submit(
         self,
@@ -157,8 +194,17 @@ class ChatCoordinator:
         work_agents: list[str] | None = None,
         source: str = "web",
         work_mode: bool = False,
+        access_modules: list[str] | None = None,
+        access_identity: str = "",
+        enabled_module_ids: list[str] | None = None,
+        on_job_created: Callable[[str, str], None] | None = None,
     ) -> dict[str, Any]:
         metrics = TurnMetrics()
+        from core.resource_access import current_principal, current_resolver
+
+        principal = current_principal()
+        if principal.id != "local":
+            access_identity = principal.id
         clean_message = (message or "").strip()
         if not clean_message:
             raise ValueError("A mensagem nao pode estar vazia.")
@@ -166,59 +212,99 @@ class ChatCoordinator:
         if len(attachment_ids) > 10:
             raise ValueError("Envie no maximo 10 anexos por mensagem.")
         stored_attachments = self.attachments.resolve(attachment_ids)
-        with phase("routing", metrics=metrics):
-            intent = classify_intent(clean_message, has_attachment=bool(stored_attachments))
-            quick = quick_response(
-                clean_message, settings=self.settings, has_attachment=bool(stored_attachments)
+        original_message = clean_message
+        with bind_metrics(metrics), phase("routing", metrics=metrics):
+            access = preflight_access(
+                clean_message,
+                settings=self.settings,
+                scope=conversation_id or "new-turn",
+                selected_modules=access_modules or (),
+                attached_paths=tuple(str(item.path) for item in stored_attachments),
+                enabled_ids=enabled_module_ids,
             )
-            if work_mode and intent.kind == "task" and not intent.explicit_task:
+            if access is not None:
+                clean_message = access.request.command
+            plan = plan_turn(
+                clean_message,
+                has_attachment=bool(stored_attachments),
+                access=access,
+                allow_unscoped_reads=not self.settings.agent.explicit_module_access,
+            )
+            intent = plan.intent
+            quick = access_reply(access) or quick_response(
+                clean_message,
+                settings=self.settings,
+                has_attachment=bool(stored_attachments),
+                intent=intent,
+            )
+            if quick is None and work_mode and intent.kind == "task" and not intent.explicit_task:
                 clean_message = "TAREFA: " + clean_message
             if intent.kind in {"conversation", "general"} and not stored_attachments:
                 work_agents = []
                 if work_mode and not intent.explicit_task:
                     agent_mode = "assistente"
-        # Older Work clients prefix every turn, including greetings, with TAREFA.
-        # Normalize at the shared boundary so desktop, phone and WhatsApp agree.
-        if not stored_attachments and is_conversational_greeting(clean_message):
+        # Clientes Work antigos prefixam todo turno, até oi, com TAREFA.
+        # Ajusta na borda comum para tela, celular e WhatsApp combinarem.
+        if not stored_attachments and intent.quick_key:
             clean_message = strip_task_prefix(clean_message)
             agent_mode = "assistente"
             work_agents = []
-        # An unknown mode falls back to the default instead of failing the turn.
-        mode = get_mode(agent_mode or self.settings.agent.default_mode)
+        # Um modo desconhecido cai no padrão em vez de falhar o turno.
+        mode = get_mode(
+            resolve_turn_mode(
+                plan, requested=agent_mode or self.settings.agent.default_mode, work_mode=work_mode
+            )
+        )
         if not self.settings.agent.enabled:
             mode = get_mode(None)
-        elif not is_conversational_greeting(clean_message):
-            # Route the turn to the lane that actually fits it. The router keeps
-            # an explicitly chosen non-default mode and any "modo X" command, so
-            # this only ever upgrades the default lane. A pure greeting stays on
-            # the assistant instead of being classified into a specialist.
-            mode = get_mode(resolve_mode(clean_message, requested=mode.id, semantic=False))
-        if (
-            work_mode
-            and intent.kind == "task"
-            and mode.id == "assistente"
-            and self.settings.agent.enabled
-        ):
-            mode = get_mode("executor")
 
         with self._lock:
-            active = self._jobs.get(self._active_job_id)
-            if active and active.status not in self._TERMINAL_STATUSES:
+            if self._closed:
                 raise ChatBusyError(
-                    "O Celsius ainda esta respondendo. Aguarde ou cancele a resposta atual."
+                    "O serviço está encerrando; tente novamente após iniciar o Celsius."
                 )
+            if conversation_id:
+                self.get_conversation(conversation_id)
+            pending = [
+                job for job in self._jobs.values() if job.status not in self._TERMINAL_STATUSES
+            ]
+            active = self._jobs.get(self._active_job_id)
+            active_running = bool(active and active.status not in self._TERMINAL_STATUSES)
+            # Uma resposta pronta em outra conversa não disputa inferência. Na mesma
+            # conversa, manter a ordem dos turnos e o contexto do pedido em execução.
+            if conversation_id and any(job.conversation_id == conversation_id for job in pending):
+                raise ChatBusyError(
+                    "Esta conversa já tem um pedido pendente. Aguarde ou cancele antes de enviar outro."
+                )
+            if quick is None:
+                queued = [job for job in pending if job.quick_reply is None]
+                identity_count = sum(job.principal.id == principal.id for job in queued)
+                if len(queued) >= self._queue_limit or identity_count >= self._identity_limit:
+                    raise ChatBusyError(
+                        "Limite da fila atingido. Aguarde ou cancele um pedido pendente."
+                    )
 
             conversation = self._resolve_conversation(conversation_id)
-            history = self._history(conversation)
+            if access is not None:
+                scope = conversation["id"]
+                if access_identity:
+                    scope = f"{access_identity}:{scope}"
+                access = replace(access, grant=replace(access.grant, scope=scope))
+                history = filter_access_history(
+                    conversation.get("messages", []), access.grant, keep_provenance=True
+                )
+            else:
+                history = self._history(conversation)
             attachment_metadata = [item.public_dict() for item in stored_attachments]
             user_message = self.conversations.add_message(
                 conversation["id"],
                 "user",
-                clean_message,
+                original_message if access is not None else clean_message,
                 metadata={
                     "attachments": attachment_metadata,
                     "source": (source or "web").strip().lower(),
                     "agent_mode": mode.id,
+                    **access_metadata(access),
                 },
             )
             job = ChatJob(
@@ -232,10 +318,18 @@ class ChatCoordinator:
                 intent=intent.kind,
                 source=(source or "web").strip().lower(),
                 metrics=metrics,
+                access=access,
+                principal=principal,
+                principal_resolver=current_resolver(),
             )
             self._jobs[job.id] = job
-            self._active_job_id = job.id
+            if not active_running:
+                self._active_job_id = job.id
             self._prune_jobs()
+            # Respostas rápidas terminam aqui mesmo; o canal precisa conhecer
+            # o dono do turno antes de receber qualquer evento de conclusão.
+            if on_job_created is not None:
+                on_job_created(job.id, job.conversation_id)
             self.event_hub.publish(
                 "chat.accepted",
                 {
@@ -247,33 +341,79 @@ class ChatCoordinator:
             if job.quick_reply is not None:
                 self._run(job, clean_message, history, stored_attachments, model_id)
             else:
-                job.future = self._executor.submit(
-                    self._run,
-                    job,
-                    clean_message,
-                    history,
-                    stored_attachments,
-                    model_id,
+                job.status = "queued"
+                job.status_message = "Aguardando na fila de execução…"
+                self.event_hub.publish(
+                    "chat.status", {"job_id": job.id, "text": job.status_message}
                 )
+                job.future = Future()
+                self._pending.append((job, clean_message, history, stored_attachments, model_id))
+                if not self._draining:
+                    self._draining = True
+                    self._executor.submit(self._drain_queue)
 
         return job.public_dict()
+
+    def _drain_queue(self):
+        while True:
+            with self._lock:
+                if not self._pending:
+                    self._draining = False
+                    return
+                job, *arguments = self._pending.popleft()
+                if not job.future.set_running_or_notify_cancel():
+                    continue
+            try:
+                self._run(job, *arguments)
+            except (ChatCancelled, OperationCancelled):
+                from core.resource_access import bind_principal
+
+                with bind_principal(job.principal):
+                    self._finish_cancelled(job)
+                job.future.set_result(None)
+            except Exception as exc:
+                # Uma falha antes do turno não pode deixar a fila inteira presa.
+                with self._lock:
+                    job.status = "failed"
+                    job.error = "Não foi possível iniciar este pedido."
+                    job.completed_at = _now_iso()
+                    job.metrics.finish()
+                    if self._active_job_id == job.id:
+                        self._active_job_id = ""
+                from core.resource_access import bind_principal
+
+                # O contexto do turno já foi liberado; o aviso ainda pertence ao dono do job.
+                with bind_principal(job.principal):
+                    self.attachments.discard(job.attachment_ids)
+                    with contextlib.suppress(Exception):
+                        self.event_hub.publish(
+                            "chat.failed", {"job_id": job.id, "error": job.error}
+                        )
+                job.future.set_exception(exc)
+            else:
+                job.future.set_result(None)
 
     def get_job(self, job_id: str) -> dict[str, Any]:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            from core.resource_access import owns
+
+            if job is None or not owns(job.principal.id if job.principal else None):
                 raise ChatNotFoundError("Tarefa de chat nao encontrada.")
             return job.public_dict()
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            from core.resource_access import owns
+
+            if job is None or not owns(job.principal.id if job.principal else None):
                 raise ChatNotFoundError("Tarefa de chat nao encontrada.")
             if job.status in self._TERMINAL_STATUSES:
                 return job.public_dict()
             job.cancel_event.set()
             if job.future and job.future.cancel():
+                self._pending = deque(item for item in self._pending if item[0].id != job.id)
                 self._finish_cancelled(job)
             else:
                 job.status = "cancelling"
@@ -299,11 +439,9 @@ class ChatCoordinator:
         if not self._VALID_CONVERSATION_ID.fullmatch(conversation_id or ""):
             raise ChatNotFoundError("Conversa nao encontrada.")
         with self._lock:
-            active = self._jobs.get(self._active_job_id)
-            if (
-                active
-                and active.status not in self._TERMINAL_STATUSES
-                and active.conversation_id == conversation_id
+            if any(
+                job.status not in self._TERMINAL_STATUSES and job.conversation_id == conversation_id
+                for job in self._jobs.values()
             ):
                 raise ChatBusyError("Interrompa a resposta atual antes de excluir esta conversa.")
             if self.conversations.load(conversation_id) is None:
@@ -327,10 +465,18 @@ class ChatCoordinator:
         return deleted
 
     def shutdown(self) -> None:
+        from core.resource_access import bind_principal
+
         with self._lock:
+            self._closed = True
+            self._pending.clear()
             for job in self._jobs.values():
                 if job.status not in self._TERMINAL_STATUSES:
                     job.cancel_event.set()
+                    if job.future and job.future.cancel():
+                        # O encerramento administrativo apenas finaliza o job do seu dono.
+                        with bind_principal(job.principal):
+                            self._finish_cancelled(job)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
     def _resolve_conversation(self, conversation_id: str) -> dict[str, Any]:
@@ -339,9 +485,12 @@ class ChatCoordinator:
         return self.get_conversation(conversation_id)
 
     @staticmethod
-    def _history(conversation: dict[str, Any], max_messages: int = 40) -> list[dict[str, str]]:
+    def _history(
+        conversation: dict[str, Any], max_messages: int | None = None
+    ) -> list[dict[str, str]]:
         history = []
-        for message in conversation.get("messages", [])[-max_messages:]:
+        messages = conversation.get("messages", [])
+        for message in messages[-max_messages:] if max_messages else messages:
             role = message.get("role")
             content = str(message.get("content", "")).strip()
             if role in {"user", "assistant"} and content:
@@ -357,11 +506,24 @@ class ChatCoordinator:
         model_id: str,
     ) -> None:
         deadline = deadline_for_intent(job.intent, job.agent_mode)
-        with bind_metrics(job.metrics), bind_control(job.cancel_event.is_set, deadline):
-            self._run_turn(job, message, history, attachments, model_id)
+        from core.resource_access import LOCAL, bind_principal
+
+        with (
+            bind_principal(job.principal or LOCAL, job.principal_resolver),
+            bind_metrics(job.metrics),
+            bind_control(job.cancel_event.is_set, deadline),
+            bind_module_access(job.access),
+        ):
+            try:
+                self._run_turn(job, message, history, attachments, model_id)
+            finally:
+                job.access_sources = access_metadata(job.access).get("access_modules", [])
 
     def _run_turn(self, job, message, history, attachments, model_id):
         with self._lock:
+            if job.quick_reply is None:
+                self._active_job_id = job.id
+                job.metrics.phases["queue_wait"] = (time.perf_counter() - job.enqueued_at) * 1000
             job.status = "running"
             job.started_at = _now_iso()
         self.event_hub.publish(
@@ -370,6 +532,14 @@ class ChatCoordinator:
         )
 
         def check_cancelled() -> None:
+            from core.resource_access import current_principal
+
+            principal = current_principal()
+            access = current_access() or job.access
+            if principal.role == "viewer" or (
+                access and any(not principal.allows(source) for source in access.grant.modules)
+            ):
+                raise PermissionError("As permissões da conta mudaram durante a resposta.")
             if job.cancel_event.is_set():
                 raise ChatCancelled()
             check_control(deadline=deadline)
@@ -394,54 +564,39 @@ class ChatCoordinator:
                 )
             check_cancelled()
 
-        # The bound deadline also covers classification and lock waits.
+        # O prazo ligado também cobre classificação e espera de travas.
         deadline = None
         produced = []
         try:
             check_cancelled()
             if job.quick_reply is None:
+                plan = plan_turn(
+                    message,
+                    has_attachment=bool(attachments),
+                    access=job.access,
+                    allow_unscoped_reads=not self.settings.agent.explicit_module_access,
+                )
+                intent = plan.intent
                 with phase("classification"):
-                    job.agent_mode = resolve_mode(message, requested=job.agent_mode)
+                    job.agent_mode = resolve_turn_mode(plan, requested=job.agent_mode)
+                    if plan.path == "model" and intent.operational and job.access is None:
+                        job.agent_mode = resolve_mode(message, requested=job.agent_mode)
                 check_cancelled()
-                direct_report = (
-                    not attachments
-                    and inventory_report_arguments(message)
-                    and direct_tool_allowed(
-                        "gerar_relatorio_local", job.agent_mode, job.work_agents
+                direct = plan.skips_model(job.agent_mode, job.work_agents)
+                if plan.path == "memory":
+                    direct = (
+                        direct
+                        and self.settings.features.memory
+                        and module_context_allowed("memory")
                     )
-                )
-                direct_news = (
-                    not attachments
-                    and simple_news_query(message)
-                    and direct_tool_allowed("pesquisar_noticias", job.agent_mode, job.work_agents)
-                )
-                direct_browser = (
-                    not attachments
-                    and youtube_open_arguments(message)
-                    and direct_tool_allowed("abrir_no_navegador", job.agent_mode, job.work_agents)
-                )
-                intent = classify_intent(message, has_attachment=bool(attachments))
-                direct_memory = (
-                    not attachments
-                    and not intent.explicit_task
-                    and self.settings.features.memory
-                    and simple_memory_lookup(message)
-                    and direct_tool_allowed("buscar_memoria", job.agent_mode, job.work_agents)
-                )
-                if (
-                    not direct_report
-                    and not direct_news
-                    and not direct_browser
-                    and not direct_memory
-                    and intent.kind != "control"
-                ):
-                    with phase("model_prepare"):
+                if not direct:
+                    with phase("model_prepare"), phase("model_readiness"):
                         self._ensure_model_ready_callback(on_status)
                 check_cancelled()
                 with phase("memory"):
                     memories = (
                         self._load_memories(message, on_status, job.conversation_id)
-                        if intent.needs_memory
+                        if intent.needs_memory and module_context_allowed("memory")
                         else []
                     )
                 check_cancelled()
@@ -456,25 +611,33 @@ class ChatCoordinator:
                     job.quick_reply is None
                     and intent.needs_memory
                     and self.settings.features.memory
+                    and module_context_allowed("memory")
                 ),
                 "anexos": [(str(item.path), item.name) for item in attachments],
                 "modelo_solicitado": model_id or self.settings.llm_model,
                 "system_prompt": self._system_prompt(),
                 "historico": history,
-                "approval_scope": job.conversation_id,
+                "approval_scope": personal_scope(job.conversation_id),
                 "agent_mode": job.agent_mode or self.settings.agent.default_mode,
                 "work_agents": job.work_agents,
                 "source": job.source,
                 "deadline": deadline,
             }
-            if attachments:
+            if job.access is not None:
+                # O histórico já foi filtrado das mensagens salvas marcadas.
+                prompt["_access_prepared"] = True
+                prompt = prepare_access_prompt(
+                    prompt,
+                    replace(job.access, request=replace(job.access.request, command=message)),
+                )
+            if attachments and job.quick_reply is None:
                 prepare_prompt_attachments(prompt, settings=self.settings, fn_status=on_status)
             check_cancelled()
             from ai.task_runtime import is_task_command
 
-            # Files the agent generates inside this block are offered to the user
-            # as downloadable attachments on the reply. The job points at the
-            # same list so an interrupted turn keeps whatever was already made.
+            # Arquivos que o agente gera neste bloco são oferecidos ao usuário
+            # como anexos baixáveis na resposta. A tarefa aponta para a mesma
+            # lista para que um turno parado guarde o que já foi feito.
             with collect_outputs(self.outputs) as produced:
                 with self._lock:
                     job.attachments = produced
@@ -484,7 +647,7 @@ class ChatCoordinator:
                 elif (
                     job.work_agents
                     and len(job.work_agents) >= 2
-                    and not (direct_report or direct_news or direct_browser)
+                    and not direct
                     and not (is_local_memory_read(message) and not attachments)
                 ):
                     from ai.multi_agent import run_multi_agent_work
@@ -515,9 +678,13 @@ class ChatCoordinator:
                     )
             check_cancelled()
             response = str(response or "").strip()
-            # A completed job guarantees that its temporary uploads are gone.
+            # Uma tarefa concluída garante que seus envios temporários sumiram.
             self.attachments.discard(job.attachment_ids)
-            metadata: dict[str, Any] = {"source": job.source, "job_id": job.id}
+            metadata: dict[str, Any] = {
+                "source": job.source,
+                "job_id": job.id,
+                **access_metadata(job.access),
+            }
             if produced:
                 metadata["attachments"] = produced
             job.metrics.finish()
@@ -528,10 +695,19 @@ class ChatCoordinator:
                 response,
                 metadata=metadata,
             )
-            if job.quick_reply is None and classify_intent(message).needs_memory:
+            if (
+                job.quick_reply is None
+                and (
+                    memory_learning_candidate(message)
+                    if job.access is not None
+                    else classify_intent(message).needs_memory
+                )
+                and module_context_allowed("memory")
+            ):
                 self._kick_memory_extraction(job.conversation_id)
             job.metrics.finish()
             with self._lock:
+                job.access_sources = access_metadata(job.access).get("access_modules", [])
                 job.status = "completed"
                 job.completed_at = _now_iso()
                 job.response = response
@@ -555,9 +731,10 @@ class ChatCoordinator:
                 job.conversation_id,
                 "assistant",
                 text,
-                metadata={"job_id": job.id, "incomplete": True},
+                metadata={"job_id": job.id, "incomplete": True, **access_metadata(job.access)},
             )
             with self._lock:
+                job.access_sources = access_metadata(job.access).get("access_modules", [])
                 job.status = "failed"
                 job.completed_at = _now_iso()
                 job.error = str(exc)
@@ -568,6 +745,7 @@ class ChatCoordinator:
             if job.response.strip():
                 failure_text = job.response + "\n\n" + failure_text
             with self._lock:
+                job.access_sources = access_metadata(job.access).get("access_modules", [])
                 job.status = "failed"
                 job.completed_at = _now_iso()
                 job.error = str(exc)
@@ -576,7 +754,7 @@ class ChatCoordinator:
                 job.conversation_id,
                 "assistant",
                 failure_text,
-                metadata={"job_id": job.id, "incomplete": True},
+                metadata={"job_id": job.id, "incomplete": True, **access_metadata(job.access)},
             )
             self.event_hub.publish(
                 "chat.failed",
@@ -594,24 +772,20 @@ class ChatCoordinator:
         from ai.interruption import marcar_interrompida
 
         with self._lock:
-            job.status = "cancelled"
-            job.completed_at = _now_iso()
             partial = str(job.response or "")
-            if self._active_job_id == job.id:
-                self._active_job_id = ""
         self.attachments.discard(job.attachment_ids)
         payload: dict[str, Any] = {"job_id": job.id, "attachments": job.attachments}
         if not partial.strip():
             partial = "Operação cancelada antes de concluir a resposta."
         if partial.strip():
             text = marcar_interrompida(partial)
-            job.response = text
             metadata: dict[str, Any] = {
                 "source": "web",
                 "job_id": job.id,
                 "interrupted": True,
+                **access_metadata(job.access),
             }
-            # A file produced before the interruption is still worth keeping.
+            # Um arquivo feito antes da parada ainda vale guardar.
             if job.attachments:
                 metadata["attachments"] = job.attachments
             assistant_message = self.conversations.add_message(
@@ -627,6 +801,14 @@ class ChatCoordinator:
                     "text": text,
                 }
             )
+        with self._lock:
+            job.response = text
+            job.access_sources = access_metadata(job.access).get("access_modules", [])
+            job.status = "cancelled"
+            job.completed_at = _now_iso()
+            job.metrics.finish()
+            if self._active_job_id == job.id:
+                self._active_job_id = ""
         self.event_hub.publish("chat.cancelled", payload)
 
     def _load_memories(
@@ -635,7 +817,7 @@ class ChatCoordinator:
         on_status: Callable[[str], None],
         conversation_id: str = "",
     ) -> list[str]:
-        if not self.settings.features.memory:
+        if not self.settings.features.memory or not module_context_allowed("memory"):
             return []
         if self.memory_service is None:
             from core.memory import get_memory_service
@@ -649,7 +831,13 @@ class ChatCoordinator:
             if conversation:
                 user_messages.extend(
                     str(item["content"])
-                    for item in conversation.get("messages", [])
+                    for item in (
+                        filter_access_history(
+                            conversation.get("messages", []), current_access().grant
+                        )
+                        if current_access() is not None
+                        else conversation.get("messages", [])
+                    )
                     if item.get("role") == "user" and item.get("content")
                 )
         queries = memory_query_context(user_messages)
@@ -669,16 +857,41 @@ class ChatCoordinator:
         return memories
 
     def _kick_memory_extraction(self, conversation_id: str) -> None:
-        """Learn durable user facts from the finished turn, in background."""
+        """Aprende fatos fixos do usuário a partir do turno pronto, em fundo."""
         settings = self.settings
-        if not settings.features.memory or not settings.memory.auto_extract_facts:
+        if (
+            not settings.features.memory
+            or not settings.memory.auto_extract_facts
+            or not module_context_allowed("memory")
+        ):
             return
         conversation = self.conversations.load(conversation_id)
         if not conversation:
             return
+        if current_access() is not None:
+            last_user = next(
+                (
+                    item
+                    for item in reversed(conversation.get("messages", []))
+                    if item.get("role") == "user"
+                ),
+                None,
+            )
+            if not last_user or not memory_learning_candidate(last_user.get("content", "")):
+                return
+            messages = filter_access_history([last_user], current_access().grant)
+            if messages:
+                from core.memory import extract_and_store_async
+
+                extract_and_store_async(messages, conversation_id=conversation_id)
+            return
         messages = [
             {"role": item.get("role"), "content": item.get("content")}
-            for item in conversation.get("messages", [])
+            for item in (
+                filter_access_history(conversation.get("messages", []), current_access().grant)
+                if current_access() is not None
+                else conversation.get("messages", [])
+            )
             if item.get("role") in {"user", "assistant"} and item.get("content")
         ][-(settings.memory.extraction_recent_messages or 10) :]
         if not messages:

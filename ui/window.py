@@ -5,12 +5,13 @@ Main Window - Janela principal refatorada usando controllers e views extraídos.
 import contextlib
 import logging
 import tempfile
+import threading
 import time
 from datetime import date, datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -63,19 +64,28 @@ class ModernChatWindow(QMainWindow):
     """Main window with sidebar and chat area."""
 
     mobile_command_received = Signal(str)
+    closing = Signal()
 
-    def __init__(self):
+    def __init__(self, *, start_services: bool = True):
         super().__init__()
         self.settings = get_settings()
+        self._manage_service_lifecycle = start_services
+        self._startup_state = "ready" if start_services else "preparing"
         for notice in feature_notice_lines():
             logger.warning("Recurso opcional indisponivel; habilite com: %s", notice)
         self.memory_service = get_memory_service()
         self.agenda_service = get_agenda_service()
         self.inventory_service = get_inventory_service()
         self.worker_manager = WorkerManager()
+        self._report_open_workers = set()
+        from core.desktop_mobile_outputs import DesktopMobileOutputs
+
+        self._mobile_outputs = DesktopMobileOutputs(self.settings)
+        self._mobile_command_lock = threading.Lock()
+        self._mobile_command_pending = False
         self.theme_manager = ThemeManager()
 
-        # Controllers
+        # Controladores
         self.theme_controller = ThemeController(self)
         self.worker_controller = WorkerController(self)
         self.conversation_manager = ConversationManager(
@@ -136,21 +146,22 @@ class ModernChatWindow(QMainWindow):
             self._jarvis.position_at_topbar(self)
             self._jarvis.show()
 
-        # Connect controllers
+        # Liga os controladores
         self._connect_controllers()
         self.mobile_command_received.connect(self._on_mobile_command_received)
 
-        # Command palette
+        # Paleta de comandos
         self.palette_manager = CommandPaletteManager(self)
         self.palette_manager.palette.action_triggered.connect(self._handle_palette_action)
         self._apply_module_configuration()
 
         self._register_shortcuts()
 
-        # New conversation
+        # Nova conversa
         self._new_conversation()
         QTimer.singleShot(500, self._maybe_show_first_setup)
-        self._start_mobile_access_if_enabled()
+        if start_services:
+            self._start_mobile_access_if_enabled()
         self._start_agenda_reminders()
 
     def _setup_ui(self):
@@ -162,7 +173,7 @@ class ModernChatWindow(QMainWindow):
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # Sidebar
+        # Barra lateral
         self.sidebar = Sidebar()
         self.sidebar.new_chat_requested.connect(self._new_conversation)
         self.sidebar.conversation_selected.connect(self._switch_conversation)
@@ -176,7 +187,7 @@ class ModernChatWindow(QMainWindow):
         self.sidebar.tab_changed.connect(self._on_tab_changed)
         root_layout.addWidget(self.sidebar)
 
-        # Right content
+        # Conteúdo da direita
         content_widget = QWidget()
         content_widget.setObjectName("contentShell")
         self._content_widget = content_widget
@@ -184,15 +195,15 @@ class ModernChatWindow(QMainWindow):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # Top bar
+        # Barra superior
         self._top_bar = QWidget()
         self._top_bar.setObjectName("topBar")
-        self._top_bar.setFixedHeight(72)
+        self._top_bar.setFixedHeight(64)
         top_bar_layout = QHBoxLayout(self._top_bar)
         top_bar_layout.setContentsMargins(20, 0, 20, 0)
         top_bar_layout.setSpacing(12)
 
-        # Hamburger toggle
+        # Botão do menu
         self.hamburger_btn = QPushButton()
         self.hamburger_btn.setIcon(self._icon("bars"))
         self.hamburger_btn.setToolTip("Mostrar/esconder sidebar")
@@ -214,55 +225,9 @@ class ModernChatWindow(QMainWindow):
         title_layout.addWidget(self.workspace_subtitle)
         top_bar_layout.addWidget(title_block)
 
-        # WORK button
-        self.work_btn = QPushButton("WORK")
-        self.work_btn.setToolTip("Modo Work: múltiplos agentes colaborando (Ctrl+W)")
-        self.work_btn.setCursor(Qt.PointingHandCursor)
-        self.work_btn.setCheckable(True)
-        self.work_btn.setFixedHeight(36)
-        s = scheme_from_name(self._theme_mode.value)
-        self.work_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent;
-                border: 1px solid {s.accent_primary};
-                border-radius: 6px;
-                padding: 4px 16px;
-                color: {s.accent_primary};
-                font-weight: 700;
-                font-size: 12px;
-            }}
-            QPushButton:hover {{
-                background: {s.accent_primary};
-                color: {s.text_on_accent};
-            }}
-            QPushButton:checked {{
-                background: {s.accent_primary};
-                color: {s.text_on_accent};
-            }}
-        """)
-        self.work_btn.clicked.connect(self._toggle_work_mode)
-        top_bar_layout.addWidget(self.work_btn)
-
-        # WORK status label (shows what agents are doing)
-        self.work_status_label = QLabel("")
-        self.work_status_label.setObjectName("workStatusLabel")
-        self.work_status_label.setWordWrap(True)
-        self.work_status_label.setMaximumWidth(280)
-        self.work_status_label.setStyleSheet(f"""
-            QLabel#workStatusLabel {{
-                color: {s.text_secondary};
-                font-size: 10px;
-                font-style: italic;
-                padding: 2px 8px;
-                background: transparent;
-            }}
-        """)
-        self.work_status_label.hide()
-        top_bar_layout.addWidget(self.work_status_label)
-
         top_bar_layout.addStretch(1)
 
-        # Theme toggle button
+        # Botão de trocar tema
         self.theme_btn = QPushButton()
         self.theme_btn.setToolTip("Alternar tema (Ctrl+Shift+L)")
         self.theme_btn.setFixedSize(36, 36)
@@ -270,7 +235,7 @@ class ModernChatWindow(QMainWindow):
         self.theme_btn.clicked.connect(self._toggle_theme)
         top_bar_layout.addWidget(self.theme_btn)
 
-        # Settings button
+        # Botão de configurações
         self.settings_btn = QPushButton()
         self.settings_btn.setIcon(self._icon("cog"))
         self.settings_btn.setToolTip("Configuracoes (Ctrl+,)")
@@ -299,11 +264,12 @@ class ModernChatWindow(QMainWindow):
         agenda_alert_layout.addWidget(self.agenda_alert_button)
         main_layout.addWidget(self.agenda_alert)
 
-        # Chat view
+        # Área de chat
         self.chat_view = ModernChatView(scheme=scheme_from_name(self._theme_mode.value))
+        self.chat_view.report_open_requested.connect(self._on_report_open_requested)
         main_layout.addWidget(self.chat_view, 1)
 
-        # Task panel (for agentic modes)
+        # Painel de tarefas (modos agentes)
         self.task_panel = TaskPanel(scheme=scheme_from_name(self._theme_mode.value))
         self.task_panel.confirm_requested.connect(self._on_task_confirm)
         self.task_panel.cancel_requested.connect(self._on_task_cancel)
@@ -311,18 +277,26 @@ class ModernChatWindow(QMainWindow):
         self.task_panel.continue_requested.connect(self._on_task_continue)
         self.task_panel.mode_changed.connect(self._on_task_mode_changed)
         self.task_panel.hide()
-        main_layout.addWidget(self.task_panel, 1)
 
-        # Input area
+        # Área de entrada
         self.input_area = ModernInputArea(scheme=scheme_from_name(self._theme_mode.value))
         self.input_area.send_message.connect(self._on_user_message)
         self.input_area.attach_file.connect(self._on_attach_file)
         self.input_area.toggle_mic.connect(self._toggle_mic)
         self.input_area.toggle_voice.connect(self._toggle_voice)
         self.input_area.stop_response.connect(self._on_stop_response)
+        self.work_btn = self.input_area.btn_work
+        self.work_status_label = self.input_area.work_activity.status_label
+        self.input_area.toggle_work.connect(self._toggle_work_mode)
+        self.input_area.set_mode(self.settings.agent.default_mode)
+        self.task_panel.set_mode(self.settings.agent.default_mode)
+        self.input_area.work_activity.set_task_panel(self.task_panel)
+        self.input_area.work_activity.details_requested.connect(
+            self.task_panel.refresh_current_task
+        )
         main_layout.addWidget(self.input_area)
 
-        # Inventory panel
+        # Painel de estoque
         self.inventory_panel = InventoryPanel(scheme=scheme_from_name(self._theme_mode.value))
         self.inventory_panel.entrada_solicitada.connect(self._on_inventory_entrada)
         self.inventory_panel.saida_solicitada.connect(self._on_inventory_saida)
@@ -330,7 +304,7 @@ class ModernChatWindow(QMainWindow):
         self.inventory_panel.hide()
         main_layout.addWidget(self.inventory_panel)
 
-        # Kanban container
+        # Contêiner do kanban
         self.kanban_container = KanbanContainer(scheme=scheme_from_name(self._theme_mode.value))
         self.kanban_container.item_movido.connect(self._on_kanban_move)
         self.kanban_container.hide()
@@ -355,7 +329,7 @@ class ModernChatWindow(QMainWindow):
         return icon(name, color or scheme.text_secondary)
 
     def _connect_controllers(self):
-        # Worker controller
+        # Controlador dos workers
         self.worker_controller.ai_response_started.connect(self._on_ai_response_started)
         self.worker_controller.ai_response_token.connect(self._on_ai_response_token)
         self.worker_controller.ai_response_finished.connect(self._on_ai_response_finished)
@@ -373,7 +347,7 @@ class ModernChatWindow(QMainWindow):
         self.worker_controller.voice_audio_ready.connect(self._on_voice_audio_ready)
         self.worker_controller.voice_finished.connect(self._on_voice_finished)
 
-        # Conversation manager
+        # Gerenciador de conversas
         self.conversation_manager.conversation_changed.connect(self._on_conversation_changed)
         self.conversation_manager.conversation_list_changed.connect(
             self._refresh_sidebar_conversations
@@ -438,38 +412,6 @@ class ModernChatWindow(QMainWindow):
             self._apply_agenda_alert_style()
         if hasattr(self, "task_panel"):
             self.task_panel.set_scheme(scheme)
-        # Update WORK button style
-        if hasattr(self, "work_btn"):
-            self.work_btn.setStyleSheet(f"""
-                QPushButton {{
-                    background: transparent;
-                    border: 1px solid {scheme.accent_primary};
-                    border-radius: 6px;
-                    padding: 4px 16px;
-                    color: {scheme.accent_primary};
-                    font-weight: 700;
-                    font-size: 12px;
-                }}
-                QPushButton:hover {{
-                    background: {scheme.accent_primary};
-                    color: {scheme.text_on_accent};
-                }}
-                QPushButton:checked {{
-                    background: {scheme.accent_primary};
-                    color: {scheme.text_on_accent};
-                }}
-            """)
-        # Update WORK status label style
-        if hasattr(self, "work_status_label"):
-            self.work_status_label.setStyleSheet(f"""
-                QLabel#workStatusLabel {{
-                    color: {scheme.text_secondary};
-                    font-size: 10px;
-                    font-style: italic;
-                    padding: 2px 8px;
-                    background: transparent;
-                }}
-            """)
 
     def _toggle_theme(self):
         self._theme_mode = self.theme_controller.toggle()
@@ -487,11 +429,14 @@ class ModernChatWindow(QMainWindow):
             self.sidebar.set_current_conversation(self.conversation_manager.get_current())
 
     def _new_conversation(self):
+        if getattr(self, "_ai_busy", False) and getattr(self, "_current_conv_id", None):
+            return
         conv_id = self.conversation_manager.create_conversation()
         self.conversation_manager.set_current(conv_id)
         self._current_conv_id = conv_id
         self.chat_view.clear()
-        # Initialize task panel for this conversation
+        self.input_area.work_activity.reset()
+        # Inicia o painel da conversa atual
         if hasattr(self, "task_panel"):
             from core.agent_tasks import AgentTaskStore
 
@@ -502,18 +447,21 @@ class ModernChatWindow(QMainWindow):
             self.task_panel.refresh_current_task()
 
     def _switch_conversation(self, conv_id: str):
+        if getattr(self, "_ai_busy", False):
+            return
         self.conversation_manager.set_current(conv_id)
         self._current_conv_id = conv_id
         self.chat_view.clear()
+        self.input_area.work_activity.reset()
 
-        # Load messages
+        # Carrega as mensagens
         for msg in self.conversation_manager.get_messages(conv_id):
             if msg["role"] == "user":
                 self.chat_view.add_user_message(msg["content"], msg.get("attachments"))
             else:
                 self.chat_view.add_assistant_message(msg["content"])
 
-        # Update task panel scope
+        # Atualiza o escopo do painel
         if hasattr(self, "task_panel") and hasattr(self, "_task_store"):
             self.task_panel.set_scope(conv_id)
             self.task_panel.refresh_current_task()
@@ -549,12 +497,6 @@ class ModernChatWindow(QMainWindow):
             self.inventory_panel.hide()
             self.kanban_container.hide()
             self.module_placeholder.hide()
-            # Show task panel for non-assistente modes
-            mode = self.input_area.get_mode()
-            if mode != "assistente" and hasattr(self, "task_panel"):
-                self.task_panel.show()
-            elif hasattr(self, "task_panel"):
-                self.task_panel.hide()
         elif tab == "inventory":
             self.chat_view.hide()
             self.input_area.hide()
@@ -758,6 +700,8 @@ class ModernChatWindow(QMainWindow):
             self.settings, scheme=scheme_from_name(self._theme_mode.value), parent=self
         )
         if dialog.exec():
+            self.input_area.set_mode(self.settings.agent.default_mode)
+            self.task_panel.set_mode(self.settings.agent.default_mode)
             self._refresh_workspace_branding()
             self._apply_module_configuration()
             self._apply_theme()
@@ -765,7 +709,11 @@ class ModernChatWindow(QMainWindow):
     def _start_mobile_access_if_enabled(self):
         if not self.settings.mobile.enabled:
             return
-        self._restart_mobile_access(show_message=False)
+        # A abertura da janela principal não pode depender de um diálogo modal:
+        # o QR de pareamento continua disponível pela barra lateral. Bloquear o
+        # __init__ aqui fazia o app parecer "não abrir" até o diálogo ser
+        # dispensado.
+        self._restart_mobile_access(show_message=False, show_pairing=False)
 
     def _restart_mobile_access(self, show_message: bool = True, show_pairing: bool = True):
         runtime = get_mobile_runtime()
@@ -789,6 +737,7 @@ class ModernChatWindow(QMainWindow):
                 self.settings,
                 command_callback=runtime.command,
                 voice_command_callback=runtime.voice,
+                attachment_callback=runtime.attachment,
             )
             runtime.attach(server)
             self._mobile_server = server
@@ -861,16 +810,20 @@ class ModernChatWindow(QMainWindow):
         self._mobile_server = None
 
     def _queue_mobile_command(self, message: str, source: str):
-        if self._ai_busy:
-            return (
-                False,
-                "O Celsius ainda esta respondendo. Tente novamente em instantes.",
-            )
-        mode_switch = self._apply_mode_command(message)
-        if mode_switch is not None:
-            return True, mode_switch
+        with self._mobile_command_lock:
+            if self._ai_busy or self._mobile_command_pending:
+                return (
+                    False,
+                    "O Celsius ainda esta respondendo. Tente novamente em instantes.",
+                )
+            self._mobile_command_pending = True
         prefix = "Comando por voz do celular" if source == "phone_voice" else "Comando do celular"
-        self.mobile_command_received.emit(f"{prefix}: {message}")
+        try:
+            self.mobile_command_received.emit(f"{prefix}: {message}")
+        except Exception:
+            with self._mobile_command_lock:
+                self._mobile_command_pending = False
+            raise
         return True, "Comando enviado ao Celsius no PC."
 
     def _apply_mode_command(self, message: str) -> str | None:
@@ -894,7 +847,7 @@ class ModernChatWindow(QMainWindow):
 
         cleaned = message.strip().lower()
 
-        # Task progress query
+        # Consulta de progresso da tarefa
         if any(
             cmd in cleaned
             for cmd in [
@@ -915,7 +868,7 @@ class ModernChatWindow(QMainWindow):
             total = len(steps)
             return f"Tarefa {task['id']} ({mode.label}): {status}. Objetivo: {task.get('objective', '')[:100]}. Progresso: {completed}/{total} passos."
 
-        # Cancel task
+        # Cancela a tarefa
         if any(cmd in cleaned for cmd in ["cancele a tarefa", "cancelar tarefa", "pare a tarefa"]):
             tasks = self._task_store.list(self._current_conv_id, limit=1)
             if not tasks:
@@ -928,7 +881,7 @@ class ModernChatWindow(QMainWindow):
                 self.task_panel.refresh_current_task()
             return f"Tarefa {task['id']} cancelada."
 
-        # Confirm (approve)
+        # Confirma (aprova)
         if any(cmd in cleaned for cmd in ["confirma", "confirmar", "autorizar", "sim, confirmo"]):
             tasks = self._task_store.list(self._current_conv_id, limit=1)
             if not tasks:
@@ -977,7 +930,7 @@ class ModernChatWindow(QMainWindow):
                         return f"Ação rejeitada. Tarefa {task['id']} cancelada."
             return "Nenhuma ação pendente de confirmação."
 
-        # Pause task
+        # Pausa a tarefa
         if any(cmd in cleaned for cmd in ["pause a tarefa", "pausar tarefa", "pause"]):
             tasks = self._task_store.list(self._current_conv_id, limit=1)
             if not tasks:
@@ -992,7 +945,7 @@ class ModernChatWindow(QMainWindow):
                 return f"Tarefa {task['id']} pausada."
             return f"Tarefa {task['id']} não pode ser pausada no estado atual."
 
-        # Continue task
+        # Continua a tarefa
         if any(
             cmd in cleaned
             for cmd in [
@@ -1052,14 +1005,8 @@ class ModernChatWindow(QMainWindow):
                 transcript = transcribe_mobile_wav(
                     audio, model_name=self.settings.model.whisper_model
                 )
-                mode_switch = self._apply_mode_command(transcript)
-                if mode_switch is not None:
-                    return True, transcript, mode_switch
-                task_switch = self._apply_task_voice_command(transcript)
-                if task_switch is not None:
-                    return True, transcript, task_switch
-                self.mobile_command_received.emit(f"Comando por voz do celular: {transcript}")
-                return True, transcript, "Voz transcrita no PC e enviada ao Celsius."
+                accepted, detail = self._queue_mobile_command(transcript, "phone_voice")
+                return accepted, transcript, detail
 
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp:
                 temp.write(audio)
@@ -1083,14 +1030,8 @@ class ModernChatWindow(QMainWindow):
             if not transcript:
                 return False, "", "Nao consegui entender a gravacao."
 
-            mode_switch = self._apply_mode_command(transcript)
-            if mode_switch is not None:
-                return True, transcript, mode_switch
-            task_switch = self._apply_task_voice_command(transcript)
-            if task_switch is not None:
-                return True, transcript, task_switch
-            self.mobile_command_received.emit(f"Comando por voz do celular: {transcript}")
-            return True, transcript, "Voz transcrita no PC e enviada ao Celsius."
+            accepted, detail = self._queue_mobile_command(transcript, "phone_voice")
+            return accepted, transcript, detail
         except Exception as exc:
             return False, "", f"Erro ao transcrever voz do celular: {exc}"
         finally:
@@ -1111,11 +1052,32 @@ class ModernChatWindow(QMainWindow):
         return ".webm"
 
     def _on_mobile_command_received(self, message: str):
-        self._next_response_should_speak_on_pc = True
-        self._response_from_mobile = True
-        self._on_user_message(message)
+        try:
+            if self._ai_busy:
+                if self._mobile_server:
+                    self._mobile_server.publish_response(
+                        "O Celsius está ocupado no computador. Tente novamente.", kind="error"
+                    )
+                return
+            clean = self._strip_transport_prefix(message)
+            # Este slot roda na thread Qt; callbacks HTTP não podem alterar widgets.
+            notice = self._apply_mode_command(clean)
+            if notice is None and message.startswith("Comando por voz do celular:"):
+                notice = self._apply_task_voice_command(clean)
+            if notice is not None:
+                self.chat_view.add_user_message(clean)
+                self.chat_view.add_assistant_message(notice)
+                if self._mobile_server:
+                    self._mobile_server.publish_response(notice)
+                return
+            self._next_response_should_speak_on_pc = True
+            self._response_from_mobile = True
+            self._on_user_message(message)
+        finally:
+            with self._mobile_command_lock:
+                self._mobile_command_pending = False
 
-    # AI Response handlers
+    # Respostas da IA
     def _on_ai_response_started(self):
         self._ai_busy = True
         self.input_area.set_busy(True)
@@ -1125,10 +1087,8 @@ class ModernChatWindow(QMainWindow):
         should_stream_voice = self._voice_enabled or self._next_response_should_speak_on_pc
         self._voice_stream_enabled_for_response = should_stream_voice
         self._voice_stream_force_enabled = should_stream_voice
-        # Show work status when WORK mode is active
-        if getattr(self, "_work_mode_enabled", False) and hasattr(self, "work_status_label"):
-            self.work_status_label.setText("Iniciando análise...")
-            self.work_status_label.show()
+        if self._work_mode_enabled:
+            self.input_area.work_activity.add_status("Iniciando análise")
 
     def _on_ai_response_token(self, token: str):
         self.chat_view.append_streaming(token)
@@ -1141,13 +1101,33 @@ class ModernChatWindow(QMainWindow):
         self._ai_busy = False
         self.input_area.set_busy(False)
         keep_stream = self.worker_controller.last_turn_was_task
-        full_text = self.chat_view.finish_streaming(full_text, keep_stream=keep_stream)
+        outputs = self.worker_controller.last_outputs
+        links = ""
+        if outputs:
+            links = "\n\n" + "\n".join(
+                f"[Baixar arquivo {index}](/api/v1/chat/attachments/{item['id']})"
+                for index, item in enumerate(outputs, 1)
+            )
+        full_text = self.chat_view.finish_streaming(
+            full_text, keep_stream=keep_stream, delivery_links=links
+        )
         if self._current_conv_id:
-            self.conversation_manager.add_message(self._current_conv_id, "assistant", full_text)
+            self.conversation_manager.add_message(
+                self._current_conv_id,
+                "assistant",
+                full_text,
+                metadata={
+                    **self.worker_controller.last_access_metadata,
+                    **({"attachments": outputs} if outputs else {}),
+                },
+            )
         self._kick_memory_extraction()
         if self._mobile_server:
+            attachments = self._mobile_outputs.remember(self.worker_controller.last_outputs)
             self._mobile_server.publish_response(
-                full_text or "(sem resposta visivel)", kind="assistant"
+                full_text.removesuffix(links) or "(sem resposta visivel)",
+                kind="assistant",
+                attachments=attachments,
             )
             self._publish_pending_mobile_voice_audio()
         should_speak_on_pc = self._voice_enabled or self._next_response_should_speak_on_pc
@@ -1160,20 +1140,10 @@ class ModernChatWindow(QMainWindow):
                 self._enqueue_voice_stream_chunk(full_text, continuation=False)
         else:
             self._reset_voice_stream()
-        # Clear work status when WORK mode response finishes
-        if getattr(self, "_work_mode_enabled", False) and hasattr(self, "work_status_label"):
-            self.work_status_label.setText("Concluído")
-            # Hide after a short delay
-            from PySide6.QtCore import QTimer
-
-            QTimer.singleShot(
-                2000,
-                lambda: (
-                    self.work_status_label.setText("Aguardando tarefa...")
-                    if getattr(self, "_work_mode_enabled", False)
-                    else None
-                ),
-            )
+        if self._work_mode_enabled:
+            self.input_area.work_activity.add_status("Resposta concluída")
+            if self.input_area.work_activity.record_button.isChecked():
+                self.task_panel.refresh_current_task()
 
     def _on_stop_response(self) -> bool:
         stopped = self.worker_controller.stop_response()
@@ -1181,14 +1151,42 @@ class ModernChatWindow(QMainWindow):
             self.chat_view.show_thinking("Interrompendo...")
         return stopped
 
+    def _download_mobile_output(self, attachment_id: str):
+        return self._mobile_outputs.download(attachment_id)
+
+    def _on_report_open_requested(self, link: str):
+        from workers.report_open_worker import ReportOpenWorker
+
+        worker = ReportOpenWorker(link, attachment_resolver=self._download_mobile_output)
+        self._report_open_workers.add(worker)
+        worker.signals.finished.connect(
+            lambda path, error: self._finish_report_open(worker, path, error)
+        )
+        QThreadPool.globalInstance().start(worker)
+
+    def _finish_report_open(self, worker, path: str, error: str):
+        self._report_open_workers.discard(worker)
+        if not self.isVisible():
+            return
+        if path and QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
+            return
+        self.chat_view.add_assistant_message(error or "Não foi possível abrir o relatório.")
+
     def _on_ai_response_cancelled(self, partial_text: str):
         self._ai_busy = False
         self.input_area.set_busy(False)
+        if self._work_mode_enabled:
+            self.input_area.work_activity.add_status("Operação interrompida")
         partial_text = self.chat_view.finish_streaming(
             partial_text, keep_stream=self.worker_controller.last_turn_was_task
         )
         if self._current_conv_id and partial_text.strip():
-            self.conversation_manager.add_message(self._current_conv_id, "assistant", partial_text)
+            self.conversation_manager.add_message(
+                self._current_conv_id,
+                "assistant",
+                partial_text,
+                metadata=self.worker_controller.last_access_metadata,
+            )
         if self._mobile_server:
             self._mobile_server.publish_response(
                 partial_text or "(resposta interrompida)", kind="assistant"
@@ -1199,6 +1197,18 @@ class ModernChatWindow(QMainWindow):
 
     def _kick_memory_extraction(self) -> None:
         """Learn durable user facts from the finished turn, in background."""
+        from core.module_access import ModuleAccessGrant
+        from core.module_access_context import (
+            access_policy_enabled,
+            filter_access_history,
+            memory_learning_candidate,
+        )
+
+        access = self.worker_controller.last_access_metadata
+        if access_policy_enabled(self.settings) and (
+            access.get("access_policy") != 1 or "memory" not in access.get("access_modules", ())
+        ):
+            return
         if not self._memories_enabled:
             return
         features = getattr(self.settings, "features", None)
@@ -1214,6 +1224,23 @@ class ModernChatWindow(QMainWindow):
         conversation = self.conversation_manager.get_conversation(self._current_conv_id)
         if not conversation:
             return
+        if access_policy_enabled(self.settings):
+            last_user = next(
+                (
+                    item
+                    for item in reversed(conversation.get("messages", []))
+                    if item.get("role") == "user"
+                ),
+                None,
+            )
+            if not last_user or not memory_learning_candidate(last_user.get("content", "")):
+                return
+            recent_messages = filter_access_history(
+                [last_user],
+                ModuleAccessGrant(access["access_scope"], frozenset(access["access_modules"])),
+            )
+        else:
+            recent_messages = conversation.get("messages", [])
         recent = (
             getattr(memory_settings, "extraction_recent_messages", 10)
             if memory_settings is not None
@@ -1221,7 +1248,7 @@ class ModernChatWindow(QMainWindow):
         )
         messages = [
             {"role": item.get("role"), "content": item.get("content")}
-            for item in conversation.get("messages", [])
+            for item in recent_messages
             if item.get("role") in {"user", "assistant"} and item.get("content")
         ][-recent:]
         if not messages:
@@ -1229,13 +1256,29 @@ class ModernChatWindow(QMainWindow):
         try:
             from core.memory import extract_and_store_async
 
-            extract_and_store_async(messages, conversation_id=self._current_conv_id)
+            if access_policy_enabled(self.settings):
+                from core.module_access_context import bind_module_access, preflight_access
+
+                decision = preflight_access(
+                    last_user["content"],
+                    settings=self.settings,
+                    scope=access["access_scope"],
+                    selected_modules=access["access_modules"],
+                )
+                if decision.denial:
+                    return
+                with bind_module_access(decision):
+                    extract_and_store_async(messages, conversation_id=self._current_conv_id)
+            else:
+                extract_and_store_async(messages, conversation_id=self._current_conv_id)
         except Exception as exc:
             logger.warning("Nao foi possivel agendar extracao de memorias: %s", exc)
 
     def _on_ai_response_error(self, error: str):
         self._ai_busy = False
         self.input_area.set_busy(False)
+        if self._work_mode_enabled:
+            self.input_area.work_activity.add_status("Não foi possível concluir a resposta")
         self.chat_view.hide_thinking()
         self._reset_voice_stream()
         error_text = f"Erro: {error}"
@@ -1269,10 +1312,10 @@ class ModernChatWindow(QMainWindow):
     def _on_ai_status_update(self, status: str):
         label = self._friendly_ai_status(status)
         if label:
-            self.chat_view.show_thinking(label)
-            # Also show in work status label when WORK mode is active
-            if getattr(self, "_work_mode_enabled", False) and hasattr(self, "work_status_label"):
-                self.work_status_label.setText(label)
+            if self._work_mode_enabled:
+                self.input_area.work_activity.add_status(label)
+            else:
+                self.chat_view.show_thinking(label)
 
     def _friendly_ai_status(self, status: str) -> str:
         raw = (status or "").strip()
@@ -1314,12 +1357,12 @@ class ModernChatWindow(QMainWindow):
             return "Pensando"
         return raw or "Pensando"
 
-    # Model handlers
+    # Modelos
 
     def _on_model_load_error(self, error: str):
         QMessageBox.warning(self, "Erro ao carregar modelo", error)
 
-    # Mic handlers
+    # Microfone
     def _toggle_mic(self):
         if self._mic_worker:
             self.worker_controller.stop_mic()
@@ -1350,7 +1393,7 @@ class ModernChatWindow(QMainWindow):
         if self._jarvis:
             self._jarvis.set_mic_level(level)
 
-    # Voice handlers
+    # Voz
     def _toggle_voice(self):
         self._voice_enabled = self.input_area.btn_voice.isChecked()
         if not self._voice_enabled:
@@ -1388,7 +1431,7 @@ class ModernChatWindow(QMainWindow):
     def _on_jarvis_stopped(self):
         pass
 
-    # Task panel handlers
+    # Painel de tarefas
     def _on_task_confirm(self, approval_code: str, step: dict):
         """Handle task confirmation."""
         if self._task_store and self._current_conv_id:
@@ -1430,13 +1473,13 @@ class ModernChatWindow(QMainWindow):
                 task["error"] = ""
                 self._task_store.save(task)
                 self.task_panel.refresh_current_task()
-                # The task runtime will pick it up on next RETOMAR or auto-continue
+                # O runtime da tarefa pega na próxima RETOMADA ou continuação automática
 
     def _on_task_mode_changed(self, mode_id: str):
         """Handle agent mode change from task panel."""
         self.input_area.set_mode(mode_id)
 
-    # User message handler
+    # Mensagem do usuário
     def _on_user_message(self, text: str):
         if self._ai_busy:
             self.chat_view.add_assistant_message(
@@ -1452,6 +1495,28 @@ class ModernChatWindow(QMainWindow):
         if not text:
             return
 
+        if getattr(self, "_startup_state", "ready") != "ready":
+            from core.quick_response import quick_response
+
+            if (
+                quick_response(
+                    text,
+                    settings=self.settings,
+                    has_attachment=bool(self.input_area.get_attachments()),
+                )
+                is None
+            ):
+                notice = (
+                    "O modelo ainda não está pronto. Aguarde a preparação ou use Tentar novamente."
+                )
+                self.chat_view.add_assistant_message(notice)
+                self.input_area.input.setText(text)
+                if self._mobile_server and self._response_from_mobile:
+                    self._mobile_server.publish_response(notice)
+                self._response_from_mobile = False
+                self._next_response_should_speak_on_pc = False
+                return
+
         self._is_processing_message = True
         try:
             self._ai_busy = True
@@ -1466,7 +1531,17 @@ class ModernChatWindow(QMainWindow):
                 self._new_conversation()
 
             attachments = self.input_area.get_attachments()
-            self.conversation_manager.add_message(self._current_conv_id, "user", text, attachments)
+            from core.module_access_context import access_metadata, preflight_access
+
+            preview = preflight_access(
+                text,
+                settings=self.settings,
+                scope=self._current_conv_id,
+                attached_paths=("selection-pending",) if attachments else (),
+            )
+            self.conversation_manager.add_message(
+                self._current_conv_id, "user", text, attachments, metadata=access_metadata(preview)
+            )
             self.chat_view.add_user_message(text, attachments)
             self.input_area.clear_attachments()
 
@@ -1565,34 +1640,40 @@ class ModernChatWindow(QMainWindow):
         return ""
 
     def _start_ai_response(self, text: str, attachments: list | None = None):
-        history = self.conversation_manager.get_history_for_ai(self._current_conv_id)
-        memories = self.conversation_manager.get_memories_for_ai() if self._memories_enabled else []
+        from core.module_access_context import access_policy_enabled
+
+        if access_policy_enabled(self.settings):
+            conversation = self.conversation_manager.get_conversation(self._current_conv_id) or {}
+            history = conversation.get("messages", [])
+        else:
+            history = self.conversation_manager.get_history_for_ai(self._current_conv_id)
 
         system_prompt = self._build_system_prompt()
-
-        # Auto-select agents when WORK mode is enabled
-        work_agents = []
-        if getattr(self, "_work_mode_enabled", False):
-            from ai.agents import classificar_tarefa
-
-            agente = classificar_tarefa(text)
-            if agente and agente.id != "assistente":
-                work_agents = [agente.id]
 
         sent = self.worker_controller.send_message(
             message=text,
             system_prompt=system_prompt,
             conversation_history=history,
-            memories=memories,
+            memories=[],
             model_name=self.settings.llm_model,
             attachments=attachments or [],
             conversation_id=self._current_conv_id or "",
             agent_mode=self._selected_agent_mode(),
-            work_agents=work_agents,
+            work_agents=[],
+            load_turn_memory=self._memories_enabled,
+            work_mode=getattr(self, "_work_mode_enabled", False),
+            output_store_factory=(
+                self._mobile_outputs.get_store
+                if getattr(self, "_response_from_mobile", False)
+                else None
+            ),
         )
         if sent is False:
             self._ai_busy = False
             self.input_area.set_busy(False)
+            self.input_area.input.setText(text)
+            for path, name in attachments or []:
+                self.input_area.add_attachment(path, name)
 
     def _selected_agent_mode(self) -> str:
         """Mode chosen in the input area, or the configured default."""
@@ -1600,8 +1681,7 @@ class ModernChatWindow(QMainWindow):
 
         if not self.settings.agent.enabled:
             return get_mode(None).id
-        # Use the default mode since input_area no longer has mode selector
-        mode_id = self.settings.agent.default_mode
+        mode_id = self.input_area.get_mode()
         if not is_valid_mode(mode_id):
             return get_mode(None).id
         return mode_id
@@ -1609,22 +1689,15 @@ class ModernChatWindow(QMainWindow):
     def _build_system_prompt(self) -> str:
         today = date.today().strftime("%d/%m/%Y")
         assistant = self.settings.assistant
-        agenda_context = ""
-        if getattr(self.settings.modules, "is_enabled", None) and self.settings.modules.is_enabled(
-            "agenda"
-        ):
-            agenda_service = getattr(self, "agenda_service", None) or get_agenda_service()
-            agenda_context = f"\n\n{agenda_service.prompt_context()}"
         return (
             f"Voce e {assistant.name}, {assistant.profile}. "
             f"Sua identidade fixa e Celsius. Hoje e {today}. "
             "Ajude em tarefas gerais do usuario quando solicitado, incluindo redacao, estudos, "
             "tecnologia e explicacoes. O perfil da empresa orienta contexto, mas nao limita "
             "os assuntos que voce pode responder."
-            f"{agenda_context}"
         )
 
-    # File attachment
+    # Anexo de arquivo
     def _on_attach_file(self):
         file_path, _ = QFileDialog.getOpenFileName(self, "Selecionar arquivo")
         if file_path:
@@ -1647,7 +1720,7 @@ class ModernChatWindow(QMainWindow):
         else:
             QMessageBox.warning(self, "Tipo nao suportado", f"Extensao {ext} nao suportada.")
 
-    # Inventory handlers
+    # Estoque
     def _on_inventory_entrada(self, item_id: str):
         item = self.inventory_service.get_item(item_id)
         if not item:
@@ -1679,14 +1752,14 @@ class ModernChatWindow(QMainWindow):
         qtd, ok = QInputDialog.getInt(self, title, label, 1, 0, 9999)
         return qtd, ok
 
-    # Kanban handlers
+    # Kanban
     def _on_kanban_move(self, item_id: str, new_column: str):
         from core.inventory import ColunaKanban
 
         self.inventory_service.mover_item(item_id, ColunaKanban(new_column))
         self.inventory_panel.refresh()
 
-    # Memory handlers
+    # Memórias
     def _on_toggle_memories(self, enabled: bool):
         self._memories_enabled = enabled
 
@@ -1714,7 +1787,7 @@ class ModernChatWindow(QMainWindow):
         )
         dialog.exec()
 
-    # Settings
+    # Configurações
     def _refresh_workspace_branding(self):
         """Exibe o nome da empresa (Config > Perfil do cliente/empresa > Empresa)
         no titulo da janela e no topo da tela; 'Celsius Project AI' se vazio."""
@@ -1731,6 +1804,8 @@ class ModernChatWindow(QMainWindow):
             self.settings, scheme=scheme_from_name(self._theme_mode.value), parent=self
         )
         if dialog.exec():
+            self.input_area.set_mode(self.settings.agent.default_mode)
+            self.task_panel.set_mode(self.settings.agent.default_mode)
             self._refresh_workspace_branding()
             self._apply_module_configuration()
             if dialog.mobile_action in {"pair", "regenerate"}:
@@ -1741,7 +1816,7 @@ class ModernChatWindow(QMainWindow):
                 self._restart_mobile_access(show_message=False, show_pairing=False)
             self._apply_theme()
 
-    # Command palette
+    # Paleta de comandos
     def _handle_palette_action(self, action_id: str, data: dict):
         if action_id == "new_chat":
             self._new_conversation()
@@ -1766,9 +1841,11 @@ class ModernChatWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self._show_settings)
         QShortcut(QKeySequence("Ctrl+W"), self, activated=self._toggle_work_mode)
 
-    def _toggle_work_mode(self):
+    def _toggle_work_mode(self, checked: bool | None = None):
         """Toggle WORK mode on/off."""
-        if self.work_btn.isChecked():
+        enabled = not self.work_btn.isChecked() if checked is None else checked
+        self.input_area.set_work_enabled(enabled)
+        if enabled:
             self._enable_work_mode()
         else:
             self._disable_work_mode()
@@ -1776,37 +1853,28 @@ class ModernChatWindow(QMainWindow):
     def _enable_work_mode(self):
         """Enable WORK mode - system will auto-select agents based on task."""
         self._work_mode_enabled = True
-        # Show task panel for work mode
-        if hasattr(self, "task_panel"):
-            self.task_panel.show()
-        # Show work status label
-        if hasattr(self, "work_status_label"):
-            self.work_status_label.setText("Aguardando tarefa...")
-            self.work_status_label.show()
+        self.input_area.set_work_enabled(True)
 
     def _disable_work_mode(self):
         """Disable WORK mode."""
         self._work_mode_enabled = False
-        if hasattr(self, "task_panel"):
-            self.task_panel.hide()
-        # Hide work status label
-        if hasattr(self, "work_status_label"):
-            self.work_status_label.hide()
-            self.work_status_label.setText("")
+        self.input_area.set_work_enabled(False)
 
     def closeEvent(self, event):
+        self.closing.emit()
         if self._jarvis:
             self._jarvis.close()
             self._jarvis = None
         if self._agenda_timer and self._agenda_timer.isActive():
             self._agenda_timer.stop()
         self._stop_agenda_alert_timers()
-        self._stop_mobile_access()
+        if getattr(self, "_manage_service_lifecycle", True):
+            self._stop_mobile_access()
         self.worker_controller.cleanup()
         super().closeEvent(event)
 
 
-# Re-export for backwards compatibility with tests
+# Reexporta para compatibilidade com os testes
 from ui.chat import MessageBubble
 
 __all__ = ["MessageBubble", "ModernChatView", "ModernInputArea", "ModernChatWindow"]

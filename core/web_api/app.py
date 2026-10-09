@@ -28,12 +28,14 @@ from core.business_records import BusinessRecordService
 from core.chat_service import ChatBusyError, ChatCoordinator, ChatNotFoundError
 from core.conversation_history import ConversationHistoryService
 from core.documents import DocumentLibraryService, get_document_library_service
+from core.legacy_storage import LegacyStorageConflictError
 from core.memory import MemoryService, get_memory_service
 from core.mobile_access import MobileAccessServer, ensure_mobile_certificate, get_lan_ip
 from core.modules import effective_module_preferences, module_catalog
 from core.operations import BusinessOperationsService, get_operations_service
 from core.proactive_notifications import ProactiveNotificationService
 from core.relationships import RelationshipService, get_relationship_service
+from core.resource_access import LOCAL, SYSTEM, bind_principal, principal_for_user, require_module
 from core.settings import get_settings
 from core.tts import TTSVoiceConfig, create_tts_provider
 from core.users import UserRole, UserService
@@ -234,10 +236,19 @@ def create_app(
     mobile_bridge = MobileChatBridge(
         chat_coordinator=chat_coordinator,
         whisper_model=settings.model.whisper_model,
+        local_access_allowed=lambda: not app.state.user_service.has_registered_users(),
     )
 
     def ensure_mobile_access(*, allow_lan: bool = False) -> MobileAccessServer:
         with mobile_server_lock:
+            from core.resource_access import current_principal
+
+            principal = current_principal()
+            if app.state.user_service.has_registered_users() and principal.id == "local":
+                raise HTTPException(status_code=401, detail="Entre na conta para parear o celular.")
+            mobile_bridge.bind_owner(
+                principal, app.state.user_service.get_user if principal.id != "local" else None
+            )
             current = getattr(app.state, "mobile_server", None)
             if current is not None and current.is_running:
                 return current
@@ -272,6 +283,8 @@ def create_app(
                     command_callback=mobile_bridge.handle_command,
                     voice_enabled=bool(settings.mobile.voice_commands_enabled),
                     voice_command_callback=mobile_bridge.handle_voice,
+                    attachment_callback=mobile_bridge.download_output,
+                    access_callback=mobile_bridge._require_account,
                     use_https=https,
                     cert_file=cert_file if https else None,
                     key_file=key_file if https else None,
@@ -309,44 +322,75 @@ def create_app(
                 event_hub.publish(
                     "agenda.reminder",
                     {"event": agenda_event_payload(reminder)},
+                    module="agenda",
                 )
             await asyncio.sleep(5)
 
     async def run_agent_schedules() -> None:
         """Dispatch due schedules through the same single-worker chat queue."""
+
+        def dispatch(item):
+            owner = item.get("owner_id") or "local"
+            principal = (
+                LOCAL
+                if owner == "local"
+                else principal_for_user(app.state.user_service.get_user(owner))
+            )
+            resolver = app.state.user_service.get_user if owner != "local" else None
+            with bind_principal(principal, resolver):
+                if principal.role == "viewer":
+                    raise PermissionError("Esta conta não pode executar agendamentos.")
+                result = chat_coordinator.submit(
+                    message=f"TAREFA: {item['objective']}",
+                    conversation_id=item["scope"],
+                    agent_mode=item["mode"],
+                )
+                event_hub.publish(
+                    "agent.schedule_started", {"schedule_id": item["id"], "job": result}
+                )
+                return result
+
         while True:
             schedule_store = getattr(app.state, "agent_schedule_store", None)
             if schedule_store is not None:
-                for item in await asyncio.to_thread(schedule_store.due):
+                with bind_principal(SYSTEM):
+                    due_items = await asyncio.to_thread(schedule_store.due)
+                for item in due_items:
                     try:
-                        request = await asyncio.to_thread(
-                            chat_coordinator.submit,
-                            message=f"TAREFA: {item['objective']}",
-                            conversation_id=item["scope"],
-                            agent_mode=item["mode"],
-                        )
-                        event_hub.publish(
-                            "agent.schedule_started", {"schedule_id": item["id"], "job": request}
-                        )
-                        await asyncio.to_thread(
-                            schedule_store.record_dispatch, item["id"], request["id"]
-                        )
+                        request = await asyncio.to_thread(dispatch, item)
+                        with bind_principal(SYSTEM):
+                            await asyncio.to_thread(
+                                schedule_store.record_dispatch, item["id"], request["id"]
+                            )
                     except ChatBusyError as exc:
-                        await asyncio.to_thread(
-                            schedule_store.defer, item["id"], str(exc), retry_seconds=30
-                        )
+                        with bind_principal(SYSTEM):
+                            await asyncio.to_thread(
+                                schedule_store.defer, item["id"], str(exc), retry_seconds=30
+                            )
                     except ChatNotFoundError as exc:
-                        await asyncio.to_thread(schedule_store.record_error, item["id"], str(exc))
-                        await asyncio.to_thread(
-                            schedule_store.set_enabled, item["id"], item["scope"], False
-                        )
-                    except ValueError as exc:
-                        await asyncio.to_thread(schedule_store.record_error, item["id"], str(exc))
+                        with bind_principal(SYSTEM):
+                            await asyncio.to_thread(
+                                schedule_store.record_error, item["id"], str(exc)
+                            )
+                            await asyncio.to_thread(
+                                schedule_store.set_enabled, item["id"], item["scope"], False
+                            )
+                    except (ValueError, PermissionError) as exc:
+                        with bind_principal(SYSTEM):
+                            await asyncio.to_thread(
+                                schedule_store.record_error, item["id"], str(exc)
+                            )
+                            await asyncio.to_thread(
+                                schedule_store.set_enabled, item["id"], item["scope"], False
+                            )
             await asyncio.sleep(10)
 
     async def forward_mobile_responses() -> None:
         partial_by_job: dict[str, str] = {}
-        async with event_hub.subscribe() as queue:
+        with bind_principal(SYSTEM):
+            subscription = event_hub.subscribe(all_owners=True)
+            queue = await subscription.__aenter__()
+        try:
             while True:
                 event = await queue.get()
                 server = getattr(app.state, "mobile_server", None)
@@ -355,6 +399,11 @@ def create_app(
                 payload = event.get("payload", {})
                 job_id = str(payload.get("job_id", ""))
                 if not mobile_bridge.owns_job(job_id):
+                    continue
+                try:
+                    mobile_bridge._require_account()
+                except PermissionError:
+                    mobile_bridge.finish_job(job_id)
                     continue
                 if event.get("type") == "chat.status":
                     status_text = str(payload.get("text", "")).strip()
@@ -367,9 +416,15 @@ def create_app(
                     server.publish_partial(partial_by_job[job_id])
                 elif event.get("type") == "chat.completed":
                     text = str(payload.get("text", "")).strip()
-                    if not text:
+                    try:
+                        attachments = mobile_bridge.remember_outputs(
+                            job_id, payload.get("attachments") or []
+                        )
+                    except PermissionError:
+                        mobile_bridge.finish_job(job_id)
+                        partial_by_job.pop(job_id, None)
                         continue
-                    server.publish_response(text, kind="assistant")
+                    server.publish_response(text, kind="assistant", attachments=attachments)
                     try:
                         audio = await tts_provider.synthesize(text)
                         server.publish_audio(audio, mime_type="audio/mpeg")
@@ -386,6 +441,8 @@ def create_app(
                     server.publish_response("Resposta interrompida no computador.", kind="error")
                     partial_by_job.pop(job_id, None)
                     mobile_bridge.finish_job(job_id)
+        finally:
+            await subscription.__aexit__(None, None, None)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -496,7 +553,12 @@ def create_app(
                 content={"ok": False, "error": "Origem nao autorizada."},
             )
 
-        response = await call_next(request)
+        candidate = request_token(request)
+        account = app.state.user_service.validate_token(candidate) if candidate else None
+        principal = principal_for_user(account) if account else LOCAL
+        resolver = app.state.user_service.get_user if account else None
+        with bind_principal(principal, resolver):
+            response = await call_next(request)
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             credential = request_token(request)
             audit_logger.record(
@@ -543,8 +605,32 @@ def create_app(
                 raise HTTPException(
                     status_code=403, detail="Este usuario possui acesso somente de leitura."
                 )
+            section = request.url.path.removeprefix(API_PREFIX + "/").split("/")[0]
+            source = {
+                "inventory": "inventory",
+                "inventory-movements": "inventory",
+                "documents": "knowledge",
+                "agenda": "agenda",
+                "customers": "customers",
+                "suppliers": "suppliers",
+                "products-services": "products_services",
+                "quotes": "quotes",
+                "cases-deadlines": "cases_deadlines",
+                "reports": "reports",
+            }.get(section)
+            if source:
+                require_module(source, "read" if request.method in {"GET", "HEAD"} else "write")
+            if (
+                section in {"settings", "whatsapp", "features"}
+                and request.method not in {"GET", "HEAD", "OPTIONS"}
+                and not personal_menu_update
+                and user.role != UserRole.ADMIN
+            ):
+                raise HTTPException(
+                    status_code=403, detail="Configuração restrita ao administrador."
+                )
             return
-        if app.state.user_service.list_users():
+        if app.state.user_service.has_registered_users():
             raise HTTPException(status_code=401, detail="Entre com sua conta do Celsius.")
         candidate = credentials.credentials if credentials else request_token(request)
         if not credential_is_valid(
@@ -560,6 +646,19 @@ def create_app(
             status_code=exc.status_code,
             content={"ok": False, "error": exc.detail},
         )
+
+    @app.exception_handler(LegacyStorageConflictError)
+    async def legacy_conflict_handler(
+        _request: Request, exc: LegacyStorageConflictError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={"ok": False, "error": str(exc), "code": "legacy_storage_conflict"},
+        )
+
+    @app.exception_handler(PermissionError)
+    async def permission_error_handler(_request: Request, exc: PermissionError) -> JSONResponse:
+        return JSONResponse(status_code=403, content={"ok": False, "error": str(exc)})
 
     @app.get("/", include_in_schema=False)
     async def root() -> RedirectResponse:
@@ -742,7 +841,7 @@ def create_app(
             user_token = user_token or websocket.cookies.get("access_token", "")
             if app.state.user_service.validate_token(user_token):
                 return True
-            return not app.state.user_service.list_users() and credential_is_valid(
+            return not app.state.user_service.has_registered_users() and credential_is_valid(
                 websocket_token(websocket), access_token=access_token, sessions=browser_sessions
             )
 
@@ -755,7 +854,14 @@ def create_app(
             return
 
         await websocket.accept()
-        async with event_hub.subscribe() as queue:
+        user_token = websocket.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        user_token = user_token or websocket.cookies.get("access_token", "")
+        account = app.state.user_service.validate_token(user_token) if user_token else None
+        principal = principal_for_user(account) if account else LOCAL
+        with bind_principal(principal, app.state.user_service.get_user if account else None):
+            subscription = event_hub.subscribe()
+            queue = await subscription.__aenter__()
+        try:
             await websocket.send_json(
                 {
                     "type": "system.connected",
@@ -791,5 +897,7 @@ def create_app(
                             )
                 except WebSocketDisconnect:
                     break
+        finally:
+            await subscription.__aexit__(None, None, None)
 
     return app

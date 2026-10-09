@@ -1,4 +1,13 @@
 import gc
+
+"""Orquestra uma resposta local e mantém o caminho barato antes do modelo.
+
+O módulo recebe uma mensagem já validada, monta um plano compartilhado de
+encaminhamento, executa leituras determinísticas quando permitido e só então
+entrega o restante ao ciclo ReAct. As checagens de acesso continuam nos
+serviços de ferramentas; este arquivo não concede permissões.
+"""
+
 import logging
 from collections.abc import Callable
 from datetime import datetime
@@ -11,13 +20,23 @@ from ai.react import (
     loop_react,
 )
 from core.commands import executar_comando
-from core.direct_actions import youtube_open_arguments
+from core.direct_actions import (
+    direct_tool_allowed,
+    module_list_action,
+    youtube_open_arguments,
+)
 from core.inventory import get_inventory_service
-from core.message_intent import classify_intent
+from core.module_access_context import (
+    current_access,
+    guard_chat_ingress,
+    guard_image_ingress,
+    module_context_allowed,
+)
 from core.operation_control import check_control, propagate_control
 from core.quick_response import quick_response
 from core.settings import get_settings
 from core.turn_metrics import phase, track_turn
+from core.turn_routing import plan_turn, resolve_turn_mode
 from core.web_research import is_web_lookup
 
 logger = logging.getLogger(__name__)
@@ -130,45 +149,16 @@ def _formatar_data_atual() -> str:
 
 
 def _is_lista_estoque_query(pergunta: str) -> bool:
-    palavras = pergunta.lower().strip().split()
-    if not palavras:
-        return False
-    verbos_lista = {
-        "quais",
-        "liste",
-        "lista",
-        "listar",
-        "mostre",
-        "mostrar",
-        "exiba",
-        "exibir",
-        "quero",
-        "preciso",
-        "todos",
-        "todas",
-        "tudo",
-    }
-    alvos_estoque = {
-        "pecas",
-        "componentes",
-        "itens",
-        "estoque",
-        "inventario",
-        "produtos",
-        "materiais",
-        "peca",
-        "componente",
-        "item",
-        "produto",
-    }
-    return bool(palavras[0] in verbos_lista or any(v in palavras for v in verbos_lista)) and any(
-        a in palavras for a in alvos_estoque
-    )
+    access = current_access()
+    action = module_list_action(pergunta, access.grant.modules if access else ())
+    return action is not None and action[0] == "listar_estoque"
 
 
 def _responder_lista_estoque_direta(pergunta: str) -> str | None:
     if not _is_lista_estoque_query(pergunta):
         return None
+    if not module_context_allowed("inventory"):
+        return "Sem permissão para acessar ESTOQUE. Escreva: acesse ESTOQUE e liste os itens."
     try:
         itens = get_inventory_service().get_all_items()
     except Exception:
@@ -184,6 +174,8 @@ def _responder_lista_estoque_direta(pergunta: str) -> str | None:
 
 
 def _obter_contexto_estoque(pergunta: str) -> str:
+    if not module_context_allowed("inventory"):
+        return ""
     try:
         itens = get_inventory_service().get_all_items()
     except Exception:
@@ -206,7 +198,7 @@ def _responder_rapido(pergunta: str) -> str | None:
 
 
 def _normalizar_historico_recente(history: object, pergunta_atual: str) -> list[dict]:
-    """Prepare recent chat history for the LLM without duplicating the current user turn."""
+    """Prepara o histórico recente para o LLM sem repetir o turno atual."""
     if not isinstance(history, list):
         return []
 
@@ -217,7 +209,10 @@ def _normalizar_historico_recente(history: object, pergunta_atual: str) -> list[
         role = msg.get("role")
         content = str(msg.get("content", "")).strip()
         if role in {"user", "assistant"} and content:
-            normalized.append({"role": role, "content": content})
+            item = {"role": role, "content": content}
+            if isinstance(msg.get("metadata"), dict):
+                item["metadata"] = dict(msg["metadata"])
+            normalized.append(item)
 
     if (
         normalized
@@ -232,6 +227,7 @@ def _normalizar_historico_recente(history: object, pergunta_atual: str) -> list[
 
 @track_turn
 @propagate_control
+@guard_chat_ingress
 def gerar_resposta(
     prompt_dict: dict,
     fn_status: Callable[[str], None] | None = None,
@@ -247,13 +243,47 @@ def gerar_resposta(
         or prompt_dict.get("caminho_imagem")
     )
     with phase("routing"):
-        intent = classify_intent(pergunta_direta, has_attachment=has_attachment)
-        response = quick_response(pergunta_direta, has_attachment=has_attachment)
+        plan = plan_turn(
+            pergunta_direta,
+            has_attachment=has_attachment,
+            access=current_access(),
+            allow_unscoped_reads=not get_settings().agent.explicit_module_access,
+        )
+        intent = plan.intent
+        response = quick_response(pergunta_direta, has_attachment=has_attachment, intent=intent)
     if response is not None:
         check_control(should_cancel, prompt_dict.get("deadline"))
         if fn_chunk:
             fn_chunk(response)
         return response
+    if plan.path == "read" and not prompt_dict.get("disable_tools"):
+        mode = resolve_turn_mode(plan, requested=prompt_dict.get("agent_mode"))
+        if direct_tool_allowed(plan.tool, mode, prompt_dict.get("work_agents")):
+            from ai.tools import executar_ferramenta
+
+            check_control(should_cancel, prompt_dict.get("deadline"))
+            if fn_status:
+                fn_status(
+                    "Consultando sua agenda..."
+                    if plan.source == "agenda"
+                    else "Consultando os dados solicitados..."
+                )
+            read_phase = {"agenda": "agenda_read", "knowledge": "document_catalog"}.get(
+                plan.source, "module_read"
+            )
+            with phase(read_phase):
+                result = (
+                    _responder_lista_estoque_direta(pergunta_direta)
+                    if plan.source == "inventory"
+                    else executar_ferramenta(plan.tool, plan.arguments, require_approval=True)
+                )
+            check_control(should_cancel, prompt_dict.get("deadline"))
+            response = str(result)
+            if plan.arguments.get("limite"):
+                response += "\n\nEsta consulta mostra até 200 registros."
+            if fn_chunk:
+                fn_chunk(response)
+            return response
     from ai.task_runtime import handle_task_command
 
     task_response = handle_task_command(
@@ -292,7 +322,44 @@ def gerar_resposta(
 
                 if fn_status:
                     fn_status(f"Executando acao autorizada: {pending.tool}...")
-                response = str(executar_ferramenta(pending.tool, pending.arguments))
+                from contextlib import nullcontext
+
+                from core.agent_modes import get_mode
+                from core.module_access_checkpoint import restore_access
+                from core.module_access_context import (
+                    access_policy_enabled,
+                    approval_outcome,
+                    bind_module_access,
+                )
+                from core.module_access_context import (
+                    current_access as current_bound_access,
+                )
+
+                try:
+                    restored = None
+                    if current_bound_access() is not None or access_policy_enabled(get_settings()):
+                        restored = restore_access(pending.authorization, settings=get_settings())
+                        mode = get_mode(pending.authorization.get("mode"))
+                        if not mode.allows(pending.tool):
+                            raise PermissionError(
+                                "Ferramenta fora do modo originalmente autorizado."
+                            )
+                    with bind_module_access(restored) if restored else nullcontext():
+                        check_control(should_cancel, prompt_dict.get("deadline"))
+                        if pending.expires_at:
+                            import time
+
+                            if pending.expires_at <= time.time():
+                                raise PermissionError(
+                                    "Essa autorização expirou. Solicite a ação novamente."
+                                )
+                        result = executar_ferramenta(pending.tool, pending.arguments)
+                        check_control(should_cancel, prompt_dict.get("deadline"))
+                        approval_outcome(code, getattr(result, "ok", False))
+                        response = str(result)
+                except PermissionError as exc:
+                    approval_outcome(code, False)
+                    response = str(exc)
         if fn_chunk:
             fn_chunk(response)
         return response
@@ -304,8 +371,8 @@ def gerar_resposta(
             fn_status("Elaborando a melhor resposta...")
 
     check_control(should_cancel, prompt_dict.get("deadline"))
-    # Web searches need synthesis and source checks, rather than returning a
-    # command shortcut's raw search-engine results as the assistant's answer.
+    # Buscas web pedem síntese e checagem de fonte, em vez de devolver o
+    # resultado bruto do atalho de comando como resposta do assistente.
     command_allowed = not is_web_lookup(pergunta_direta) or any(
         word in pergunta_direta.casefold() for word in ("abra ", "abrir ", "acesse ")
     )
@@ -333,7 +400,9 @@ def gerar_resposta(
             return resposta_rapida
 
         resposta_estoque = (
-            _responder_lista_estoque_direta(pergunta_direta) if intent.operational else None
+            _responder_lista_estoque_direta(pergunta_direta)
+            if intent.operational and not prompt_dict.get("disable_tools")
+            else None
         )
         check_control(should_cancel, prompt_dict.get("deadline"))
         if resposta_estoque:
@@ -341,8 +410,8 @@ def gerar_resposta(
                 fn_chunk(resposta_estoque)
             return resposta_estoque
 
-        # Inventory is retrieved by deterministic handlers or an inventory tool.
-        # Injecting the complete JSON here made every unrelated prompt slower.
+        # O estoque sai por rotas determinísticas ou ferramenta própria.
+        # Injetar o JSON completo aqui deixava todo pedido lento.
 
     history = _normalizar_historico_recente(prompt_dict.get("historico", []), pergunta_direta)
 
@@ -360,7 +429,7 @@ def gerar_resposta(
 
 
 def _ensure_vision_manager(settings):
-    """Return a manager with a loaded multimodal model and vision projector."""
+    """Devolve um gerenciador com modelo multimodal e projetor visual."""
     from core.llama_cpp import get_llama_manager
 
     manager = get_llama_manager()
@@ -393,6 +462,7 @@ def _ensure_vision_manager(settings):
 
 @track_turn
 @propagate_control
+@guard_image_ingress
 def gerar_resposta_com_imagem(
     caminho_imagem: str,
     pergunta: str,
@@ -419,7 +489,7 @@ def gerar_resposta_com_imagem(
 
     data_e_hora = datetime.now().strftime("%d/%m/%Y as %H:%M")
     settings = get_settings()
-    customer_context = settings.customer_prompt_context
+    customer_context = settings.customer_prompt_context if module_context_allowed("memory") else ""
     response_style_context = settings.response_style_prompt_context
     agenda_context = _agenda_prompt_context()
 

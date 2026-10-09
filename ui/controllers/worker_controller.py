@@ -38,6 +38,16 @@ class WorkerController(QObject):
         self._voz_worker = None
         self._ai_busy = False
         self._task_turn = False
+        self._last_access_metadata = {}
+        self._last_outputs = []
+
+    @property
+    def last_access_metadata(self) -> dict:
+        return dict(self._last_access_metadata)
+
+    @property
+    def last_outputs(self) -> list[dict]:
+        return [dict(item) for item in self._last_outputs]
 
     @property
     def last_turn_was_task(self) -> bool:
@@ -59,6 +69,10 @@ class WorkerController(QObject):
         conversation_id: str = "",
         agent_mode: str = "",
         work_agents: list = None,
+        load_turn_memory: bool = False,
+        work_mode: bool = False,
+        access_modules: list = None,
+        output_store_factory=None,
     ):
         """Envia mensagem para IA."""
         if self._ai_busy:
@@ -66,6 +80,8 @@ class WorkerController(QObject):
             return False
 
         self._ai_busy = True
+        self._last_access_metadata = {}
+        self._last_outputs = []
         self.ai_response_started.emit()
         self.ai_status_update.emit("Pensando...")
 
@@ -96,7 +112,15 @@ class WorkerController(QObject):
             "approval_scope": conversation_id,
             "agent_mode": get_mode(agent_mode).id,
             "work_agents": work_agents or [],
+            "load_turn_memory": load_turn_memory,
+            "work_mode": work_mode,
+            "access_modules": access_modules or [],
         }
+        from core.module_access_context import AttachmentConsent
+
+        prompt_dict["_attachment_consent"] = AttachmentConsent(
+            tuple(str(item[0]) for item in (attachments or []))
+        )
 
         try:
             self.worker_manager.submit_ai_task(
@@ -108,12 +132,21 @@ class WorkerController(QObject):
                 on_notice=self.ai_notice.emit,
                 on_error=self._on_error,
                 on_cancelled=self._on_cancelled,
+                on_access=self._on_access,
+                on_outputs=self._on_outputs,
+                output_store_factory=output_store_factory,
             )
         except Exception as exc:
             self._ai_busy = False
             self.ai_response_error.emit(str(exc))
             return False
         return True
+
+    def _on_access(self, metadata: dict):
+        self._last_access_metadata = dict(metadata)
+
+    def _on_outputs(self, outputs: list):
+        self._last_outputs = [dict(item) for item in outputs]
 
     def _on_token(self, token: str):
         self.ai_response_token.emit(token)
@@ -124,10 +157,12 @@ class WorkerController(QObject):
 
     def _on_cancelled(self, partial_text: str):
         self._ai_busy = False
+        self._last_outputs = []
         self.ai_response_cancelled.emit(partial_text)
 
     def _on_error(self, error: str):
         self._ai_busy = False
+        self._last_outputs = []
         self.ai_response_error.emit(error)
 
     def stop_response(self) -> bool:

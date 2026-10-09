@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Smoke test for Jev/Kev local decision server (port 8009).
+"""Teste rápido do servidor local de decisão Jev/Kev (porta 8009).
 
-Validates:
-- Health check
-- noul decision
-- score decision
-- choice decision
-- Model selection between 2+ models
-- Tool guard
-- RAG gate
-- Fallback with server down
+Valida:
+- Checagem de saúde
+- decisão noul
+- decisão score
+- decisão choice
+- Seleção de modelo entre 2+ modelos
+- Guarda de ferramentas
+- Porta do RAG
+- Fallback com servidor fora do ar
 
-Records latency, provider, model, response, and fallback behavior.
+Registra latência, provedor, modelo, resposta e fallback.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ class SmokeResult:
 
 
 def _post(endpoint: str, payload: dict) -> tuple[dict | None, float, str, bool]:
-    """Make a POST request to the decision server."""
+    """Faz uma requisição POST ao servidor de decisão."""
     url = f"{BASE_URL}{endpoint}"
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -63,7 +63,7 @@ def _post(endpoint: str, payload: dict) -> tuple[dict | None, float, str, bool]:
 
 
 def _get(endpoint: str) -> tuple[dict | None, float, str, bool]:
-    """Make a GET request to the decision server."""
+    """Faz uma requisição GET ao servidor de decisão."""
     url = f"{BASE_URL}{endpoint}"
     req = urllib.request.Request(url, method="GET")
     timeout = max(0.001, TIMEOUT_MS / 1000.0)
@@ -79,7 +79,7 @@ def _get(endpoint: str) -> tuple[dict | None, float, str, bool]:
 
 
 def run_health_check() -> SmokeResult:
-    """Test GET /v1/models (health check)."""
+    """Testa GET /v1/models (checagem de saúde)."""
     raw, elapsed, provider, fallback = _get("/v1/models")
     if fallback or raw is None:
         return SmokeResult(
@@ -105,7 +105,7 @@ def run_health_check() -> SmokeResult:
 
 
 def run_noul_decision() -> SmokeResult:
-    """Test noul (yes/no) decision."""
+    """Testa decisão noul (sim/não)."""
     payload = {
         "state": {"tipo_acao": "salvar_memoria", "argumentos": '{"texto": "teste"}'},
         "model": MODEL,
@@ -141,7 +141,7 @@ def run_noul_decision() -> SmokeResult:
 
 
 def run_score_decision() -> SmokeResult:
-    """Test score (ordered scale) decision."""
+    """Testa decisão score (escala ordenada)."""
     payload = {
         "state": {"consulta": "qual o saldo?", "trecho": "saldo atual e 100"},
         "model": MODEL,
@@ -178,7 +178,7 @@ def run_score_decision() -> SmokeResult:
 
 
 def run_choice_decision() -> SmokeResult:
-    """Test choice (pick one) decision."""
+    """Testa decisão choice (escolher uma)."""
     payload = {
         "state": {"consulta": "qual modelo usar?"},
         "model": MODEL,
@@ -215,9 +215,9 @@ def run_choice_decision() -> SmokeResult:
 
 
 def run_model_routing() -> SmokeResult:
-    """Test model routing between at least 2 models."""
-    # We need at least 2 models installed to test this
-    # First check what models are available
+    """Testa o roteamento entre pelo menos 2 modelos."""
+    # Precisa de pelo menos 2 modelos instalados para este teste
+    # Primeiro vê quais modelos estão disponíveis
     raw, elapsed, provider, fallback = _get("/v1/models")
     if fallback or raw is None:
         return SmokeResult(
@@ -242,7 +242,7 @@ def run_model_routing() -> SmokeResult:
             error=f"Need at least 2 models, only {len(models)} available",
         )
 
-    # Test model routing decision
+    # Testa a decisão de roteamento
     payload = {
         "state": {
             "consulta": "analise profunda do codigo",
@@ -256,7 +256,7 @@ def run_model_routing() -> SmokeResult:
                 "criteria": ["inadequado", "adequado", "ideal"],
                 "instructions": f"Avalie o modelo '{m.get('name', f'model{i}')}' para a consulta.",
             }
-            for i, m in enumerate(models[:3])  # Cap at 3 for speed
+            for i, m in enumerate(models[:3])  # Limita a 3 por velocidade
         },
     }
     raw, elapsed, provider, fallback = _post("/v1/systemone", payload)
@@ -284,7 +284,7 @@ def run_model_routing() -> SmokeResult:
 
 
 def run_tool_guard() -> SmokeResult:
-    """Test tool guard decision."""
+    """Testa a guarda de ferramentas."""
     payload = {
         "state": {"tipo_acao": "saida_estoque", "argumentos": '{"item_id": "1", "quantidade": 5}'},
         "model": MODEL,
@@ -321,7 +321,7 @@ def run_tool_guard() -> SmokeResult:
 
 
 def run_rag_gate() -> SmokeResult:
-    """Test RAG gate decision."""
+    """Testa a porta do RAG."""
     payload = {
         "state": {"consulta": "qual o saldo?", "trecho": "saldo atual e 100"},
         "model": MODEL,
@@ -358,8 +358,8 @@ def run_rag_gate() -> SmokeResult:
 
 
 def run_fallback_test() -> SmokeResult:
-    """Test fallback behavior with wrong port (simulate server down)."""
-    # Use a port that should not have a server
+    """Testa o fallback com porta errada (simula servidor fora do ar)."""
+    # Usa uma porta que não deve ter servidor
     test_url = "http://127.0.0.1:9999/v1/models"
     req = urllib.request.Request(test_url, method="GET")
     start = time.perf_counter()
@@ -444,7 +444,7 @@ def main():
         fb = " (fallback)" if r.fallback else ""
         print(f"  [{status}] {r.name}: {r.latency_ms:.1f}ms, provider={r.provider}{fb}")
 
-    # Save detailed results
+    # Salva os resultados detalhados
     output = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "base_url": BASE_URL,

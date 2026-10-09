@@ -50,7 +50,7 @@ class ConversationItem(QListWidgetItem):
 
 
 class Sidebar(QWidget):
-    """Light sidebar with conversation history, memory access, and suppliers."""
+    """Barra lateral leve com histórico, memórias e fornecedores."""
 
     new_chat_requested = Signal()
     conversation_selected = Signal(str)
@@ -183,9 +183,9 @@ class Sidebar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Header
+        # Cabeçalho
         self._header = QWidget()
-        self._header.setFixedHeight(72)
+        self._header.setFixedHeight(64)
         self._header.setStyleSheet(
             f"background: {s.bg_secondary}; border-bottom: 1px solid {s.border_default};"
         )
@@ -219,7 +219,7 @@ class Sidebar(QWidget):
 
         layout.addWidget(self._header)
 
-        # Tab bar
+        # Barra de abas
         self._tab_bar = QWidget()
         self._tab_bar.setStyleSheet(
             f"background: {s.bg_secondary}; border-bottom: 1px solid {s.border_default};"
@@ -232,7 +232,7 @@ class Sidebar(QWidget):
         self.configure_modules(sidebar_modules(get_settings().modules.enabled))
         layout.addWidget(self._tab_bar)
 
-        # Search
+        # Busca
         self.search_input = SearchInput(placeholder="Buscar conversas...", icon_name="search")
         self.search_input.setContentsMargins(
             SPACING.space_3, SPACING.space_2, SPACING.space_3, SPACING.space_2
@@ -240,7 +240,7 @@ class Sidebar(QWidget):
         self.search_input.textChanged.connect(self._filter_conversations)
         layout.addWidget(self.search_input)
 
-        # Conversation list
+        # Lista de conversas
         self.list_widget = QListWidget()
         self.list_widget.setSpacing(2)
         self.list_widget.setFrameShape(QFrame.NoFrame)
@@ -273,14 +273,14 @@ class Sidebar(QWidget):
         self.list_widget.customContextMenuRequested.connect(self._show_context_menu)
         layout.addWidget(self.list_widget, 1)
 
-        # Inventory panel placeholder (will be replaced by window.py)
+        # Espaço do painel de estoque (window.py vai trocar)
         self.inventory_container = QWidget()
         self.inventory_container.setLayout(QVBoxLayout())
         self.inventory_container.layout().setContentsMargins(0, 0, 0, 0)
         self.inventory_container.hide()
         layout.addWidget(self.inventory_container, 1)
 
-        # Bottom section
+        # Seção inferior
         self._bottom = QWidget()
         self._bottom.setStyleSheet(
             f"border-top: 1px solid {s.border_default}; background: {s.bg_secondary};"
@@ -291,7 +291,7 @@ class Sidebar(QWidget):
         )
         bottom_layout.setSpacing(SPACING.space_1)
 
-        # Memory button
+        # Botão de memórias
         self.memory_btn = QPushButton()
         self.memory_btn.setIcon(icon("brain", s.text_muted))
         self.memory_btn.setText("Memorias")

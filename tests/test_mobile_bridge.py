@@ -7,12 +7,15 @@ class FakeChatCoordinator:
     def __init__(self):
         self.messages = []
 
-    def submit(self, *, message, conversation_id="", **_kwargs):
+    def submit(self, *, message, conversation_id="", on_job_created=None, **_kwargs):
         self.messages.append((message, conversation_id))
-        return {
+        job = {
             "id": f"job-{len(self.messages)}",
             "conversation_id": conversation_id or "abc123def456",
         }
+        if on_job_created:
+            on_job_created(job["id"], job["conversation_id"])
+        return job
 
 
 def test_wake_word_arms_next_utterance(monkeypatch):

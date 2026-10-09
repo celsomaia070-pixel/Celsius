@@ -1,0 +1,1642 @@
+# Progresso da evolução empresarial
+
+Registro: 07/10/2026. Plano principal: `PLANO_EVOLUCAO_EMPRESARIAL.md`.
+
+## E0.1/E0.2 — referência local e protocolo
+
+Estado: concluídos no escopo de inventário, contratos e medições sintéticas sem inferência.
+Avaliação de modelo real, transporte e outros equipamentos continua pendente em E3/E6/E7.
+
+Entregas: ferramenta de inventário/testes com prazo e relatório privado, identificação dos testes
+de encoder real, medição de 30 amostras para respostas rápidas, matriz de capacidades/canais e
+classificação das falhas existentes. Protocolo e comandos em `enterprise-baseline.md`.
+
+Sobreposições: preservadas mudanças anteriores em golden set, benchmark e mensagem do navegador.
+Acrescentados marcadores/contagem de amostras/erro estruturado; não removidas asserções nem
+restaurada cegamente a regra anterior do arquivo legado. Cópias em `.tmp/enterprise-plan/E0-20261007`.
+
+Validação: nove testes do baseline e seis testes leves do golden set passaram. Antes da correção
+do navegador, bateria com 509 aprovados e duas falhas; depois, 510 aprovados e uma falha. A falha
+remanescente exige decidir o contrato de alterações no JSON de cadastros empresariais em E1.2.
+
+## E1.1 — persistência do estoque e histórico
+
+Estado: implementado e validado em dados sintéticos; ativação em serviços existentes pendente.
+
+Critérios atendidos no escopo: operação grava somente o item alterado e sua movimentação;
+saldo/histórico confirmados numa transação; histórico acima de 200 preservado; cache detecta
+alterações em WAL; testes com dois processos e restauração de backup. Retenção/paginação em
+grande escala e isolamento dos usuários pertencem aos pacotes seguintes.
+
+Arquivos: `core/inventory.py`, `core/sqlite_store.py`, `tests/test_inventory_persistence.py` e
+`scripts/benchmark_inventory_persistence.py`. Incluídos no inventário/bateria da referência.
+Cópias anteriores em `.tmp/enterprise-plan/E1-20261007`; nunca alterado o estoque real na validação.
+
+Decisões e funcionamento:
+
+- Cada escrita consulta a versão atual do item dentro de `BEGIN IMMEDIATE`, sem recarregar
+  toda a coleção; helpers SQLite mantêm WAL e durabilidade FULL.
+- Cache usa revisão transacional e identidade do arquivo. Triggers contam INSERT/UPDATE/DELETE,
+  incluindo SQL de outro escritor. Substituição atômica do arquivo invalida cache mesmo quando
+  o número da revisão é igual. Não confiar só em tamanho/data do arquivo principal.
+- Schema 3 acrescenta metadados/triggers sem remover tabelas ou registros. Importação do JSON
+  tem marcador persistente; esvaziar o estoque não reimporta itens que foram excluídos.
+- JSON ilegível ou registros malformados não são ignorados silenciosamente. Migração aborta;
+  original permanece preservado e a escrita não é apresentada como concluída.
+- Notificações saem depois da confirmação da transação. Falha ou cancelamento antes da
+  confirmação desfaz saldo e movimento, invalida cache e libera recursos.
+- Exclusão de item não apaga seu histórico. Registros já descartados pela versão antiga não
+  são recuperados automaticamente; investigar backups em pacote específico, com acesso autorizado.
+
+Testes: 12 novas regressões cobrem histórico, rollback, cancelamento, WAL, escritor SQL, substituição
+atômica, linhas não relacionadas, dois processos, importação única, JSON inválido e backup/restore.
+Bateria dirigida de estoque/operações/memória/relatórios/desktop/ferramentas/baseline:
+**142 aprovados, 16,58 s**. Lint e formatação dos dez arquivos de código alterados verificados.
+Depois, a regressão de importação parcial e os testes do baseline foram conferidos em uma bateria
+suplementar: **21 aprovados, 4,09 s**. Esses conjuntos se sobrepõem; não somar como casos únicos.
+Após acrescentar diagnóstico seguro de futuros timeouts, os **dez testes do baseline** passaram
+novamente em 0,64 s. Não foi repetida a suíte ampla só para produzir um número verde.
+Tipagem de `core/inventory.py` e `core/sqlite_store.py` aprovada com imports externos silenciados;
+isso não comprova aprovação da tipagem do projeto inteiro.
+
+### Medição antes/depois
+
+Artefato: `data/enterprise_baselines/e1-stock-before-after-2026-10-07.json`.
+Compara cópias de código e helpers anteriores com a implementação nova; schemas respectivos,
+mesmo processo/máquina, dados sintéticos, 30 entradas por caso e 300 movimentos iniciais.
+Hashes das duas versões no artefato. Nenhum LLM, interface ou transporte participa.
+
+| Itens | Mediana antes | Mediana depois | p95 antes | p95 depois | Histórico antes/depois |
+| --- | --- | --- | --- | --- | --- |
+| 1.000 | 15,783 ms | 4,162 ms | 16,289 ms | 4,701 ms | 200 / 330 esperados |
+| 10.000 | 102,465 ms | 3,701 ms | 112,522 ms | 4,043 ms | 200 / 330 esperados |
+
+Em 10 mil itens, mediana cerca de 27,7 vezes menor nesse cenário de escrita. Isso não demonstra
+o mesmo ganho no chat, geração do modelo ou WhatsApp. Inicialização e consultas que retornam
+coleções ainda podem carregar todos os itens/movimentos; paginação/busca seletiva permanecem em E2/E7.
+
+Reproduzir com a cópia local preservada:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\benchmark_inventory_persistence.py --before-snapshot .tmp/enterprise-plan/E1-20261007 --samples 30 --output data/enterprise_baselines/stock-comparison.json
+```
+
+### Limitações e ativação
+
+O serviço aberto não foi reiniciado. Antes de ativar, fazer backup consistente do banco real,
+interromper os escritores antigos, alinhar versões e verificar migração/restore num diretório isolado.
+Uma versão antiga ainda pode regravar o histórico com a política anterior; não manter processos
+antigos e novos escrevendo durante implantação. Downgrade de código não é rollback validado do banco.
+Na entrega E1.1, fornecedores, backups de conversa, JSON legado e ACL ainda estavam pendentes.
+Fornecedores/backups/legados foram tratados no pacote E1.2 abaixo; ACL continua em E1.3.
+
+Suíte ampla de contratos: interrompida automaticamente no limite de **240 s**, registrada como
+`timeout`/incompleta em `data/enterprise_baselines/e1-unit-after-2026-10-07.json`. Não houve aprovação
+global. Essa execução não produziu resumo XML final; seus resultados parciais não foram contabilizados.
+O runner agora conserva somente os últimos nomes de arquivos de teste em futuros timeouts, sem
+mensagens ou conteúdo, para localizar outra espera longa. Investigar testes lentos ainda sem marca
+e bloqueios de UI em pacote próprio; não repetir indefinidamente a suíte sem diagnóstico.
+
+## E1.2 — fornecedores, backups de conversa e arquivos legados
+
+Estado: implementado e validado com dados sintéticos em 07/10/2026; ativação real pendente.
+
+Causas confirmadas: fornecedores usavam cache por processo e escondiam falhas de gravação;
+backups versionados não eram atômicos e ordenavam `v10` antes de `v9`; cadastros aceitavam
+assinaturas alteradas silenciosamente. Backup automático abrangia apenas estoque/memórias;
+nomes com precisão de segundos podiam colidir e a retenção era compartilhada entre bancos.
+
+Entregas:
+
+- `SupplierService` mantém sua API/campos/IDs, mas grava em `suppliers.db`, usando o helper
+  SQLite existente, WAL/FULL e operações incrementais. Atualização lê a linha dentro de
+  `BEGIN IMMEDIATE`; não apaga/reinsere a coleção. Leituras consultam o banco atual, sem cache
+  obsoleto ou objetos retornados capazes de alterar o estado persistido em memória.
+- Importação única do JSON, marcador/assinatura duráveis, validação de campos e verificação
+  de mudança durante importação. Falha desfaz tabelas/linhas criadas na transação; não sinaliza
+  sucesso. O JSON original permanece byte a byte como cópia de recuperação. Excluir todos os
+  fornecedores não reimporta os registros antigos. Cancelamento antes do commit faz rollback.
+- `core/legacy_storage.py` centraliza o contrato para fornecedores/cadastros: mudança no JSON
+  após migração bloqueia consulta/escrita/reabertura com mensagem de reconciliação, preservando
+  ambos os arquivos. Não reimportar nem adotar assinatura nova silenciosamente. API devolve
+  HTTP 409, código `legacy_storage_conflict` e explicação sem conteúdo privado.
+- Mantida a compatibilidade anterior dos cadastros migrados sem assinatura: referência atual
+  é preenchida e um aviso explica que mudanças anteriores não puderam ser verificadas.
+  Essa compatibilidade não comprova que o legado estava intacto.
+- Backups versionados e arquivo principal de conversa usam o helper JSON com flush/fsync/replace.
+  Permissões são aplicadas ao temporário antes de escrever conteúdo. Falhas comuns limpam o
+  temporário; processo interrompido pode deixar temporário privado, que não é tratado como backup.
+- Ordenação numérica, retenção normal de cinco versões, nomes estranhos preservados e validação
+  de caminhos/versões. Leitura/rotação usam lock compartilhado entre processos. `add_message`
+  serializa leitura, alteração, gravação e incremento da versão, evitando perda de mensagens.
+- Rotação do histórico só ocorre após gravar a conversa principal. Se essa gravação falhar,
+  backups anteriores permanecem e pode existir uma versão candidata adicional; próximo save
+  usa a maior versão conhecida, preservando essa evidência em vez de sobrescrevê-la.
+- Backup SQLite automático agora inclui fornecedores e cadastros. A API online lê o WAL sem
+  forçar checkpoint; cópia temporária recebe permissões, passa por integrity_check/fsync e só
+  depois é publicada. Nomes únicos, origem aberta somente para leitura, lock por banco e retenção
+  de dez backups por banco. Falha preserva os anteriores e gera aviso seguro no encerramento.
+
+Sobreposições: preservados os guardas `acesse`, a API dos fornecedores, escopo SQL dos cadastros,
+compatibilidade de assinatura ausente e mudanças anteriores de estoque/schema. Snapshot pré-E1.2
+em `.tmp/enterprise-plan/E12-20261007`; sem reset, commit/push ou alteração de dados empresariais reais.
+
+### Validação e medições
+
+Arquivo novo: `tests/test_enterprise_persistence.py`, com **30 regressões**. Cobertura: JSON
+inválido/importação parcial, importação única, falha SQL, cancelamento, instâncias em WAL,
+dois processos de fornecedores, divergência dos legados, rotação após versão 9, falhas de
+fsync/replace, interrupção de processo antes do replace, permissões antes do conteúdo,
+falha da conversa principal, dois processos de mensagens, backup corrompido e travessia de caminhos.
+Restauração em diretório isolado comprovou IDs/campos, mensagens/títulos e vínculo de cadastro
+empresarial com fornecedor; banco restaurado passou em integrity_check. Isso usa arquivos reais
+sintéticos; não é apenas um mock de criação de artefato nem acesso ao banco do usuário.
+
+- Antes: quatro grupos existentes, **139 aprovados e uma falha**, 7,46 s. Falha reproduzida:
+  `test_legacy_file_changed_by_old_version_does_not_replace_sqlite_records`.
+- Primeira bateria após implementação: **166 aprovados**, 15,03 s.
+- Após ampliar o backup automático/SQLite/API: **53 aprovados**, 16,29 s, incluindo estoque,
+  fornecedores, relacionamentos e restore. Os conjuntos se sobrepõem; não somar os resultados.
+- Bateria ampliada isolada: **626 aprovados, zero falhas, 107,495 s**. Artefato com metadados e
+  hashes: `data/enterprise_baselines/e12-after-2026-10-07.json`. Escopo: contratos locais e mocks
+  onde aplicável; não é a suíte completa nem valida WhatsApp real ou inferência.
+- Depois dessa bateria, ajuste do nome da exceção para o padrão do lint e aviso de assinatura
+  ausente. Regressão final de persistência/cadastros/escopo/diálogos Windows: **114 aprovados**,
+  11,94 s. O artefato anterior identifica o código anterior a esses dois ajustes; não alterar
+  retroativamente seus hashes. Não há mudança de contrato causada pela renomeação.
+- Tipagem dos seis módulos de persistência aprovada com imports externos silenciados. Ruff e
+  formatação dos dez arquivos de código da entrega verificados. Isso não aprova lint/tipagem
+  globais. Avisos de depreciação de plugins de teste continuam; sem novas dependências instaladas.
+
+Comando da referência ampliada:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_baseline.py --suite quick --measure none --timeout 180 --output data/enterprise_baselines/e12-after-2026-10-07.json
+```
+
+Tempos são da execução de testes, com conjuntos diferentes; não são medidas de aceleração do
+Celsius. Nenhum modelo real foi carregado e não foi avaliada entrega em canais nesta etapa.
+
+### Limitações e procedimento de ativação
+
+- Serviço aberto não reiniciado e dados reais não migrados nesta rodada. Antes de ativar,
+  parar os escritores antigos, guardar cópias consistentes dos bancos/JSON originais e verificar
+  contagens, IDs e vínculos na cópia isolada. Não manter versão JSON antiga escrevendo junto da nova.
+- Rollback de uma importação que falha é testado; downgrade após novas escritas não é seguro:
+  o JSON original não recebe os novos fornecedores. Reconciliação/exportação revisada fora do chat
+  é necessária antes de voltar para código antigo. Não apagar metadados para contornar o bloqueio.
+- Detecção usa tamanho/data do arquivo, evitando varrer coleções privadas em cada pedido. Mudanças
+  que preservem deliberadamente esses metadados podem passar despercebidas; mero toque no arquivo
+  pode bloquear por cautela. Havendo conflito, comparar as duas bases com serviço parado,
+  revisão humana e cópias recuperáveis, sem sobrescrever uma com a outra automaticamente.
+- Backups de cada banco são consistentes individualmente; não existe uma transação global entre
+  bancos ou entre o JSON principal de conversa e seu backup. Versões candidatas não equivalem à
+  conclusão da operação. `save` com snapshot antigo não faz merge automático de edições; apenas
+  o append de mensagens foi serializado. Controle otimista e propriedade ficam nos próximos pacotes.
+- O helper de permissões mantém a política existente de avisar quando ACL não puder ser aplicada;
+  não foi comprovado isolamento entre contas Windows. Persistência/histórico de outros serviços
+  não foram unificados nem a retenção/exportação completa resolvida.
+- Interrupção de processo foi testada; queda física de energia do SSD não foi simulada.
+  Consultas completas de fornecedores ainda leem a coleção; paginação/índices e redução de esperas
+  por locks, partida e I/O da UI pertencem a E2/E7. E1.2 não é evidência de melhora de latência do LLM.
+
+## E1.3 — propriedade e permissões de acesso
+
+Estado: concluída no escopo de código e validação sintética. A ativação nos serviços
+existentes, a migração revisada dos donos antigos e os demais critérios globais de E1 são separados.
+
+### Causas confirmadas
+
+- O histórico avançado tinha parâmetros de usuário, mas o chat principal, downloads, jobs e eventos
+  não mantinham um dono imutável em todos os caminhos. Filtrar a interface não protege a API.
+- O escopo de tarefas dependia da flag de rollout; desligá-la removia a separação por conta.
+- Workers do WhatsApp identificavam o dono na configuração, mas não vinculavam essa identidade
+  à execução. O companion de celular podia executar como operador local em vez da conta pareada.
+- Cache de contas/tokens ficava desatualizado entre processos; gravar perfil antigo podia restaurar
+  direitos ou senha antigos. Notificações empresariais não filtravam a fonte pela permissão da conta.
+- O store do supervisor permitia substituir um checkpoint de outro dono mediante conflito de ID.
+
+### Entrega e sobreposições
+
+- `core/resource_access.py`: identidade confiável por contexto, permissões de fonte/ação, dono e
+  scope pessoal. Principal autenticado vem do serviço de contas; mensagem/modelo não escolhe ator.
+- `core/users.py`, `web_api/auth_users.py`: concessões administrativas por módulo, atualização
+  durável com locks, revogação visível a outro processo e bootstrap fechado se há cadastros ilegíveis.
+  Login/perfil não restauram grants/senha antigos. Logs de cadastro não copiam email ou credencial.
+- `conversations.py`, `conversation_history.py`: dono em conversa/versões, preservado em gravações,
+  filtros de busca antes da paginação e guarda de históricos/compartilhamentos. Links publicados
+  voluntariamente mantêm a semântica de compartilhamento. Legado sem dono permanece `local`.
+- `chat_service.py`, `chat_attachments.py`, `chat_outputs.py`, `documents.py`: jobs, uploads e
+  downloads vinculados ao dono; worker conserva identidade/resolver; conta/fontes são revalidadas
+  durante a resposta. Dono da saída continua verificável após reabrir o store.
+- `agent_tasks.py`, `agent_schedule.py`, `ai/multi_agent.py`, `web_api/agents.py`: scopes por conta,
+  propriedade imutável de checkpoints, confirmação/cancelamento protegidos e agendamento sob a
+  identidade atual do dono. O reservador interno não transfere propriedade nem duplica despacho.
+- `module_tool_access.py`, `module_access_context.py`, `business_records.py`, `web_api/app.py`:
+  permissões nas rotas, ferramentas e serviços em cache; consultas genéricas por ID não contornam
+  a fonte bloqueada. `acesse` não eleva privilégios; sidebar continua independente.
+- `web_api/events.py`, `proactive_notifications.py`, `web_api/notifications_api.py`: eventos
+  pessoais por conta; avisos empresariais respeitam fontes permitidas; regras globais requerem
+  administrador na API. A assinatura global é reservada ao encaminhador interno do celular.
+- `whatsapp.py`, `web_api/mobile_bridge.py`: identidade do pareamento em comandos, controles e
+  entrega; companion web preso à mesma conta, com revogação e bloqueio de reutilização por outra.
+- Reaproveitados o rollout, `copy_context` dos documentos/memória, normalização, contratos do chat,
+  persistência E1.1/E1.2 e confirmações já existentes. Não houve restauração de arquivos sobre mudanças
+  do usuário/OpenCode, novas chamadas ao modelo, dependências ou alterações de configuração global.
+  Cópias prévias de arquivos centrais estão em `.tmp/enterprise-plan/E13-20261007`; a cópia não
+  abrange todos os arquivos acrescentados à inspeção. O diff do Git inclui trabalhos anteriores.
+- Testes antigos de WhatsApp/retomada passaram a inspecionar como a conta dona, reproduzindo o
+  contexto da API. Pedidos de módulo usam `acesse`; controles mantêm o grant original validado.
+
+Regras, tabela de recursos, canais, política do legado e procedimento de ativação documentados em
+[propriedade-e-permissoes.md](propriedade-e-permissoes.md).
+
+### Evidência
+
+- Primeira bateria ampliada: **775 aprovados, zero falhas, 128,65 s**, relatório
+  `data/enterprise_baselines/e13-after-2026-10-07.json`. Esse relatório precede as correções finais.
+- Verificações incrementais: isolamento por HTTP/WebSocket, nomes de fontes, jobs/anexos,
+  revogação durante resposta, duas contas e dois processos; transporte externo/modelo simulados.
+  A bateria de celular/web/ACL passou com **87 testes em 44,16 s**; a nova bateria de propriedade
+  passou com **30 testes em 14,55 s**, antes de acrescentar a variação de revogação por módulo.
+  Essa variação passou em **2 testes em 3,28 s**. Essas contagens se sobrepõem; não devem ser somadas.
+- Ruff check e format passaram nos **27 arquivos Python** do pacote.
+- Bateria final ampliada: **932 aprovados, zero falhas/erros/skips, 145,103 s**, incluindo
+  **31 cenários novos de propriedade/permissões**. Relatório
+  `data/enterprise_baselines/e13-validated-2026-10-07.json`.
+  Antes deste pacote, E1.2 registrava 626 testes em 107,495 s; a bateria foi ampliada, então
+  esses tempos não comparam desempenho do produto. O relatório intermediário
+  `e13-final-2026-10-07.json` tinha 897 testes e precede as correções adicionais do companion.
+
+Comando repetível da bateria final:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_baseline.py --suite quick --measure none --timeout 240 --output data/enterprise_baselines/e13-validated-2026-10-07.json
+```
+
+Fixtures usam arquivos/SQLite reais em diretórios temporários, HTTP/WebSocket local e processos
+Windows separados. Servidor do companion, RPC WhatsApp e respostas de modelo são simulados.
+Não foram feitos envios reais, migração em base real, inferência, teste de GPU ou certificação
+multiempresa. Tempo de execução da suíte não é latência do Celsius. A suíte completa não foi
+declarada aprovada; a execução unitária integral anterior excedeu seu prazo, conforme E0.
+
+### Limites e primeiro pacote pendente
+
+- Janela Windows/companion direto continuam como operador local confiável. Login dessa janela,
+  mapeamento revisado dos registros antigos e restauração conjunta devem ser fechados na ativação.
+  Não atribuir dados antigos à primeira conta nem reativar aprovações/agendamentos na migração.
+- Concessões omitidas herdam o papel existente; configurar os grants mínimos do piloto antes de
+  várias contas. Fontes empresariais são compartilhadas numa instalação monoempresa; bibliotecas
+  e memórias não se tornam bancos pessoais. Isolamento de empresas e de contas Windows é futuro.
+- Os alertas empresariais têm estado de leitura compartilhado. Mudanças empresariais de uma conta
+  não são difundidas automaticamente às outras, salvo avisos explicitamente identificados pela
+  fonte; atualizações de telas de equipe ainda exigem refresh. Não ampliar eventos pessoais.
+- Revogação é revalidada em checkpoints/callbacks; não apaga texto entregue anteriormente nem
+  certifica preempção imediata de inferência nativa sem callbacks. Retenção/exportação, auditoria
+  de todos os caminhos diretos e recuperação global entre bancos continuam pendentes de E1.
+- Serviços existentes não foram reiniciados. Sem commit/push, exclusão de dados reais ou efeitos
+  externos. Pareamentos e configuração do modelo foram preservados.
+
+Próximo pacote: **E1.4 — migração controlada de propriedade e fechamento de E1**: preparar um
+migrador revisável com backup/restauração, conferir vínculos dos canais locais, concluir lacunas
+de rastreabilidade/retenção e só então ativar a versão validada. Responsividade/fila/modelo seguem
+em E2/E3 após os pré-requisitos das fontes afetadas; não prometer redução de latência pela ACL.
+
+Ao retomar: ler AGENTS.md, plano, este registro e propriedade-e-permissoes.md; conferir alterações
+atuais e relatório final, avançar do primeiro pacote pendente e registrar nova evidência.
+
+## E1.4 — preparação de migração e recuperação controlada
+
+Estado: ferramenta administrativa e regressões implementadas; **E1 não encerrada em produção**.
+Decisão humana registrada: “Manter no operador local por enquanto”. Não escolher primeira conta,
+reassociar automaticamente scopes ou transferir biblioteca/memórias para uma conta pessoal.
+
+### Alterações deste pacote
+
+- `core/enterprise_migration.py` e `scripts/enterprise_migration.py`: simulação de metadados,
+  preparação em pasta nova, verificação e recuperação conjunta em outro diretório novo.
+  Fontes de dados e arquivos configurados fora de `data/`, inclusive `.env`, têm mapa explícito.
+  Caches de modelos e baselines são excluídos, com decisão visível no manifesto. Não apagar originais.
+- `core/sqlite_store.py`: cópia SQLite exata pela API de backup (inclui WAL), integridade, prazo,
+  leitura sem criar WAL quando não existe e suporte explícito a extensão `.sqlite3` nas transações.
+  O comportamento padrão `.json` → `.db` dos serviços existentes foi preservado.
+- Candidato: legado local em conversas/versões/saídas; fontes empresariais JSON preparadas antes
+  do acesso seletivo; memórias conservam origem/conversa. Checkpoints não terminados encerrados,
+  aprovações expiradas, schedules/canal suspensos, tokens invalidados. Resultados terminados,
+  entregas já enviadas, credenciais de pareamento e backups históricos conservados.
+- WhatsApp: vínculo incompatível com o dono é removido apenas da configuração do candidato;
+  o canal cria conversa própria após reativação. Histórico local não é transferido. Vínculo que
+  já pertence ao dono é mantido. Relatório conta scopes/donos/versões que ainda exigem revisão.
+- `core/audit_log.py`, `core/store_audit.py`, `core/module_tool_access.py`, `business_records.py`,
+  `users.py`: metadados das gravações diretas e alterações de contas, lock entre processos, `fsync`,
+  identificador de evento/recurso e hash do registro retornado quando disponível. Argumentos/erros
+  textuais de ferramentas omitidos; logs de exclusão de contas não copiam email.
+- Política por classe e protocolo em [migracao-e-retencao.md](migracao-e-retencao.md), incluindo
+  limites do conjunto, caminhos absolutos, rotação ainda não implementada e recuperação sem replay.
+
+Sobreposições: mantidos ACL/`acesse`, transações e proteção de legado de E1.1–E1.3. Alterações
+anteriores suas/OpenCode não foram revertidas. Cópias antes das edições estão em
+`.tmp/enterprise-plan/E14-20261007`; o diff do Git ainda reúne trabalhos de etapas anteriores.
+Contra essas cópias, edições nos serviços existentes foram pequenas: SQLite +54/-3 linhas,
+auditoria +43/-7, guarda de serviços +18/-1, cadastros +6/-2, contas +25/-1 e baseline +6/-0.
+Novos migrador, testes e documentação são arquivos separados; não foi refeita a arquitetura.
+
+### Evidência e medições
+
+- Primeiros testes de migração: 18 aprovados em 42,68 s, depois 26 aprovados em 50,88 s.
+  Inicialmente os testes reproduziram criação de sidecars por leituras SQLite e uma chamada de
+  teste sem argumento `default`; corrigidos. Esses resultados precedem as ampliações finais.
+- Bateria ampliada: **961 aprovados, zero falhas/erros/skips, 263,282 s**;
+  `data/enterprise_baselines/e14-validated-2026-10-07.json`. Incluiu 29 cenários E1.4.
+- Nova bateria após cache/canais/vínculos: **964 aprovados, zero falhas/erros/skips, 245,246 s**;
+  `data/enterprise_baselines/e14-final-2026-10-07.json`. Incluiu 32 cenários E1.4 e precede
+  apenas a exigência final de ACL privada antes de copiar, validada separadamente abaixo.
+- Verificação final após exigir ACL privada: **118 aprovados, zero falhas/erros/skips, 73,358 s**,
+  com **33 cenários de migração** e regressões de SQLite, caminhos, políticas de ferramenta e contas.
+  `data/enterprise_baselines/e14-privacy-2026-10-07.json` registra fontes finais e lista exata dos
+  cinco arquivos testados. Runner preservado em `.tmp/enterprise-plan/E14-20261007/validate_final.py`.
+  Esse resultado se sobrepõe aos 964 anteriores; não somar contagens. Exigência de privacidade
+  acrescenta recusa antes da cópia e seu teste, sem alterar a lógica dos demais módulos/canais.
+- Ruff check/format nos dez arquivos Python do pacote passou.
+- Simulação de metadados na base real passou: 38.399 arquivos, 28.132.312 bytes no conjunto
+  selecionado; 10 itens/20 movimentos, 8 cadastros, 4 memórias, 110 tarefas, 37 entradas e 32
+  entregas WhatsApp. Contagens lidas enquanto serviços podem estar ativos: não são um snapshot
+  conjunto nem teste funcional de transporte/inferência. Sem leitura de conteúdo na simulação.
+  A tentativa inicial recusou links do cache Hugging Face/Whisper; os recursos derivados foram
+  excluídos explicitamente, sem enfraquecer a proteção dos documentos/dados empresariais.
+
+Comando da bateria ampliada:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_baseline.py --suite quick --measure none --timeout 420 --output data/enterprise_baselines/e14-final-2026-10-07.json
+```
+
+Testes usam arquivos e bancos reais temporários: saldos, conteúdo/hash das linhas, recuperação
+conjunta, corrupção, mudança concorrente da origem, falha/interrupção, prazo de backup, dono local,
+duas contas e dois processos de auditoria. O teste de link empresarial simula o indicador de link;
+a recusa de symlink de cache foi observada na instalação real. As fixtures de binários deste
+migrador verificam preservação de bytes, não layout Word/PDF. A bateria de documentos existente
+permanece incluída. Mocks nos cenários de modelo/canais continuam identificados no baseline.
+Não foram medidos modelo real, GPU, latência de respostas, envio real ou migração da base real.
+Os tempos das suítes não medem responsividade e não devem ser somados/comparados como benchmark.
+A suíte completa não foi executada nem declarada aprovada nesta etapa.
+
+### Primeiro item pendente / retomada
+
+1. Revisar o mapa real em janela de manutenção; encerrar todos os escritores antes de `prepare`.
+   Não declarar `--writers-stopped` enquanto desktop/web/companion/WhatsApp estiverem ativos.
+2. Gerar conjunto real novo e demonstrar recuperação numa pasta nova; verificar contagens,
+   saldos, origens, documentos e vínculos. Resolver `requires_review`, contas/concessões e caminhos
+   absolutos de runtime sem transferir o legado local. Validar login/`acesse`/downloads/canais.
+3. Ativar somente após revisão desse resultado concreto; reabilitar canais/schedules separadamente,
+   sem reaproveitar aprovação antiga ou reenviar operação de estoque. Registrar aceite real.
+4. Antes de prometer rastreabilidade completa, fechar auditoria e transação na mesma unidade,
+   versões de domínio nas operações sem registro retornado e rotação/exportação operacional.
+   A falha de auditoria hoje é sinalizada no log, sem desfazer/repetir efeito já confirmado.
+
+Janela e companion direto continuam como operador local por decisão deste piloto; não são login
+multiusuário do Windows. Dados empresariais são compartilhados numa instalação; multiempresa,
+proteção contra administrador do SO e leitura individual de alertas permanecem fora desse aceite.
+Não houve reinício, commit/push, exclusão de dados reais, envio externo ou mudança de modelo/env.
+
+Ao retomar: ler AGENTS.md, este registro e `migracao-e-retencao.md`; conferir o working tree,
+fontes e evidência. Avançar do primeiro item acima; não repetir os pacotes antigos nem declarar
+E1 encerrada apenas porque a preparação passou em fixtures.
+
+## E1.4 — fechamento transacional (continuação em 07/10/2026)
+
+O aceite de destino do legado já foi dado pelo usuário: **manter no operador `local`**.
+Isso não equivale a aceite de funcionamento de todos os canais nem à troca da instalação ativa.
+Estado: diário transacional implementado; validação e cópia real registradas abaixo.
+
+Lacuna confirmada: os serviços salvavam o dado e só depois acrescentavam o evento JSONL.
+Implementado `core/transaction_audit.py`: contexto confiável de origem/ator e diário SQLite
+no mesmo commit, incluindo operações sem objeto retornado. Falha/cancelamento/revogação antes
+do commit desfaz dados e evento. Revisão monotônica por banco, sem argumentos/conteúdo.
+Commits antecipados via helper recebem diário; escapes por scripts/SQL/release/autocommit
+são recusados nos caminhos auditados. Cadastros/agenda/relatórios derivam a origem autorizada;
+gerar relatório de estoque continua exigindo só a liberação da fonte, sem novo `acesse relatórios`.
+Memórias recarregam o estado persistido após rollback, evitando cache de alteração que falhou.
+
+Contas: `_audit` acompanha a gravação JSON atômica, sem exposição na API pública; exclusão mantém
+apenas ID, marcador e eventos. Perfil antigo não revive conta removida nem restaura senha/permissões.
+`auth_version` revoga sessões na mesma gravação da senha/desativação, mesmo se a limpeza de tokens
+falhar. A projeção JSONL continua auxiliar e não provoca replay de efeito confirmado.
+CLI `scripts/enterprise_audit.py` exporta páginas privadas com hash/revisão, sem purgar histórico.
+Também permite rotação administrativa da projeção: arquivo histórico privado confirmado antes
+do arquivo vazio, mesmo lock dos gravadores, sem sobrescrever histórico nem aceitar dado empresarial
+como origem. Falha pode deixar duplicação verificável, não perda; diário transacional não é purgado.
+SQL externo, conversas, documentos e canais não são abrangidos automaticamente pelo novo diário;
+não se promete versão histórica reconstruível de cada linha, auditoria universal ou proteção do SO.
+
+Sobreposições preservadas: cópias anteriores às edições em
+`.tmp/enterprise-plan/E14-audit-20261007`. Comparação contra esse snapshot, não contra Git HEAD:
+SQLite +85/-2, guarda de módulo +3/-1, cadastros +21/-3, contas +69/-30, memórias +23/-17,
+migrador +8/-3 e baseline +6/-0, antes da guarda final adicional de autocommit/savepoint.
+Não foram revertidas edições do usuário/OpenCode. Alteração no migrador limita processos de ACL:
+cópia nova herda a pasta privada; recusa antes de copiar se essa proteção falhar. Contas excluídas
+deixam de contar como proprietários válidos na revisão do candidato.
+
+Validações iniciais: 45 testes de SQLite/contas/cadastros/fornecedores passaram em 11,29 s.
+Primeira bateria nova identificou uma regressão no início da transação do estoque e um nome de
+método incorreto no teste; corrigidos. Na sequência, 173 regressões passaram em 34,97 s.
+Testes diretos iniciais de estoque podem acrescentar metadados sintéticos à projeção `audit.log`
+da configuração padrão; esse log foi preservado. A bateria final usa o ambiente isolado do baseline.
+
+Bateria ampliada anterior à guarda final de savepoint/autocommit: **1.017 aprovados, zero
+falhas/erros/skips, 223,678 s**, `data/enterprise_baselines/e14-transaction-audit-2026-10-07.json`.
+Hashes das fontes conferidos e iguais após essa bateria. Esses tempos são execução de testes,
+não latência do produto. SQLite, processos Windows, falhas e arquivos são reais temporários;
+LLM/embeddings/transporte são mocks. Sem medição de inferência/GPU nem envio real ao WhatsApp.
+Não somar às baterias anteriores nem apresentar a suíte quick como suíte completa.
+
+Validação final e recuperação real: em andamento nesta continuação. Comandos concretos:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/enterprise_baseline.py --suite quick --measure none --timeout 420 --output data/enterprise_baselines/e14-transaction-final-2026-10-07.json
+.\.venv\Scripts\python.exe scripts/enterprise_migration.py prepare --writers-stopped --bundle .tmp/enterprise-plan/E14-real-20261007-audit/bundle
+```
+
+Validação após guardas de autocommit/savepoint: **1.020 aprovados, zero falhas/erros/skips, 265,536 s**;
+`data/enterprise_baselines/e14-transaction-final-2026-10-07.json`. Inclui 28 cenários do novo
+diário, 34 de migração e regressões de memórias, contas, acesso, documentos e canais da suíte quick.
+Hashes das fontes conferidos e iguais após essa bateria; precede apenas a rotação manual da projeção.
+Variação de tempo inclui concorrência
+com a cópia administrativa e não representa desempenho do modelo. Ruff check/format dos 11
+arquivos Python do pacote passou; `git diff --check` nos arquivos alterados passou.
+
+A cópia real encontrou **38.399 arquivos** no conjunto selecionado. A herança de ACL do novo
+backup foi conferida em um arquivo copiado: uma única regra herdada, Allow/FullControl; identidade
+não foi impressa. A conferência integral do bundle e a restauração ainda precisam terminar.
+
+Antes da cópia: nenhuma aplicação Celsius encontrada na lista de processos e nenhuma escuta nas
+portas 8790/8791/8765. Só testes isolados e ferramentas desta continuação estavam em execução.
+Não parar processos do usuário. `prepare` compara origem antes/depois e falha se houver mudança.
+Nenhum banco empresarial real é atualizado pelo preparo: backup/candidato ficam fora de `data`.
+Depois de `prepared`, verificar o bundle e restaurar em pasta nova; registrar resultado, contagens
+e `requires_review`. Se o comando ainda estiver em execução ao retomar, conferir seu processo/
+manifesto antes de repetir: destinos existentes não são sobrescritos.
+
+Primeiro pendente após a evidência desta continuação: revisar os vínculos reais sinalizados,
+caminhos absolutos e permissões; validar login/`acesse`/downloads/canais sem replay; registrar
+aceite funcional de produção. Antes do piloto prolongado, definir rotação/retenção dos logs
+históricos (o diário transacional não é purgado). Todos os leitores de contas precisam usar a
+mesma versão antes de novas gravações `_audit`. Não houve commit/push nem mudança de modelo/env.
+
+## E1.4 — recuperação real e fechamento da auditoria em 08/10/2026
+
+Este registro atualiza os itens que estavam em andamento acima. O legado permanece no
+operador `local`, conforme aceite já recebido; donos existentes de contas são conservados.
+Estado: preparo/restauração real concluídos; validação final da auditoria registrada abaixo.
+**E1 ainda não tem aceite funcional na instalação ativa.**
+
+Falha adicional confirmada: um SQL COMMIT compilado enquanto a conexão não tinha origem
+auditada podia ser reutilizado depois, sem nova consulta ao authorizer do SQLite. O teste
+`test_binding_audit_invalidates_previously_allowed_commit_statement` falhou antes da correção
+(`DID NOT RAISE`, 3,09 s). `set_audit_operation` agora reinstala o authorizer e invalida os
+statements preparados. O mesmo teste passou depois: **1 aprovado, 5,93 s**. Essa mudança
+mantém as transações e evita uma confirmação sem o diário; não envolve modelo ou rede.
+
+Validações intermediárias preservadas: após rotação privada, **1.024 aprovados, zero
+falhas/erros/skips, 211,933 s**, `data/enterprise_baselines/e14-audit-complete-2026-10-07.json`.
+Após eliminar uma validação de caminho duplicada por arquivo no migrador: **118 aprovados,
+zero falhas/erros/skips, 67,795 s**, `e14-audit-paths-final-2026-10-07.json`.
+Ambas precedem a correção do cache de statements; não somar contagens sobrepostas nem
+interpretar tempos das suítes como rapidez de inferência.
+
+Validação final após corrigir o cache de statements: **1.025 aprovados, zero falhas/erros/skips,
+252,378 s**, `data/enterprise_baselines/e14-audit-final-2026-10-08.json`. Hashes das fontes do
+relatório conferidos e iguais ao código final. Comando: `scripts/enterprise_baseline.py --suite
+quick --measure none --timeout 420 --output data/enterprise_baselines/e14-audit-final-2026-10-08.json`,
+executado com o Python da `.venv`. Inclui 33 cenários de auditoria, 34 de migração e regressões
+de memórias, contas, políticas/acesso, documentos e canais. SQLite/arquivos/processos são reais
+temporários; modelo/embeddings/transporte são mocks. Ruff check/format nos 12 arquivos Python
+do pacote e `git diff --check` passaram. A suíte completa não foi executada nesta continuação;
+não apresentar a suíte quick como validação de inferência, GPU, entrega WhatsApp ou produção.
+
+### Preparo e recuperação real
+
+- Conjunto: `.tmp/enterprise-plan/E14-real-20261007-audit/bundle`; estado `prepared`,
+  política `legacy_stays_local`, ativação `manual_review_required`. `prepare` conferiu as
+  origens antes/depois e verificou o conjunto integralmente, sem trocar a instalação ativa.
+- Catálogos: 38.399 arquivos de origem, 38.397 no backup, 38.398 no candidato. Os dois WALs
+  foram incorporados pelo backup SQLite; o candidato acrescentou metadado de uma saída antiga.
+  A diferença de contagem não significa perda de dados. Caches/modelos estão fora do conjunto;
+  suas pastas originais continuam preservadas.
+- Recuperação em pasta nova: `.tmp/enterprise-plan/E14-real-20261007-audit/recovered`.
+  O restaurador publicou `recovery.json` com `state=verified` somente após comparar todos os
+  arquivos e hashes lógicos SQLite. É recuperação do backup original, não do candidato.
+  `activation=forbidden` é marcador administrativo; não impede sozinho que alguém abra a
+  aplicação nessa pasta. Ela contém operações originais e não deve ser usada como runtime.
+- Verificação independente: conjunto de nomes corresponde ao manifesto (excluindo locks/
+  sidecars transitórios); integridade, hashes lógicos e contagens dos **10 bancos**, hashes dos
+  **57 documentos** e **2 arquivos de contas** correspondem. O runner de leitura fica em
+  `.tmp/enterprise-plan/E14-audit-20261007/verify_real_recovery.py`.
+- Evidência privada: `data/enterprise_baselines/e14-real-recovery-2026-10-08.json`. Contém
+  contagens e decisões, sem documentos, credenciais ou texto de conversas. Estoque recuperado:
+  10 itens/20 movimentos; cadastros: 8; memórias: 4; vetores: 66.
+- Revisão do candidato: 2 conversas, zero donos órfãos, zero versões com dono divergente,
+  zero scopes de schedules pendentes. Há **111 checkpoints** com scope de conversa ausente
+  (110 tarefas e 1 execução): 72 completed, 19 failed, 20 cancelled; todos com autorização
+  encerrada. São 89 scopes legados simples e 22 qualificados. Preservar como história sem
+  reatribuir à conversa atual, transferir dono, apagar ou retomar. Status histórico completed
+  não prova entrega verificada de arquivo/tarefa. `requires_review` permanece verdadeiro no
+  manifesto; não foi falsificado para permitir ativação.
+- No candidato, schedules/canal ficam desativados, aprovações antigas expiradas e operações
+  pendentes encerradas. Vínculo incompatível do WhatsApp foi removido da configuração do
+  candidato; chaves de pareamento conservadas. Nenhuma mensagem externa foi enviada.
+
+### Primeiro item pendente / retomada
+
+1. Revisar o mapa de runtime e suas raízes: estoque e memória configurados fora de `data/`
+   também pertencem ao conjunto. Não ativar apenas a subpasta de dados nem substituir caminhos
+   históricos globalmente. Verificar login/permissões, `acesse` e downloads por dono esperado.
+2. Antes de qualquer troca, parar escritores e comparar novamente as origens. O snapshot foi
+   preparado em 07/10; uso posterior pode torná-lo desatualizado. Se houver divergência,
+   preparar outro conjunto novo e verificar sua recuperação; não sobrescrever este histórico.
+3. Validar janela/web/celular e canais com todos os leitores atualizados, sem replay de ações,
+   agendamentos, aprovações ou entregas antigas. Registrar o aceite funcional separadamente.
+4. Definir periodicidade/retenção das projeções antes de piloto prolongado. Rotação manual e
+   exportação privada já existem; nenhuma expiração automática do diário foi introduzida.
+
+Alterações do usuário/OpenCode preservadas, sem commit/push ou atualização de dependências,
+modelo e configuração global. Sem medição nova do LLM/GPU ou transporte real do WhatsApp.
+
+## E1.4 — revisão de runtime e contratos após migração em 08/10/2026
+
+Avanço no primeiro pendente: mapa das raízes, atualização do snapshot e validação do fluxo
+de acesso/download após preparar a migração. **Ainda não é aceite da instalação ativa.**
+Nenhum serviço existente foi reiniciado nem banco real substituído.
+
+Implementado `core/enterprise_preflight.py` e ação `review` na ferramenta administrativa:
+verifica integralmente o bundle, compara as raízes configuradas e mapeia arquivos do candidato,
+incluindo estoque/memórias externos. `.env`, perfis e preferências não são reaproveitados
+automaticamente. `--check-sources --writers-stopped` compara o catálogo completo da origem
+com hashes/metadados e conteúdo lógico SQLite; divergência sinaliza `needs_review`, sem ativar.
+Sem essas flags, atualização fica `not_checked`. Destino do relatório precisa ser novo/privado;
+terminal imprime somente estado/contagens. `production_ready` permanece falso mesmo com
+integridade/raízes conferidas: login, interface/canais e aceite do ambiente ativo são outra etapa.
+Revisão não bloqueia escritores nem garante atualização depois do instante da conferência.
+É comando administrativo offline; não acrescenta varreduras/modelos ao caminho do chat.
+
+Preservação: snapshot dos arquivos sobrepostos antes das edições em
+`.tmp/enterprise-plan/E14-preflight-20261008`. Nenhuma alteração sua/OpenCode foi revertida;
+produção alterada somente na ferramenta administrativa e no inventário de fontes do baseline.
+
+### Validação incremental
+
+- 13 cenários novos: mapa externo/interno, recusa sem parada de escritores, mudança de raízes,
+  corrupção, atualização/conteúdo SQLite, arquivo acrescentado/removido, CLI sem sobrescrita
+  e fluxo HTTP autenticado após migração. Total do arquivo de migração: 47 testes.
+- Primeira execução nova: 9 aprovados/2 falhas em 25,09 s; as falhas eram fixtures usando
+  banco ainda não criado na origem e rota de escrita inexistente (405). Corrigidos os testes
+  para alterar o banco real de tarefas da fixture e usar `/api/v1/inventory`; não foi
+  enfraquecida a autorização nem alterada uma rota de produção para fazer o teste passar.
+- Fluxo integrado: candidato sintético copiado para outro runtime privado; login pela API,
+  conta com leitura do estoque, sidebar neutra, `acesse estoque` → PDF real extraído/baixado,
+  bloqueio de fornecedor, escrita negada (403), download de outra conta negado (404), próximo
+  turno sem herdar acesso, revogação aplicada. Original e bundle permanecem íntegros.
+  Modelo e embeddings não são chamados. Contas/senhas são sintéticas; nenhum dado de acesso
+  real é usado. Aplicação ASGI real em TestClient, sem servidor TCP ou transporte no telefone.
+- 11 cenários iniciais passaram em 26,65 s; os dois testes administrativos adicionais
+  passaram em 9,91 s. Resultados sobrepostos, não somar contagens.
+- Bateria ampliada: **1.036 aprovados, zero falhas/erros/skips, 302,927 s**;
+  `data/enterprise_baselines/e14-preflight-final-2026-10-08.json`, timeout 600 s.
+  A coleta precedeu os dois testes adicionais de CLI; hashes de produção iguais ao código
+  final, somente `tests/test_enterprise_migration.py` mudou depois dessa coleta.
+- Verificação final de todo o arquivo de migração: **47 aprovados, zero falhas/erros/skips,
+  93,352 s**; `data/enterprise_baselines/e14-runtime-contracts-final-2026-10-08.json`.
+  Hashes de todas as fontes conferidos e iguais ao código final. Runner isolado preservado
+  em `.tmp/enterprise-plan/E14-preflight-20261008/validate_preflight.py`.
+- Ruff check/format nos quatro arquivos Python do pacote e `git diff --check` passaram.
+  Não houve medição de modelo/GPU, transporte real de WhatsApp/celular ou suíte completa.
+  Tempos acima medem testes, não a responsividade do produto nem o prazo administrativo.
+
+### Revisão na configuração real
+
+Antes da revisão: nenhuma aplicação Python/Celsius ativa ou escuta nas portas 8790/8791/8765;
+os processos posteriores eram desta revisão e de testes isolados. A configuração local lida
+sem inicializar serviços tem `explicit_module_access=true`; estoque/memórias estão fora de `data`.
+Comando de revisão real (resultado registrado depois de concluir a comparação):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_migration.py review --bundle .tmp/enterprise-plan/E14-real-20261007-audit/bundle --check-sources --writers-stopped --output data/enterprise_baselines/e14-runtime-review-2026-10-08.json
+```
+
+Primeiro pendente após esta conferência: executar o aceite de login/concessões, `acesse`, downloads
+e interfaces/canais na instalação ativa, sem reativar operações antigas. Caso a origem divirja,
+preparar outro conjunto novo antes de trocar dados. A revisão não substitui o teste das contas e
+aparelhos reais. Papel viewer continua com as restrições existentes; o piloto sintético validou
+uma conta user com concessões de módulos, sem mudar papéis. Definir periodicidade/retenção antes
+do piloto prolongado. Sem commit/push, mensagens externas, instalação de dependências ou alteração
+de modelo/env. Não declarar E1 fechada só por esses contratos estarem aprovados.
+
+Resultado real concluído: integridade do backup/candidato verificada e **todas as sete raízes
+configuradas correspondem ao manifesto**. Estoque e memórias externos têm JSON e banco no
+candidato; preferências/perfil estão em `data`; legado de chats externo não existia na origem
+e não foi inventado na cópia. A conferência administrativa levou aproximadamente **13 min
+40 s** de relógio (processo iniciado às 05:16:50 UTC, relatório às 05:30:30 UTC), incluindo
+verificação integral de cerca de 38 mil arquivos e concorrência com testes. Não é benchmark
+de chat, tempo exclusivo de hash ou medição de inferência. Registrar melhoria futura de
+progresso/prazo e custo dessa ferramenta; não enfraquecer checks ou excluir chaves para acelerá-la.
+
+**Origem divergente: dois arquivos alterados**, zero acrescentados/removidos. São
+`data/whatsapp/connection.json` e `data/whatsapp/status.json`; hashes/tamanhos/mtime mudaram.
+Metadados de modificação atuais: **08/10/2026 03:01:54 UTC**, anteriores a esta continuação.
+Nenhum conteúdo, telefone, credencial ou identidade foi impresso. Não foi identificado o ator
+da alteração; não atribuir ao usuário, OpenCode ou um teste sem evidência. Todos os demais
+arquivos do catálogo correspondiam ao snapshot no instante da revisão. Não restaurar por cima
+dessas mudanças. O comando retornou exit code 1, `state=needs_review`, `production_ready=false`,
+como esperado para snapshot desatualizado. Configuração e sessão originais foram preservadas.
+Após a revisão, não havia Python/Celsius ativo; três processos Node existentes não correspondiam
+à ponte identificada do Celsius e não foram encerrados.
+
+Evidências privadas: `data/enterprise_baselines/e14-runtime-review-2026-10-08.json` e
+`e14-runtime-drift-2026-10-08.json`. Classificação usa apenas metadados/fingerprints; não é nova
+verificação integral após o instante da revisão. O primeiro diagnóstico percorreu os caminhos
+do WhatsApp por usar um prefixo de sessão diferente; o resultado foi agregado sem expor nomes
+de chaves. A segunda leitura excluiu arquivos de sessão do WhatsApp e apresentou somente
+metadados; hashes dos demais arquivos foram lidos sem apresentar seu conteúdo.
+
+**Primeiro item pendente atualizado:** com escritores encerrados, preparar e verificar um
+**novo conjunto** que inclua a configuração atual do WhatsApp; conservar este bundle e a
+recuperação como históricos. Demonstrar recuperação do novo conjunto e repetir `review`,
+sem trocar a instalação ativa nem reativar canal/aprovações/entregas antigas. Depois executar
+o aceite nas interfaces/contas reais. A revisão, os contratos após migração e seus regressivos
+estão entregues; E1 permanece sem aceite funcional de produção. Não repetir E1.1–E1.3.
+
+## E1.4 — atualização do snapshot real (continuação em 08/10/2026)
+
+Iniciada preparação de **novo conjunto** em
+`.tmp/enterprise-plan/E14-real-20261008-refresh/bundle`, preservando o conjunto anterior e
+suas evidências. Nenhum processo Python/Celsius/ponte identificado nem escuta nas portas
+8790/8791/8765 antes da preparação. Processos Node de outros programas conservados.
+Antes de iniciar a cópia, fontes de código iguais aos hashes da última validação final
+(47 testes). Depois foi implementada a melhoria limitada de recuperação descrita abaixo;
+não foram repetidos benchmarks de modelo sem mudança relevante no pipeline.
+
+Comando em andamento ao abrir este registro:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_migration.py prepare --writers-stopped --bundle .tmp/enterprise-plan/E14-real-20261008-refresh/bundle
+```
+
+Ao retomar, conferir o manifesto e se o comando terminou; não repetir `prepare` no mesmo
+destino. Depois de conclusão bem-sucedida, demonstrar `restore` em pasta nova
+`.tmp/enterprise-plan/E14-real-20261008-refresh/recovered` e executar `review` com comparação
+das origens/raízes. O helper `.tmp/enterprise-plan/E14-refresh-20261008/status.py` apresenta
+somente contagens; não certifica integridade nem o término do processo por si só.
+As cópias antes destas edições de documentação ficam no mesmo diretório do helper.
+Backup/candidato novos permanecem separados da instalação; nenhum canal, agendamento,
+aprovação ou entrega antiga será reativado por essa preparação.
+
+Preparação concluída com exit code 0 às ~05:57 UTC, iniciada às ~05:40 UTC
+(aproximadamente 18 minutos de relógio, com concorrência dos testes em parte do período).
+38.399 entradas originais, 38.397 no backup e 38.398 no candidato; os dois WAL foram
+integrados às cópias SQLite e o candidato acrescentou o sidecar de saída previsto.
+A rotina confirmou origens inalteradas durante o preparo e verificou integralmente as
+duas partes. O processo de preparo iniciou com a implementação anterior ao ajuste de
+recuperação; o comportamento de preparo/verificação padrão foi preservado e passou nos
+55 testes do código atual. O novo ajuste só é usado explicitamente na recuperação.
+
+Recuperação e revisão iniciadas às **05:57:43 UTC**:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/enterprise_migration.py restore --bundle .tmp/enterprise-plan/E14-real-20261008-refresh/bundle --destination .tmp/enterprise-plan/E14-real-20261008-refresh/recovered --backup-only-recovery
+.\.venv\Scripts\python.exe scripts/enterprise_migration.py review --bundle .tmp/enterprise-plan/E14-real-20261008-refresh/bundle --check-sources --writers-stopped --output data/enterprise_baselines/e14-runtime-review-refresh-2026-10-08.json
+```
+
+Na inicialização dessas operações, nenhum processo Python/Celsius/ponte identificado ou
+escuta nas portas previstas. Os processos administrativos compartilham apenas leitura do
+bundle; a recuperação grava somente seu destino novo e a revisão somente o relatório privado.
+Conferir ambos os exit codes antes de certificar término; não repetir em destinos existentes.
+
+### Recuperação independente do candidato
+
+Limitação confirmada na revisão: `restore_backup` sempre verificava o candidato e o backup;
+um candidato corrompido impedia recuperar originais íntegros. Adicionado argumento administrativo
+explícito `backup_only=True` e CLI `restore --backup-only-recovery`. O comportamento padrão
+continua verificando as duas partes. A opção valida manifesto preparado, inventário exato,
+SHA-256/tamanho/tabelas/hash lógico SQLite do backup; exige destino novo, separado e privado;
+compara a recuperação e registra escopo `backup_only`, com ativação proibida. Não é ferramenta
+do agente e não certifica o candidato. Manifestos incompletos ou backups danificados continuam
+recusados. Arquivos afetados: `core/enterprise_migration.py`, `scripts/enterprise_migration.py`,
+`tests/test_enterprise_migration.py` e documentação de migração. Cópias prévias preservadas em
+`.tmp/enterprise-plan/E14-refresh-20261008/before-recovery-option`.
+
+Validação isolada final: **55 aprovados, zero falhas/erros/skips, 117,562 s**. Oito cenários novos
+cobrem danos/arquivo extra/remoção no candidato, corrupção/extra/traversal no backup, limites
+de destino/proteção privada e CLI com escopo explícito. Os 47 casos anteriores também passaram,
+incluindo recusa padrão do candidato danificado e contratos HTTP após migração sintética.
+Relatório privado: `data/enterprise_baselines/e14-recovery-contracts-2026-10-08.json`.
+A suíte anterior de 47 casos levou 93,352 s: baterias diferentes, não comparação de velocidade
+do produto. Ruff nos três Python alterados passou; `diff --check` desses arquivos/documentos
+passou. Verificação global de diff encontrou espaços finais preexistentes em
+`ui/chat/input_area.py:82` e `:281`, fora do pacote; não alterados. A bateria ampliada anterior
+de 1.036 testes não foi repetida para este ajuste administrativo; suas evidências não são
+testes novos. Nenhum LLM/GPU/telefone real foi medido nesta entrega.
+
+### Revisão do conjunto atualizado — resultado real
+
+`review` terminou com exit code 0, `state=reviewed`, todas as **sete raízes correspondentes**
+e `source_freshness={state:matches, added:0, removed:0, changed:0}`. Relatório criado em
+**08/10/2026 06:02:36,642 UTC**, aproximadamente **4 min 54 s** após iniciar a operação
+(05:57:43 UTC). Mede o procedimento administrativo, com cache/concorrência não controlados;
+não atribuir a redução frente aos ~13 min 40 s da revisão anterior a ganho de código ou de LLM.
+O novo conjunto contempla as alterações de configuração/estado do WhatsApp preservadas na
+origem, sem revertê-las. Evidência: `data/enterprise_baselines/e14-runtime-review-refresh-2026-10-08.json`.
+A correspondência é válida no instante da revisão; revalidar se houver uso/mudança antes de ativar.
+`production_ready=false`: permanece necessário aceite de login/concessões, `acesse`, downloads
+e interfaces/canais ativos. Recuperação separada ainda em andamento ao registrar este resultado;
+aguardar seu término e a conferência independente antes de encerrar o pacote offline.
+
+### Fechamento do pacote offline e primeiro item pendente
+
+Recuperação terminou com exit code 0 e `state=recovered`, **38.397 arquivos**,
+`verification_scope=backup_only`, `activation=forbidden`. Fim observado às **06:07:18 UTC**:
+aproximadamente **9 min 35 s** desde o início, incluindo a validação integral do backup,
+cópia e comparação do destino, concorrência com a revisão e intervalo de observação.
+Não é benchmark do produto nem demonstra ativação. Inventário independente da recuperação
+igual ao backup; hashes/valores lógicos e contagens conferidos novamente em **10 bancos,
+57 documentos e 2 arquivos de contas** (helper concluído em 4,202 s de relógio).
+Documentos foram conferidos por integridade dos arquivos, sem afirmar renderização ou qualidade
+de conteúdo. Os 111 checkpoints históricos continuam com autorização fechada: 72 completed,
+19 failed, 20 cancelled. Esses estados antigos não certificam conclusão de objetivos.
+
+Evidência independente privada:
+`data/enterprise_baselines/e14-real-recovery-refresh-2026-10-08.json`.
+Consolidado: `data/enterprise_baselines/e14-refresh-closure-2026-10-08.json`, estado
+`completed_in_offline_scope`, sete raízes revistas e **47 hashes de fontes ainda iguais à
+versão que passou nos 55 testes**. O consolidado referencia os relatórios de testes, recuperação
+e revisão; não interpreta a revisão anterior de origem divergente como vigente. No encerramento,
+nenhum processo Python/Celsius identificado ou escuta nas portas 8790/8791/8765. Não houve
+troca de dados/configuração ativa, alteração de `.env`, reinício de canal, mensagens externas,
+instalação, troca de modelo, commit ou push. Arquivos originais e conjuntos históricos preservados.
+
+**Pacote concluído:** snapshot atualizado, recuperação integral e revisão offline das origens/raízes.
+**E1 permanece em andamento**, com `production_ready=false`. O primeiro item pendente passa a ser
+o **aceite funcional da instalação em ativação controlada**: login e concessões com contas reais,
+`acesse` seletivo, downloads com dono correto e vínculos na janela/celular/WhatsApp. Preparar essa
+janela a partir do mapa revisado, sem executar o aplicativo sobre a recuperação original nem
+reabilitar tarefas/aprovações/agendamentos/entregas antigas. Dados legados continuam no operador
+`local`, conforme aceite já dado; não perguntar novamente nem transferi-los por inferência.
+Revalidar o snapshot se houver mudanças/uso da origem antes da troca. Não repetir `prepare`,
+`restore` ou geração de relatórios em destinos já existentes. Modelo real, GPU e transporte real
+continuam sem medição/aceite novo; não apresentar a bateria isolada como validação desses fluxos.
+
+### E1.4 — aceite TCP/interface e modelo nativo (08/10/2026)
+
+Retomada depois do limite, sem descartar o trabalho anterior. Ambiente privado em
+`.tmp/enterprise-plan/E14-acceptance-20261008/runtime`, copiado do candidato integralmente
+verificado: 38.398 arquivos, sete caminhos mapeados, SQLite comparado logicamente.
+Backup, candidato, recuperação e instalação original continuam separados. Servidor real Uvicorn
+em `http://localhost:8792/app`, somente loopback; celular/WhatsApp desativados nessa cópia.
+Não repetir `prepare_runtime.py` em destino existente. `serve.py` reutiliza as contas sintéticas
+já criadas ao reiniciar e exclui essas contas do indicador de login humano.
+
+O usuário confirmou login; a interface foi observada autenticada com sua conta original copiada.
+Os quatro casos foram operados pelo Codex no navegador real, não apresentados como pedidos
+digitados pelo usuário: identidade, recusa sem `acesse`, PDF do estoque e pergunta geral no Work.
+PDF baixado pelo link da interface: bytes iguais à saída registrada e dono igual ao da conversa.
+Atividade do Work permaneceu recolhida. O monitor da instalação original não encontrou os
+quatro casos solicitados anteriormente; não confundir esse monitor com o aceite do piloto.
+HTTP simples em 8790 havia falhado porque a instalação naquele momento usava HTTPS.
+Probe HTTPS validou o certificado local numa CA restrita ao cliente: saúde 200, acesso anônimo
+401. O usuário tratou o aviso no navegador; nenhuma validação TLS global foi desativada.
+
+**Falhas confirmadas e correções pequenas:**
+
+- Permissão de escrita de relatórios era conferida apenas depois da exportação. Conta sem essa
+  permissão podia deixar arquivo órfão apesar de receber recusa. `BusinessWorkflowService`
+  agora verifica `reports/write` antes de consultar a fonte ou criar diretório/arquivo. O comando
+  `acesse ESTOQUE` continua suficiente para selecionar a fonte; não se exige ler a coleção de
+  RELATÓRIOS. A concessão da conta para criar saídas é uma regra distinta, sem nova confirmação.
+- Nome de relatório usava apenas título e segundo do relógio. Dois pedidos iguais no mesmo
+  segundo podiam substituir o arquivo. Acrescentado identificador único ao nome, preservando
+  saídas anteriores. Teste com relógio fixo confirma dois caminhos e conteúdo anterior íntegro.
+- JEV/KEV local indisponível em `127.0.0.1:8009`: cada chamada recriava o provedor, repetia
+  conexão recusada e perdia cerca de dois segundos. Cliente agora conserva o provedor e aguarda
+  15 s depois de uma falha antes de tentar novamente. Não guarda respostas/decisões; sucesso
+  restaura chamadas normais, mudança de endpoint/modelo recria o provedor. Políticas determinísticas
+  e aprovações obrigatórias continuam vigentes. Indicador de saúde padrão passa a consultar o
+  provedor real, em vez de assumir disponibilidade na ausência de provedor injetado.
+
+Fontes alteradas neste pacote: `core/workflows.py`, `core/decisions.py`,
+`tests/test_module_tool_access.py`, `tests/test_decisions.py`. Cópias anteriores preservadas
+em `before-permission-fix`; mudanças preexistentes do usuário/OpenCode mantidas. Nenhum modelo,
+dependência, configuração global ou `.env` alterado; nenhum commit/push ou mensagem externa.
+Reiniciado apenas o servidor privado para carregar as alterações verificadas.
+
+**Validação:** 202 testes de acesso/migração/auditoria aprovados em 140,76 s; 219 de decisões,
+roteamento/política/consentimento em 4,70 s; nove offline em 26,31 s; após proteger nomes de
+arquivos, 109 de acesso/fluxos/relatórios em 8,99 s. Baterias se sobrepõem; não somar como casos
+distintos. Oito regressões novas: quatro formatos recusados antes de qualquer saída, colisão de
+nomes, espera/reconexão sem cache de decisões, saúde real e mudança de endpoint. Ruff e formatação
+dos quatro arquivos passaram. Suíte completa não repetida; avisos de depreciação das dependências
+de teste permanecem. XMLs privados no pacote de aceite registram as três baterias correspondentes.
+
+Pelo TCP real, três contas sintéticas com senhas reais e serviços sem mocks confirmaram:
+anônimo/senha errada recusados; identidade/capacidades com `TAREFA:` sem modelo/RAG;
+recusa sem `acesse`; estoque oculto gerando PDF com os dez nomes de itens da fonte; agenda com
+vírgula sem aprovação adicional; escrita e módulos proibidos recusados; revogação respeitada na
+sessão existente; acesso não permanece liberado na pergunta seguinte; download/conversa/job
+de outra conta retornam 404. WebSocket real entregou conclusão apenas ao dono. A primeira
+bateria recusou o PDF porque a fixture não tinha `reports/write`; a bateria seguinte testou
+expressamente essa recusa sem arquivo e concedeu apenas criação de saídas à fixture, mantendo
+leitura de relatórios antigos proibida. Relatórios iniciais preservados, sem reinterpretá-los
+como aprovados: `e14-tcp-acceptance-*.json` no diretório privado de baselines.
+
+**Medições reais, sem mocks:** Qwen3 8B Q4_K_M, contexto 16.384, `n_gpu_layers=-1`, modelo existente.
+Log nativo confirmou Vulkan/RX 7600, **37/37 camadas na GPU**, buffer de modelo 4.455,34 MiB,
+KV 2.304 MiB e computação 304,75 MiB; fallback CPU falso. Não foi medida porcentagem de utilização
+da GPU. Carga isolada 8,192 s; gerações diretas pequenas 1,705/1,175 s; pipeline real com escolha
+de modelo fixada respondeu à aritmética em 1,466 s. Esse pipeline não mede seleção automática.
+Marcadores de raciocínio aparecem na saída bruta do teste nativo que permite raciocínio, mas
+não apareceram nas respostas da interface; não interpretar saída bruta como vazamento na UI.
+
+Na interface real com seleção automática: identidade 0,243 s, recusa 0,108 s, PDF 0,559 s
+(tempos salvos antes da persistência final). Pergunta pública de duas frases no Work: **14,133 s
+frio**, carga 7,515 s e inferência 4,147 s; outra pergunta curta **6,198 s quente**, preparação
+2.020,006 ms e inferência 3,842 s. Depois da correção de reconexão, seleção automática real
+no TCP registrou preparação **2,023/2,053 ms**, respostas **3,271/2,864 s** e primeiro token
+visível em aproximadamente **174 ms**. Primeiro pedido após reinício ainda levou 13,395 s,
+incluindo carga 7,295 s e a primeira tentativa ao JEV parado. Consultas/prompt/histórico e
+comprimento de resposta diferem; medir a redução da espera observada, não prometer ganho universal.
+A espera pode voltar numa primeira tentativa após 15 s; JEV/KEV continua indisponível.
+
+Cancelamento pelo HTTP real depois do primeiro trecho visível: **113 ms**, estado `cancelled`,
+trava liberada e turno seguinte concluído. Pedidos longos demoraram 16–20 s até o primeiro trecho
+visível devido ao raciocínio; isso continua uma limitação a medir. Primeira checagem de cancelamento
+falhou ao ler estado de trava antigo no monitor periódico de 2 s; nova checagem aguardou atualização
+e passou. Não era falha demonstrada de liberação. Primeira preparação do benchmark nativo falhou
+por diretório ausente no helper e coexistência com outro modelo carregado/cópia em andamento;
+repetição criou esse diretório no ambiente de teste e mediu separadamente, sem alterar produção.
+
+Evidências privadas: `e14-native-model-acceptance-retry-2026-10-08.json`,
+`e14-ui-acceptance-warm-2026-10-08.json`, `e14-live-cancellation-retry-2026-10-08.json`,
+`e14-decision-retry-native-2026-10-08.json`. Não contêm credenciais/documentos/conversa completa.
+
+Conferência final do código completo: **14 verificações TCP aprovadas**, incluindo o PDF com
+nomes únicos após a última reinicialização do piloto. Consolidado privado:
+`data/enterprise_baselines/e14-controlled-acceptance-2026-10-08.json`, estado
+`completed_in_private_pilot_scope`. XMLs contabilizam **447 casos distintos**; mais nove offline
+aprovados, totalizando 456 distintos nas baterias relevantes. Os 47 hashes anteriormente
+registrados continuam iguais; os quatro arquivos deste pacote têm hashes adicionais no
+consolidado. Não houve alteração concorrente desses 47 arquivos detectada na conferência.
+
+**E1 continua em andamento; `production_ready=false`. Primeiro item pendente:** aceite físico
+na janela Windows e nos canais celular/WhatsApp, incluindo resposta recebida no telefone com
+vínculo da conta e download correto. O piloto não habilita esses canais. Foi perguntado ao usuário
+se o WhatsApp habitual está conectado; aguardar essa informação sem enviar mensagens a contatos.
+Antes de substituir/ativar dados na instalação, rever origens novamente: a revisão das 06:02 UTC
+não certifica frescor depois do uso da aplicação. Legado permanece no operador `local`.
+Não executar sobre a recuperação original, reproduzir tarefas históricas ou reinstalar modelos.
+
+### E1.4 — janela Windows, PDF aceito e entrega móvel (08/10/2026)
+
+**Estado: em andamento, piloto privado; instalação original não substituída.** O usuário
+confirmou: viu o PDF e ele foi gerado corretamente. Esse aceite visual conclui o documento da
+janela Windows no escopo demonstrado; não certifica transporte no telefone ou WhatsApp.
+
+**Causas confirmadas na janela:** depois de remover `acesse estoque`, o pedido genérico
+`gere um relatório em PDF` perdia sua fonte e podia selecionar Documentos. O caminho errado
+carregou Qwen3-Embedding-0.6B na CPU para seleção de ferramentas: 72.307,675 ms nessa fase,
+72.546,795 ms até cancelar. Trata-se de uma execução interrompida, não da duração de um relatório
+concluído. Agora o roteamento conserva a fonte autorizada quando é exclusivamente Estoque e o
+pedido completo é um relatório simples. Filtros, pedidos compostos, outras fontes e modos
+explicitamente selecionados continuam seguindo suas regras. Não foi trocado o modelo.
+
+Na Qt real, o mesmo pedido terminou em **815,782 ms** e depois **1.982,995 ms**, primeiro trecho
+visível em 735,018/1.911,557 ms, modelo descarregado nas duas execuções. Processos e caches diferem;
+não extrapolar como ganho universal. Work permaneceu com detalhes recolhidos; identidade, recusa
+sem `acesse`, agenda com vírgula e interrupção foram exercitados sem aquecimento pelo `main.py`.
+A janela usa o operador **LOCAL**; não demonstrou login de conta ou histórico compartilhado
+automaticamente com a conta web.
+
+Links de relatórios na Qt passaram de QTextEdit para QTextBrowser com navegação automática
+desativada. Apenas o identificador exato do relatório registrado é encaminhado. Worker revalida
+principal, permissão `reports/read`, pasta gerenciada, existência e extensão antes de abrir o
+arquivo no aplicativo padrão, fora do trabalho pesado da thread Qt. O clique abriu o PDF real.
+A inspeção automatizada do visual foi interrompida pelo Computer Use porque a URL do navegador
+não pôde ser determinada com confiança; a confirmação visual posterior veio do usuário.
+
+Arquivos do pacote anterior: `core/direct_actions.py`, `core/turn_routing.py`, `ai/react.py`,
+`ui/chat/message_bubble.py`, `ui/chat/chat_view.py`, `ui/window.py`,
+`workers/report_open_worker.py`; novos testes de contexto de relatório e links da Qt. Há cópias
+anteriores em `before-channel-fix` no pacote privado. Mudanças do usuário/OpenCode preservadas.
+
+**Validação anterior preservada:** 267 aprovados em 57,78 s; repetição Qt offscreen 29 em 5,82 s;
+isolados Qt 115 aprovados/2 pulados em 16,63 s; canais 71 em 28,75 s; nove offline em 11,20 s.
+Deduplicação dos cinco XMLs: **433 casos aprovados distintos e dois pulados**. A bateria de 267
+registrou uma exceção COM Windows 0x8001010d durante processamento Qt apesar de exit 0; a repetição
+offscreen separada passou. Uma tentativa mista de 188 casos foi interrompida e não tem conclusão:
+não foi contada. Ruff dos arquivos tocados passou; três arquivos UI já tinham diferenças de
+formatação antes das edições, não foram reformatados inteiramente. Suíte completa não repetida.
+
+O TCP real da versão anterior passou em **12 cenários nomeados** (há subverificações), registrados
+em `e14-tcp-acceptance-channels-2026-10-08.json`: PDF de uma página, 27.254 bytes, dez nomes da
+fonte confirmados, turno 900,002 ms sem modelo; propriedade, revogação, permissões e WebSocket.
+Isso atualiza a contagem descritiva anterior de 14 verificações sem apagar evidências.
+
+**Causas confirmadas no companion web:** o evento de conclusão continha anexos, mas o encaminhador
+publicava só texto/áudio. Além disso, respostas imediatas podiam terminar dentro de `submit` antes
+de a ponte registrar o job; o encaminhador descartava a conclusão. No primeiro aceite TCP/TLS,
+o PDF chegou, mas a recusa sem `acesse` expirou em 30 s por essa corrida. O relatório reprovado
+`e14-mobile-tcp-delivery-2026-10-08.json` foi preservado.
+
+Correção incremental: `core/chat_service.py` notifica a ponte da criação antes de publicar eventos
+ou executar a resposta; `core/web_api/mobile_bridge.py` mantém o dono do turno e libera apenas
+saídas registradas da conta e entregues nesta sessão, até 100 identificadores. Downloads revalidam
+conta, arquivo, limite/extensão e caminho gerenciado. `core/mobile_access.py` publica os metadados,
+exibe links com `textContent` e identificadores locais válidos e transmite os bytes sem guardar
+o arquivo inteiro em memória. O endpoint exige sessão pareada; conta desativada não recebe mais
+texto/áudio em cache ou arquivos. Não foram introduzidos botões de acesso aos módulos.
+`core/web_api/app.py` conecta os callbacks e os anexos ao companion.
+
+Dez regressões novas em `tests/test_mobile_delivery.py`: dono/job, metadados reais, arquivos de
+outra conta ou não entregues, arquivo removido/fora da pasta, pareamento/download HTTP real,
+revogação, HTML seguro, conclusão antes do retorno de submit e encaminhador real. As transcrições
+e transportes WhatsApp continuam simulados nas baterias automatizadas. Primeira bateria de nove
+casos teve uma falha no helper por nome inexistente em `app.state`; corrigido o teste para usar a
+ponte efetivamente ligada ao servidor. Depois, 187 casos passaram em 75,28 s; após a corrida,
+14 específicos passaram em 5,02 s. Bateria final e consolidação abaixo/na evidência privada.
+
+**Aceite local TCP/TLS real após a corrida:** seis cenários passaram em fixture sintética privada,
+Uvicorn e companion HTTPS reais, certificado local verificado, nenhum mock de modelo/transporte.
+QR de uso único, cookie, capacidades sem modelo **232,497 ms**, PDF de uma página/25.124 bytes
+com os dois nomes sintéticos conferidos **679,197 ms**, recusa sem `acesse` **157,963 ms**,
+recusa de downloads estrangeiros/anônimos e revogação bloqueando cache e arquivo.
+Evidência: `e14-mobile-tcp-delivery-retry-2026-10-08.json`. São tempos até consulta HTTP da conclusão,
+não latência medida de Wi-Fi/telefone. TTS local Piper é um placeholder não habilitado: não foi
+produzido áudio nem acessado Edge TTS. Certificado, configurações e dados eram exclusivos da
+fixture; servidor temporário foi encerrado. Isso não representa teste no aparelho físico.
+
+**Primeiro pendente:** resposta e PDF recebidos no telefone e WhatsApp real, com vínculo de conta.
+A disponibilidade/pareamento do WhatsApp foi perguntada ao usuário; não inferir aprovação ou
+conexão do silêncio. O companion legado iniciado diretamente pela Qt mantém o caminho LOCAL;
+integração/aceite de anexos desse caminho também permanece pendente, separado do companion web
+testado. Antes de substituir dados, revalidar origens e fechar a auditoria no escopo da instalação.
+Legado permanece LOCAL; `production_ready=false`. Não houve commit/push, reinstalação, mudança
+de modelo/.env/configuração global, reutilização de chaves WhatsApp ou envio a contatos.
+
+**Fechamento deste pacote:** bateria final com os callbacks corrigidos: **254 aprovados em
+84,01 s**, incluindo coordenador, relatórios, acesso, web, canais e nove offline. Ruff e formatação
+dos seis arquivos do pacote móvel passaram. Os avisos de depreciação pytest-asyncio/Starlette
+persistem. `git diff --check` global encontrou espaços anteriores em `ui/chat/input_area.py`;
+não foram removidos como parte deste pacote. Suíte completa não executada.
+
+Consolidado imutável: `data/enterprise_baselines/e14-desktop-mobile-acceptance-2026-10-08.json`.
+Os XMLs dos pacotes sucessivos reúnem **526 casos distintos aprovados e dois pulados**, depois
+de deduplicar; esse número não descreve uma única execução final de 526 testes. Foram registrados
+63 hashes atuais; entre 51 fontes da referência anterior, 48 permanecem iguais e três mudanças
+correspondem ao pacote móvel (`chat_service`, `mobile_bridge`, `web_api/app`). Isso não audita
+arquivos fora do conjunto comparado. O primeiro helper TCP exibiu URLs do QR temporário da fixture
+no logger HTTP; esse código foi consumido e o servidor encerrado. A repetição silenciou esse
+logger e não registrou URL de pareamento/credenciais no relatório. Nenhum QR/chave real foi usado.
+
+Reiniciado somente o servidor privado de `http://localhost:8792/app`, por marcador de encerramento
+e nova inicialização oculta. Login sintético e capacidades após reinício: conclusão sem modelo
+em **240,814 ms**. Dados originais, janela privada e chaves de canais preservados. O piloto ainda
+mostra WhatsApp desconectado; não foi feito pareamento automático. Primeiro pendente permanece
+o aceite físico e o caminho móvel legado descritos acima, antes de qualquer ativação original.
+
+### E1.4 — entrega móvel da janela Windows e aceite humano do WhatsApp (08/10/2026)
+
+**Estado: integração nativa concluída no escopo LOCAL/TLS privado; E1 em andamento.**
+O usuário confirmou que o WhatsApp normal está conectado, recebeu a resposta ao pedido
+`Acesse estoque e gere um relatório em PDF` e abriu o arquivo. É aceite humano de um cenário
+real de transporte/arquivo na instalação normal; não foi cronometado, e não certifica todos os
+comandos, papéis, voz, recuperação ou uma versão recém-reiniciada do servidor.
+
+**Causas e correções confirmadas:** o AIWorker nativo não ativava o coletor de saídas. Agora,
+somente quando o turno móvel não é uma resposta rápida, ele inicializa a guarda de arquivos na
+thread do worker, captura o principal do chamador e emite metadados antes da conclusão. O
+WorkerController conserva os anexos desse turno e os limpa no próximo, na falha e no cancelamento.
+Arquivos parciais não são publicados como entregas concluídas. A janela grava os metadados na
+conversa, mostra links registrados e publica anexos no companion. O abridor nativo reconhece
+também identificadores exatos de saídas e resolve dono/pasta/arquivo em worker; formatos de
+execução não são abertos automaticamente.
+
+`DesktopMobileOutputs` mantém uma guarda própria em `desktop_mobile_outputs`, criada sob demanda,
+e até 100 IDs entregues por sessão. O telefone não pode explorar a pasta ou baixar outro arquivo
+só porque pertence ao operador; precisa de sessão pareada e ID efetivamente publicado. Registro,
+dono, caminho gerenciado, existência, formato e tamanho são conferidos no pedido de download.
+O runtime encaminha esse pedido apenas ao sink ativo; antes da janela existir e depois de
+desanexá-la, o arquivo não está disponível. O caminho nativo continua **LOCAL**, sem introduzir
+login de conta na Qt. Seu QR delega acesso ao operador da janela; não é certificado como sessão
+web multiusuário. Conta e revogação do companion web seguem o contrato testado no pacote anterior.
+
+Callbacks HTTP de texto/voz agora só emitem comandos; mudanças de widgets/modo ficam no slot Qt.
+Uma reserva curta protege o intervalo até esse slot receber o pedido, recusando envios simultâneos
+e liberando a reserva se o sinal falhar ou o slot terminar. O slot revalida se a janela ficou
+ocupada. A confirmação de recebimento HTTP captura a versão da resposta **antes** do callback:
+texto, voz com dict e voz com tuple já não perdem uma conclusão que aconteceu antes do ACK.
+O campo de agentes continua recolhido; não foram criados seletores de módulos.
+
+Arquivos: `core/desktop_mobile_outputs.py`, `core/mobile_access.py`, `core/app_context.py`,
+`workers/ai_worker.py`, `workers/report_open_worker.py`, `ui/controllers/worker_controller.py`,
+`ui/window.py`, `ui/chat/chat_view.py`, `ui/chat/message_bubble.py`,
+`tests/test_desktop_mobile_outputs.py`, `tests/test_mobile_delivery.py`, `tests/test_app_context.py`.
+Sobreposições limitadas às integrações existentes; alterações do usuário/OpenCode preservadas.
+Cópias anteriores dos cinco arquivos iniciais em `.tmp/enterprise-plan/E14-native-mobile-20261008`.
+Não houve commit/push, troca de modelo, instalação de dependência ou mudança global/.env.
+
+**Aceite local real:** QApplication/ModernChatWindow offscreen, HTTP/TLS, worker, ferramentas,
+estoque copiado e PDF reais, sem mocks de inferência/transporte e sem aquecimento de `main.py`.
+Certificado local verificado. Capacidades chegaram em **238,491 ms**; PDF de uma página,
+27.431 bytes, dez nomes da fonte confirmados, **1.551,283 ms**; recusa sem `acesse` **274,746 ms**.
+Cinco cenários passaram, inclusive download anônimo/não publicado recusado. Work/painel ficaram
+fechados; houve link nativo registrado; modelo permaneceu descarregado. Após a proteção dos
+pedidos simultâneos, repetir o mesmo percurso deu capacidades **238,741 ms**, PDF **1.285,850 ms**
+(27.399 bytes) e recusa **211,834 ms**, também com os dez nomes. Variações de tempo/processo/cache
+não constituem uma comparação universal de desempenho. Evidências imutáveis:
+`e14-native-mobile-tls-retry-2026-10-08.json`, `e14-native-mobile-tls-queue-2026-10-08.json`.
+
+Limites do teste real: renderização offscreen não é uma nova inspeção visual no aparelho ou na
+janela física; a revisão visual do PDF anterior continua sendo o aceite do usuário. Piper local
+é um placeholder não habilitado, usado somente na configuração privada para impedir Edge TTS;
+geração de áudio falhou explicitamente e não foi certificada. A primeira tentativa TLS falhou no
+cliente do helper; a repetição restaurou SSLContext stdlib nesse processo, como a inicialização
+web já faz, mantendo validação do certificado. O servidor TLS de produto não foi reconfigurado.
+Essa evidência reprovada foi preservada. Duas tentativas iniciais do helper usaram nomes de método
+inexistentes (`items`, `get_items`); corrigido para `get_all_items`, sem alterar o serviço de estoque.
+
+**Regressões:** 12 novos casos nativos cobrem coletor, dono, sinal antes da conclusão, atalhos sem
+modelo/store, cancelamento/falha, reset entre turnos, thread HTTP sem widgets, reserva de pedido,
+sink fechado e links/stream da tarefa. Três casos HTTP adicionais cobrem conclusão antes do ACK.
+Bateria Qt final: **148 aprovados e dois pulados em 12,68 s**. A primeira bateria de canais teve
+207 aprovados/uma falha porque o fake do bootstrap não tinha o callback novo `attachment`; o fake
+foi atualizado para esse contrato, incluindo assert do callback ligado. Resultado final abaixo.
+Ruff dos arquivos alterados passou; não foi reformatado o conjunto de arquivos UI já divergente.
+
+Há uma instância normal `python -m core.web_api` escutando em 8790/8787, além do piloto 8792.
+Ela e o pareamento original foram preservados, sem login impersonado, replay de tarefas ou envios
+a contatos. O aceite WhatsApp veio do usuário, não de código enviando mensagens. Os servidores
+temporários do teste nativo foram encerrados; o teste não mudou preferências da instalação original.
+
+**Primeiro pendente:** aceite físico do companion por navegador no telefone (texto/PDF e depois
+voz), com versão e identidade de canal identificadas; fechar revisão atual das origens e auditoria
+na instalação antes de qualquer substituição de dados. A necessidade de login multiusuário nativo
+deve continuar explícita; esta entrega conserva o operador LOCAL. `production_ready=false`.
+
+**Fechamento verificável deste pacote:** a bateria final de canais passou com **208 testes em
+100,03 s**; junto à bateria Qt, são **356 aprovados distintos e dois pulados**, em execuções
+separadas. Suíte completa não executada. Os avisos de depreciação das dependências continuam;
+nenhuma dependência foi alterada. Ruff check dos 12 arquivos do pacote passou; format check dos
+nove arquivos fora da UI já divergente também passou. Não somar indiscriminadamente resultados
+dos pacotes anteriores a esses números.
+
+Piloto privado de `http://localhost:8792/app` encerrado pelo seu marcador e reiniciado de forma
+oculta com o código atual. Após reinício, login de conta sintética e pedido de capacidades com
+prefixo TAREFA concluíram em **321,210 ms**, via TCP real, sem modelo, anexos ou módulos de dados.
+O processo normal em 8790/8787 permaneceu em execução, com pareamento preservado. O código de
+uma janela Windows já aberta não foi recarregado por esse reinício do piloto web.
+
+Consolidado imutável: `data/enterprise_baselines/e14-native-mobile-acceptance-2026-10-08.json`,
+68 hashes de fontes e resultados JUnit/TLS vinculados. Comparação com as 63 fontes da evidência
+anterior encontrou somente as sete sobreposições esperadas deste pacote; cinco fontes adicionais
+passaram a integrar a evidência. Não é auditoria geral de todo o diff existente.
+
+Limite de continuidade: os links de arquivos nativos são restritos aos IDs publicados na sessão
+atual (até 100). Reabrir um histórico após reiniciar a janela não restaura essa liberação; é
+necessária nova entrega do arquivo. Essa restrição está registrada, sem certificar persistência
+de downloads entre sessões. E1 permanece em andamento, com navegador físico do telefone, voz e
+revisão atual de origens/auditoria como primeiras pendências. WhatsApp: aceite humano concluído
+para resposta/PDF, sem afirmar que o serviço normal já carregou todas as alterações deste pacote.
+
+### E1.4 — aceite físico do celular, voz local e correção do lock Windows (08/10/2026)
+
+**Estado: aceite humano de voz e download no navegador móvel registrado; auditoria/ativação
+definitiva continuam pendentes.** O usuário confirmou a tela do globo, que o microfone transcreve,
+responde e fala, e que baixou o PDF no celular. Não foi confirmado separadamente o espelhamento
+da resposta no computador. O aceite WhatsApp de resposta/PDF da entrega anterior permanece válido.
+Essas confirmações são evidência humana, sem cronômetro e sem identificar por si só o hash do
+código carregado pelo serviço utilizado. Não somar teste de transporte a certificação de todas
+as contas, efeitos, modelos ou recuperação.
+
+**Correções limitadas:** `core/mobile_voice.py` antes podia baixar Whisper ao transcrever, tinha
+um cache único sem nome de modelo e não serializava inicialização/inferência. Agora resolve
+somente o modelo já existente em disco, valida sua raiz pelo mecanismo de segurança e exige
+`model.bin` e `tokenizer.json`. A inspeção da versão instalada do faster-whisper confirmou que
+seu fallback pode buscar o tokenizer remotamente, mesmo com `local_files_only=True`; a ausência
+é recusada antes do construtor. Falta de modelo recebe erro compreensível, sem expor o caminho
+do cache. Sem instalação, troca de modelo ou mudança global de ambiente.
+
+O cache considera o nome configurado e só troca a referência depois de carregar com sucesso.
+Um lock conserva a inferência até consumir o gerador lazy de segmentos; sua espera tem limite
+de dez segundos e aceita cancelamento, com liberação em exceções. Cancelamento é verificado
+antes/depois do carregamento e entre segmentos. Não é cancelamento forçado de uma chamada C++
+já em execução. WAV inválido, silêncio, fala muito curta ou duração acima de 30 s são recusados
+antes de carregar o modelo. O navegador já encerra a gravação em 15 s; não foi ampliada sua captura.
+
+**Falha real da auditoria:** na primeira bateria ampliada, 168 testes passaram e um falhou.
+`test_audit_two_processes_keeps_complete_lines` encontrou PermissionError no flush de inicialização
+do arquivo `.lock`. Em `core/json_persistence.py`, dois processos podiam observar tamanho zero
+e tentar escrever o byte antes de adquirir o lock; no Windows, o concorrente já podia bloquear
+essa região. Movida somente a inicialização para dentro do bloqueio adquirido. Windows permite
+bloquear além do EOF; no POSIX o flock também não depende de um byte preenchido. Se a inicialização
+falhar, os locks de arquivo e thread são liberados. Dois testes determinísticos novos verificam
+ordem e falha; o teste real com dois processos passou após a alteração.
+
+Arquivos deste pacote: `core/mobile_voice.py`, `core/json_persistence.py`,
+`tests/test_mobile_voice.py`, `tests/test_json_lock_initialization.py`, registro/plano de continuidade.
+Cópias anteriores dos três arquivos existentes em `.tmp/enterprise-plan/E14-voice-audit-20261008`.
+Alterações preexistentes preservadas; sem commit/push ou reformatação geral. A bateria ampliada
+final e o consolidado são registrados abaixo após seu término.
+
+**Medição real do código final:** duas falas artificiais pt-BR geradas pela voz SAPI já instalada,
+Whisper small CPU/int8 já em cache, HTTPS com certificado validado, bridge/coordenador e PDF
+reais em fixture privada. Não houve mocks de transcrição ou transporte. Reconhecimento direto:
+capacidades com Whisper frio **3.396,442 ms**, relatório com Whisper quente **2.233,203 ms**.
+Percurso HTTPS com Whisper quente: capacidades **2.386,313 ms**; relatório/arquivo **3.011,351 ms**,
+uma página com o item sintético correto. LLM não usado. Não é benchmark de microfone real, Wi-Fi,
+GPU, qualidade de fala livre ou de TTS. Guard de rede permitiu somente loopback; sondagem UDP de
+rota LAN foi explicitamente desabilitada no helper, sem alterar o produto. Nenhum download externo
+de modelo/tokenizer aconteceu. Evidência: `e14-real-voice-verified-2026-10-08.json`.
+
+Os helpers anteriores ficam preservados: um tentou atribuir a propriedade somente leitura
+`settings.whisper_model`; corrigido no helper para `settings.model.whisper_model`. Outro interrompeu
+a sondagem UDP de rota com RuntimeError; ajustada sua guarda para OSError e escopo de roteamento,
+sem tráfego externo. O ensaio anterior ao guard de tokenizer também passou, mas não substitui a
+evidência final. Piper segue placeholder nos helpers, portanto saída TTS local não foi certificada;
+voz reproduzida no aparelho é aceite humano do provedor configurado no serviço, sem afirmar que
+esse provedor funciona offline. Nenhuma configuração de voz da instalação original foi trocada.
+
+**Observação atual da instalação, somente leitura:** raízes configuradas correspondem às sete
+origens do bundle anterior. Quick_check SQLite passou em estoque, memórias, fornecedores e
+registros empresariais. Estes últimos têm um evento durável com sequência/identificador/formato
+válidos. Os três primeiros ainda não têm `audit_events`; não houve efeito novo para criar diário
+nem backfill fabricado. Duas contas lidas: uma com diário consistente e uma legada sem diário;
+zero diário inválido. São observações pontuais, não confirmação de auditoria completa de dados
+antigos nem snapshot consistente de todos os módulos simultaneamente. Relatório privado:
+`e14-live-audit-observation-2026-10-08.json`, sem conteúdo empresarial ou credenciais.
+
+Não foi declarado `writers_stopped`: usuário está usando o aplicativo/canais e foram observadas
+pontes relacionadas ao Celsius. Só o piloto estava em 8792 no início; depois 8787 apareceu no mesmo
+PID do piloto, demonstrando companion ativo nesse processo. Isso não identifica sozinho a sessão
+física testada nem permite reiniciar o processo mantendo seu QR/sessão. Piloto e canais ativos
+preservados; servidores temporários dos testes encerrados. Freshness do bundle não foi certificado.
+
+**Primeiro pendente ao retomar:** identificar a versão/processo e os dados do serviço usado no
+aceite, preparar uma janela sem escritores e revalidar origens/snapshot/diários antes da ativação
+definitiva. Não repetir o aceite WhatsApp, voz ou download como se fossem ainda não realizados;
+não declarar o aplicativo `production_ready` com base apenas nesses cenários.
+
+**Validação final fechada:** `voice-audit-verified.xml` contém **283 aprovados, zero falhas,
+erros ou pulados, em 169,116 s**. Inclui arquivos/canais, nove offline, persistência, migração,
+contas/permissões e concorrência transacional. Primeiro XML reprovado de 169 testes preservado;
+dois processos da auditoria agora passaram tanto no teste isolado quanto na bateria ampliada.
+Ruff check e format check dos quatro arquivos Python alterados passaram. Suíte completa não
+executada. Avisos de depreciação das dependências permanecem; nenhuma dependência foi alterada.
+
+Na retomada posterior às interrupções, nenhum processo Celsius/ponte ou porta de serviço foi
+encontrado; somente o comando administrativo abaixo ficou em execução. **Revisão do snapshot
+antigo iniciada, ainda sem certificar resultado neste registro:**
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_migration.py review --bundle .tmp\enterprise-plan\E14-real-20261008-refresh\bundle --check-sources --writers-stopped --output data\enterprise_baselines\e14-runtime-review-post-mobile-2026-10-08.json
+```
+
+Antes de repetir qualquer comando, conferir término/relatório e estado dos escritores. Se a
+revisão indicar origens divergentes, preservar esse bundle/evidência e preparar novo conjunto;
+não sobrescrever nem ativar o candidato antigo. Não encerrar serviços abertos pelo usuário em
+outra retomada sem avaliar tarefas/sessões. Consolidação de voz/lock: helper administrativo
+`.tmp/enterprise-plan/E14-voice-audit-20261008/close_verified_package.py`, saída privada
+`e14-voice-audit-acceptance-2026-10-08.json`; exige destino novo e informa o estado desta revisão.
+
+Consolidado de voz/lock gravado: `data/enterprise_baselines/e14-voice-audit-acceptance-2026-10-08.json`.
+É evidência fechada dos testes/aceites desse pacote; a revisão de snapshot ainda estava em andamento
+quando foi gravado, portanto sua marca `pending` não certifica nem invalida o futuro resultado.
+Consultar separadamente `e14-runtime-review-post-mobile-2026-10-08.json` ao terminar a revisão.
+
+**Revisão concluída:** exit code 1 previsto para divergência, `state=needs_review`, raízes
+correspondentes e `source_freshness=diverged`: **9.647 adicionados, 4.574 removidos e 2.775 alterados**.
+São entradas do conjunto inteiro (incluindo infraestrutura); não equivalem a essa quantidade de
+documentos ou registros empresariais modificados. Comando de leitura levou aproximadamente
+12 min 33 s de relógio; não é tempo de chat/modelo. Bundle antigo íntegro, mas seu candidato não
+é atual para substituir a instalação. `production_ready=false`, nenhuma ativação realizada.
+
+Próxima operação autorizada de preparação: novo conjunto, preservando original e todos os
+conjuntos anteriores. Escritores Celsius/ponte devem continuar encerrados; não declarar sucesso
+sem término e verificação do manifesto. Destino novo:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_migration.py prepare --writers-stopped --bundle .tmp\enterprise-plan\E14-real-20261008-post-mobile\bundle
+```
+
+Depois de preparar, verificar recuperação em destino novo e comparar origens novamente antes
+de iniciar runtime de aceite atualizado. Não sobrescrever o piloto anterior nem substituir a
+instalação original automaticamente. Não copiar/reexecutar tarefas antigas ou reativar WhatsApp
+a partir desse candidato. O consolidado de voz/lock permanece fechado; a evidência de snapshot
+posterior é separada. Ao retomar, conferir a existência/estado desse novo manifesto/processo
+antes de repetir `prepare`, que exige destino novo.
+
+Preparação desse novo conjunto iniciada em 08/10/2026, aproximadamente 20:56 no horário local,
+após conferir novamente ausência de escritores/portas Celsius. Inventário atual: **43.472 entradas**.
+Helper de contagem `.tmp/enterprise-plan/E14-voice-audit-20261008/post_mobile_status.py` confirma
+somente existência/quantidade, inclusive arquivos auxiliares de locks; não é percentual nem
+certificação de integridade. No último ponto de acompanhamento, manifesto `preparing`, backup
+com 43.484 arquivos físicos vistos (auxiliares inclusos) e candidato ainda não iniciado. Conferir
+o processo e seu término antes de restaurar/revisar; não repetir em destino já existente. Dados
+originais preservados e nenhuma ativação efetuada.
+
+**Preparação post-mobile concluída com exit code 0**, aproximadamente 21 min 54 s após iniciar.
+Manifesto `prepared`, política `legacy_stays_local`, 43.472 entradas no catálogo das origens e
+43.469 no candidato final (contagens filtradas do manifesto, distintas da contagem física com
+locks/SHM). A própria rotina verificou backup/candidato e origens inalteradas durante a cópia.
+É preparação privada, não ativação. Próximos comandos, em destinos novos, para provar recuperação
+e revisar a atualidade antes de abrir qualquer runtime atualizado:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\enterprise_migration.py restore --bundle .tmp\enterprise-plan\E14-real-20261008-post-mobile\bundle --destination .tmp\enterprise-plan\E14-real-20261008-post-mobile\recovered --backup-only-recovery
+.\.venv\Scripts\python.exe scripts\enterprise_migration.py review --bundle .tmp\enterprise-plan\E14-real-20261008-post-mobile\bundle --check-sources --writers-stopped --output data\enterprise_baselines\e14-runtime-review-post-mobile-fresh-2026-10-08.json
+```
+
+Comandos podem compartilhar a leitura do bundle já verificado; recuperação escreve apenas seu
+destino novo e revisão apenas seu relatório privado. Ao retomar, conferir processos/resultados
+de ambos antes de repetir. Não restaurar sobre os dados originais ou sobre o piloto antigo.
+
+### E1.4 — recuperação post-mobile e piloto sem chaves de transporte (08/10/2026)
+
+Recuperação post-mobile concluída com exit code 0: **43.469 arquivos** conferidos contra o
+backup; `recovered/recovery.json` informa `verified`, `backup_only` e `activation=forbidden`.
+É prova de recuperação em pasta separada, sem substituir a instalação e sem autorização de
+uso dessa pasta como runtime. Revisão fresca terminou às 21:24:22 locais: sete raízes
+correspondentes, bundle íntegro e **zero entradas adicionadas, removidas ou alteradas** nas
+origens no instante da revisão. Evidência privada:
+`data/enterprise_baselines/e14-runtime-review-post-mobile-fresh-2026-10-08.json`.
+Essa atualidade não é contínua; nova escrita posterior requer nova avaliação antes de uma troca.
+
+Os quase 43 mil arquivos são majoritariamente chaves de sessões WhatsApp atuais/revogadas.
+Backup e candidato completos permanecem preservados. Para testar o código atual, novo piloto
+em `.tmp/enterprise-plan/E14-post-mobile-pilot-20261008/runtime` copia somente os arquivos
+necessários ao runtime sem as pastas `whatsapp/session` e `whatsapp/revoked-session-*`.
+Transporte externo continuará desativado; essa cópia parcial não é backup de produção nem
+substitui os testes físicos já aceitos pelo usuário. Todos os arquivos selecionados são
+conferidos por hash (SQLite por conteúdo lógico e tabelas) antes/depois da cópia.
+
+Helper `E14-post-mobile-pilot-20261008/prepare.py` confere as 71 fontes da bateria de 283 testes,
+o marcador de recuperação, o estado da revisão e fechamento de autorizações/checkpoints
+históricos. O preparo está em andamento neste registro; conferir término e marcador antes
+de iniciar o serviço. Ele exige destino novo e nunca deve ser repetido sobre cópia existente.
+Helpers `serve.py` e `check_tcp.py` versionados dos cenários anteriores: acrescentam identidade
+de código carregado, mantendo login, permissões, `acesse`, PDF e isolamento via TCP real.
+Não certificam GPU, WhatsApp físico ou latência de Wi-Fi novamente. Não houve alteração nas
+fontes do produto nesta continuação, commit, push ou instalação de dependências.
+
+**Preparo final concluído:** 290 arquivos do candidato copiados e conferidos para o piloto;
+43.179 arquivos de chaves WhatsApp ficaram somente no conjunto completo preservado. Nenhuma
+sessão original foi removida, revogada ou reconectada. Marcador de preparo e relatório privado
+`e14-post-mobile-preflight-2026-10-08.json` gravados. Os 116 checkpoints de tarefas/execuções
+conferidos estão terminais e com autorização fechada (76 completed, 19 failed, 21 cancelled).
+As 111 referências históricas a escopos ausentes permanecem preservadas, sem reatribuição.
+Contagem de checkpoints inclui tarefas e execuções; não representa 116 objetivos realizados.
+
+**Aceite TCP atual: 15 cenários aprovados, sem mocks**, em cópia real com contas sintéticas.
+Servidor iniciado oculto somente em loopback, `http://localhost:8792/app`, sem transporte externo.
+Os 71 hashes de fontes correspondem à bateria de 283 testes anterior e ao serviço carregado.
+Testados: login/recusa, consulta sem `acesse`, permissões de saída antes de exportar, estoque
+oculto na sidebar, PDF real com os dez itens da cópia, acesso não persistente entre turnos,
+agenda com vírgula e sem segunda confirmação, escrita recusada, isolamento entre contas,
+revogação na mesma sessão e eventos WebSocket por proprietário. Token de autenticação anterior
+do piloto não deve ser reutilizado: entrar novamente com o login usual, sem enviar senha aqui.
+
+| Pedido/cenário | Tempo completo do job no piloto | Modelo |
+| --- | ---: | --- |
+| `quem é voce?` | 518,407 ms | não usado |
+| `TAREFA: olá me diga as suas capacidades` | 173,250 ms | não usado |
+| Consulta ao estoque sem `acesse` (recusada) | 188,436 ms | não usado |
+| `Acesse, agenda...` | 183,297 ms | não usado |
+| `Acesse estoque e gere um relatório em PDF` | 983,635 ms | não usado |
+
+São amostras locais, não percentis, promessa de tempo ou medição de Wi-Fi/WhatsApp/GPU. O
+download e a verificação do PDF fazem parte do cenário TCP, cujo relógio externo foi 1.083,077 ms;
+o tempo do job é uma medição separada. Nenhum comparativo antes/depois universal foi inferido.
+Relatório: `e14-post-mobile-tcp-acceptance-2026-10-08.json`; consolidado imutável desta execução:
+`e14-post-mobile-closure-2026-10-08.json`. A bateria de 283 testes não foi repetida nem somada
+aos 15 cenários como se fossem uma nova suíte. Não foi executada a suíte completa nesta retomada.
+
+**Ponto de retomada:** preparo, recuperação e aceite do piloto atual fechados nesse escopo.
+E1 continua sem declaração de produção pronta: revisar o lançamento da instalação normal e
+identidade do código nos canais físicos antes de sua ativação final. Não refazer snapshots ou
+pedir novamente os aceites humanos já recebidos só para atualizar datas. Comparar origens
+novamente apenas se houver uso delas para uma troca real; nunca servir a pasta de recuperação
+ou o candidato imutável. Qt permanece LOCAL, sem login por conta. Retenção de logs/sessões para
+uso prolongado ainda precisa de decisão operacional, sem apagar histórico automaticamente.
+Após essa revisão de ativação, próximo pacote do plano é E2: responsividade/partida/fila.
+
+### Revisão do lançamento normal e E2.1 — opcionais sob demanda (08/10/2026)
+
+**Revisão:** somente nosso piloto estava ativo. Atalhos da área de trabalho `CELSIUS (2)` e
+`CELSIUS WEB` apontam para batchs existentes em E:\PythonProjectCELSIUS, que usam a `.venv`
+do projeto. O atalho do Menu Iniciar apontava para `AppData/Local/Programs/Celsius/Celsius.exe`,
+inexistente. Foi corrigido por substituição do arquivo de atalho temporário para
+`.venv/Scripts/pythonw.exe "E:\PythonProjectCELSIUS\main.py"`, diretório de trabalho do projeto.
+Backup anterior: `.tmp/enterprise-plan/E21-startup-20261008/before-Celsius.lnk`; não executar o
+desinstalador antigo nem copiar o piloto sobre a instalação normal. Não iniciamos a janela
+normal ou a ponte WhatsApp para essa revisão.
+
+Configuração efetiva conferida por leitura de `.env` + perfil/preferências (sem `initialize`
+da instalação original): acesso explícito ativo, móvel habilitado, web 8790, Qwen3 8B presente.
+O primeiro inventário leu somente ambiente e mostrou móvel falso; usar o relatório **efetivo**
+`e21-effective-normal-review-2026-10-08.json`, que inclui as preferências. Helper preliminar
+usou `web.enabled` inexistente, falhou antes de gravar; corrigido para `web.port`. Leitura
+SQLite somente de estados: tarefas 75 completed/19 failed/8 paused/3 waiting_confirmation/
+9 planning/1 cancelled, uma execução completed, zero aprovações ainda válidas; inbox
+44 completed/1 failed/1 interrupted e entregas 45 sent. Estados antigos foram preservados;
+essa inspeção não concede retomada nem comprova sucesso dos objetivos. Evidência inicial
+`e21-normal-installation-review-2026-10-08.json`; não contém conteúdos, contatos ou credenciais.
+
+**Sobreposições preservadas:** `main.py`, `core/app_context.py` e `core/chat_service.py` já tinham
+alterações anteriores. Guardadas cópias `before-*` no pacote E21 antes das edições. Não foram
+revertidos backups adicionais de fornecedores/cadastros, callback de anexos móveis, controles
+de módulos ou outras mudanças do usuário/OpenCode. Não houve refatoração ampla ou purga.
+
+**Alterações de produto:**
+- `core/app_context.py`: logging não importa Edge TTS/transformers/sentence-transformers;
+  embeddings/ferramentas/Whisper sem pré-carga por padrão. `preload_optional=True` permite
+  aquecimento explícito; consumidores continuam carregando sob demanda, com seus caches.
+- `main.py`: removido aquecimento RAG automático após abrir janela; saúde periódica delegada
+  ao novo `core/model_health.py`. Fechamento do monitor registrado antes do shutdown do contexto.
+- `core/model_health.py`: no máximo um worker por checagem, ignora modelo frio/inferência
+  ocupada, usa modelo ativo e parâmetros do roteador, checa cancelamento antes da recuperação
+  e não deixa erro impedir checagens futuras. Nenhum stop/start roda na thread Qt do timer.
+- `core/chat_service.py`: respostas conhecidas e recusas imediatas podem concluir em outra
+  conversa enquanto uma inferência está ativa. Não substituem o job pesado/cancelamento;
+  mesma conversa permanece serializada para não inverter histórico. Segunda inferência ainda
+  é recusada; isso não implementa a fila geral de E2 ou uma pista de ferramentas concorrentes.
+
+**Medição real, escopos separados:** subprocessos novos, rede bloqueada, sem GGUF carregado:
+bootstrap de logging **38.421,690 ms antes**, **0,485 ms depois**; import do contexto 304,567 e
+312,402 ms respectivamente. O antes importou as três bibliotecas opcionais, o depois nenhuma.
+Inclui os imports reais e setup de logging; não é tempo de abertura total nem ganho garantido
+para todos os PCs. A primeira utilização de embeddings/voz agora arca com sua carga fria.
+Evidências `e21-bootstrap-before-2026-10-08.json` e `e21-bootstrap-after-2026-10-08.json`.
+
+Smoke Qt real em cópia privada, offscreen, sem modelo/canais/Jarvis/captura: import da janela
+1.524,943 ms; construção/show/processEvents **2.393,605 ms**; dez ticks de timer, nenhuma importação
+de transformers/sentence-transformers/faster-whisper. Não é validação no monitor físico nem
+medição do startup completo. Esse tempo de construção ainda precisa reduzir/sair do caminho
+bloqueante. Evidência `e21-window-smoke-2026-10-08.json`; a base original não foi alterada.
+
+**Validação:** bateria de 178 aprovados, zero falhas/pulados, 40,051 s no JUnit; inclui chat,
+cancelamento, dados/permissões e nove offline. Novos testes bloqueiam respondedor/saúde com mocks
+para provar concorrência, cancelamento e heartbeat Qt real; não medem velocidade do LLM.
+Acrescentado teste da ligação real QTimer/fechamento no entrypoint. Primeira revisão desse teste
+falhou por resolução do monkeypatch após isolamento de módulos e lint de nome Qt; corrigido no
+teste. `entry-final.xml` reprovado preservado; `entry-verified.xml`: **21 aprovados**, 1,316 s
+JUnit. Há sobreposição com a bateria de 178, não somar. Ruff check/format check dos oito arquivos
+alterados passaram. Suíte completa não executada; deprecações de pytest-asyncio/Starlette persistem.
+
+**Piloto atualizado:** apenas o piloto anterior encerrado pelo seu marcador. Mesma cópia privada
+reiniciada com 75 hashes de fonte verificados; histórico/arquivos/sessões do original preservados.
+`http://localhost:8792/app`, transporte externo desativado. **15 cenários TCP reais passaram** com
+contas sintéticas e PDF da cópia: identidade 260,036 ms, capacidades 182,660 ms, agenda 188,438 ms,
+relatório PDF 837,236 ms de job (927,468 ms cenário com download/verificação). São amostras locais,
+sem LLM usado, não comparação controlada antes/depois da inferência nem percentis de Wi-Fi.
+Relatório `e21-tcp-acceptance-2026-10-08.json`; status `server-status-e21.json` no runtime existente,
+marcador de término `stop-server-e21`. Não reutilizar o script antigo cujo marcador já encerrou.
+
+Consolidado fechado: `data/enterprise_baselines/e21-startup-acceptance-2026-10-08.json`, com
+76 hashes incluindo a revisão final de `tests/test_main.py`, escopos/mocks e referências.
+Sem commit/push, dependências/modelo/configuração global alterados, base substituída ou envios
+externos. E2.1 concluída **nesse escopo**; E2 permanece em andamento e não é aceite de produção.
+**Primeiro pendente E2.2:** janela antes da carga GGUF/serviços, estados de preparação/falha/
+cancelamento, depois fila limitada por identidade e consultas locais independentes. A carga
+GGUF e partes da construção da janela ainda executam no caminho principal. Qt continua LOCAL;
+cancelamento nativo continua cooperativo. Não repetir backup ou testes físicos já aceitos sem
+novo motivo. O atalho normal usará as mudanças na próxima abertura do projeto.
+
+### E2.2 — 08/10/2026 — partida em worker e fila limitada (validada no escopo abaixo)
+
+Implementado: janela antes da carga GGUF/serviços, estados de preparação/pronto/falha/cancelamento,
+decisão de download pela thread Qt e encerramento fora da interface. Pedidos que precisam do modelo
+mantêm o rascunho durante a preparação; identidade/capacidades conhecidas podem responder sem carga.
+Coordenador usa FIFO limitada (8 pedidos pesados no total, 2 por identidade, incluindo o ativo),
+cancelamento retira o item da espera, mede `queue_wait` e impede excluir conversa com pedido pendente.
+Falha antes do turno publica aviso para o dono correto; conversas/ACL e comando `acesse` preservados.
+Não é ainda prioridade interativa, isolamento completo das consultas locais ou fila compartilhada
+com a janela Qt, que conserva seu controle de uma resposta por vez.
+
+82 fontes fixadas em `.tmp/enterprise-plan/E22-startup-20261008/sources.json`; cópias `before-*`
+guardadas antes das alterações. Apenas o piloto E21 encerrado pelo marcador próprio. Piloto E22
+usa a mesma cópia privada em `http://localhost:8792/app`, status `server-status-e22.json`, encerramento
+`stop-server-e22`. Sem envio externo, substituição da base original, alteração do modelo ou dependências.
+15 cenários TCP passaram; executados simultaneamente com testes, seus tempos não são nova linha-base.
+352 regressões passaram. Os quatro testes novos de estados da janela entraram na suíte geral posterior.
+
+Medição real offscreen, GGUF Qwen3 8B existente, cópia privada, autodetecção/KEV/serviços externos
+excluídos: construção/show/processEvents da janela 831,175 ms; pronta 16.037,626 ms após show;
+identidade respondida durante preparação em 320,860 ms após show (pedido agendado para 100 ms).
+1.020 ticks Qt, maior intervalo 108,539 ms; encerramento verificado. RX 7600 reconhecida, Vulkan,
+`n_gpu_layers=-1`, sem fallback CPU. Não é tempo completo da instalação normal, utilização medida
+da GPU ou comparação controlada com a janela anterior. `e22-native-startup-2026-10-08.json`.
+
+Primeira suíte geral abortou perto de 91% com violação de acesso nativa no processamento de eventos
+Qt em `test_ui`; não há JUnit completo nem causa nativa comprovada. Bloco isolado: 71 passaram,
+2 pulados. Corrigida preparação de dois testes: evitar serviços/timers desnecessários e inicializar
+base C++ até na janela parcial. Revisão isolada também 71/2; segunda execução completa passou:
+**2.561 aprovados, 3 pulados, 10 desmarcados** por `not slow and not integration`, 378,78 s de CLI,
+357,495 s no JUnit. Log `full-suite-verified.log`, JUnit `full-suite-verified.xml` no pacote E22.
+Bateria adicional
+iniciada com os testes antigos ficou sem avançar após UI e foi encerrada apenas nos seus PIDs
+verificados; não contar como aprovação. Não ocultar essas tentativas na evidência final.
+
+Ruff check/format check passaram nos arquivos alterados, inclusive testes de UI. Avisos antigos
+de pytest-asyncio, Starlette e renomeação de duckduckgo_search continuam; não foram instaladas libs.
+As baterias se sobrepõem: não somar 352 + 2.561 + 71.
+
+**Inferência e fila reais após a suíte:** mesma pergunta geral sintética, sem leitura de módulos
+nem artefatos/ações externas, Qwen3 8B/Vulkan existente. Modelo frio significa objeto não carregado
+no processo; cache de disco/driver do sistema não foi esvaziado. Total **40.611,408 ms**, preparação
+9.488,158 ms (carga nativa 7.402,054), inferência 30.810,713 ms; primeiro token 35.741,243 ms,
+primeiro visível 39.707,234 ms. Identidade em outra conversa concluiu em **187,785 ms** durante
+a carga. Limites por identidade, admissão de outro usuário, recusa de cancelamento cruzado e
+cancelamento dos dois pedidos na fila sem modelo foram verificados pela API real.
+
+Primeiro coletor consultava jobs a 10 Hz: ultrapassou 240 requisições/minuto e recebeu HTTP 429;
+isso reprovou o coletor, não a geração, que concluiu. Evidência reprovada preservada em
+`e22-native-queue-2026-10-08.json`; job frio recuperado/verificado após término. Sem alterar o
+limite da API, coleta revista a 2 Hz passou (`e22-native-queue-verified-2026-10-08.json`). Com
+modelo carregado, mesma pergunta levou **31.377,734 ms** (inferência 29.033,405) e **6.147,025 ms**
+na repetição (inferência 3.805,276). Preparação quente ~2.044–2.056 ms; token visível 30.497,695
+e 5.258,513 ms. Identidade paralela quente **171,024 ms**. A chave histórica
+`identity_during_model_load` do relatório revisado representa geração quente, indicada pelo
+`initial_model_state_this_run=warm`; no consolidado esse escopo está explicado.
+
+São amostras, não percentis, velocidade garantida ou comparação antes/depois de otimização da
+inferência. Ainda não separamos prefill/decodificação, contagem de tokens ou motivo da variação;
+não atribuir a cache, contexto ou raciocínio sem medir. Frio/quente não garantem a mesma latência.
+Modelo carregado, GPU disponível, `n_gpu_layers=-1`, `cpu_fallback=false`, inferência ociosa no fim.
+KEV local recusou conexão e houve fallback determinístico; KEV e canais físicos não têm novo aceite.
+
+Consolidado fechado: `data/enterprise_baselines/e22-startup-acceptance-2026-10-08.json`, 82 hashes
+mais hash de `tests/test_ui.py`, resultados/escopos e tentativas reprovadas. Piloto E22 permanece
+na cópia privada; original/pairing/documentos preservados. As mudanças estarão no próximo início
+pelo atalho do projeto; inicialização completa da instalação normal ainda não foi medida.
+Depois das medições, apenas esse piloto foi reiniciado frio para liberar VRAM; script
+`serve_idle.py`, status `server-status-e22.json`, marcador de encerramento `stop-server-e22-idle`.
+Os marcadores E21/E22 anteriores já existem: não reutilizar seus scripts para servir o piloto.
+
+**Primeiro pendente E2.3:** separar custo de preparação, prefill e geração; medir tamanho do contexto
+e rota de pergunta geral sem ferramentas antes de escolher redução/otimização; consultas locais
+independentes do worker pesado e prioridade/espera justa. Depois reduzir construção da janela e
+ajustar stream/refresh. Não trocar modelo/configurações globais nem ampliar agentes sem evidência.
+E1 original e E2 completa ainda não são aceite de produção; Qt segue LOCAL, retenção prolongada
+continua pendente, cancelamento nativo é cooperativo. Não repetir snapshots ou testes físicos já aceitos.
+
+## E2.3.1 — seleção do modelo e pedidos breves — 09/10/2026
+
+Estado: E2.3.1 concluído no escopo validado abaixo; E2.3 continua em andamento.
+
+**Causas medidas:** `_ensure_model_ready` real quente levou 0,436/0,069/0,054 ms. O antigo
+`model_prepare` acumulava também `route_and_invoke`: primeira seleção 2.098,335 ms, seguintes
+2,845/2,562 ms. Perfil apontou ~2.097 ms em `urllib.request.urlopen`, com ~2.069 ms na conexão
+HTTP local recusada. Não era espera em lock nem checagem pesada de saúde do GGUF. Como respostas
+longas ultrapassavam o intervalo anterior de 15 s, cada turno voltava a tentar o JEV desligado.
+Evidências `e23-prepare-profile-2026-10-09.json` e `e23-route-profile-before-2026-10-09.json`.
+
+**Alterações incrementais:** preservado fallback e precedência do seletor de modelos. Intervalo
+após falha passa a 60/120/240/300 s; saúde positiva anunciando o modelo configurado antecipa
+recuperação, sem criar nova sondagem por pergunta. Troca de endpoint/modelo recria o provedor.
+Lock não bloqueante evita duplicar consultas concorrentes e sempre é liberado, inclusive no
+cancelamento. Cancelamento/deadline conferidos antes/depois da chamada e do caminho de erro;
+falha opcional não engole um cancelamento ativo. A chamada HTTP em curso continua cooperativa,
+limitada pelo timeout existente. Autorizações obrigatórias e acesso explícito não foram removidos.
+
+Métricas novas `model_readiness`, `model_routing`, `local_decision`; agregado `model_prepare`
+preservado para compatibilidade. A decisão local está dentro da seleção: não somar subfases
+e agregado. Sem texto, credenciais ou documentos nos relatórios. Contadores de prefill e geração
+nativos foram colhidos apenas no harness privado; não há ainda coleta contínua em produção.
+
+Outro achado: filtro breve aceitava “em uma frases”, mas não “em uma frase curta”. Pedido geral
+ficava com `allow_reasoning=true` mesmo solicitando uma única frase. Corrigido singular e
+“numa frase”/“em apenas uma frase”. Pedidos profundos/detalhados, operações e `TAREFA:` explícito
+continuam fora dessa política breve. Nenhuma resposta geral fixa foi adicionada; usa o modelo
+com a opção breve já existente, sem mudar o handler global ou retirar contexto.
+
+**Medição antes/depois da consulta opcional:** mesmo endpoint local indisponível, duas tentativas
+separadas por 30 s, cópia do provedor anterior preservada. Antes 2.063,709/2.044,634 ms; depois
+2.062,664/0,031 ms. A primeira falha continua custando ~2 s. Não representa velocidade de geração.
+Arquivos `e23-retry-before-2026-10-09.json` e `e23-retry-after-2026-10-09.json`.
+
+**GGUF real após pré-carga/aquecimento:** Qwen3 8B existente, RX 7600/Vulkan, `n_gpu_layers=-1`,
+sem fallback CPU. Mesma pergunta geral sintética em nova conversa e repetição também em nova
+conversa, sem ler módulos/memórias/RAG, sem anexos, ferramentas ou envio externo. Ambas as
+chamadas enviaram 2 mensagens/3.523 caracteres, teto inalterado 1.536 tokens. Modelo já carregado;
+primeiro contexto de pergunta não reutilizado, segundo reutilizado. Não são inferências frias.
+
+| Parcela | Antes do reconhecimento do singular | Depois |
+| --- | ---: | ---: |
+| Resposta completa, primeiro contexto | 8.547,243 ms | 4.181,823 ms |
+| Primeiro conteúdo visível, primeiro contexto | 7.760,662 ms | 3.448,456 ms |
+| Prefill nativo, primeiro contexto | 1.180,117 ms / 939 avaliações | 1.183,872 ms / 943 avaliações |
+| Decodificação nativa, primeiro contexto | 4.845,060 ms / 194 avaliações | 623,972 ms / 25 avaliações |
+| Resposta completa, repetição | 7.406,929 ms | 874,931 ms |
+| Primeiro conteúdo visível, repetição | 6.627,496 ms | 137,632 ms |
+| Prefill nativo, repetição | 0 ms / 1 avaliação | 0 ms / 1 avaliação |
+| Decodificação nativa, repetição | 6.935,102 ms / 276 avaliações | 645,473 ms / 26 avaliações |
+
+Contadores `n_p_eval`/`n_eval` são avaliações do backend, incluindo conteúdo interno, não contagem
+de palavras/tokens visíveis nem estimativa. Tempos nativos não incluem toda a camada Python.
+`allow_reasoning` mudou de true para false apenas pelo reconhecimento do pedido; template breve
+suportado nas duas medições. Na repetição, seleção ficou ~2 ms e verificação de prontidão ~0,02 ms.
+São amostras não pareadas por seed, sem percentis/corpus/avaliação de qualidade; não prometer esses
+tempos para qualquer assunto. Evidências `e23-general-native-profile-verified-2026-10-09.json`
+e `e23-general-native-profile-brief-2026-10-09.json`.
+
+**Validação e tentativas preservadas:** 350 testes selecionados passaram antes do ajuste breve.
+Primeira bateria teve 203 aprovados/1 falha: teste antigo ainda esperava 15 s, atualizado para 60 s.
+Bateria breve teve 74 aprovados/1 falha no caso novo `TAREFA:`; expectativa corrigida para conservar
+execução explícita, sem alterar o classificador. Primeiro coletor nativo envolvia o alias não usado
+pelo ReAct: respostas concluíram, mas `model_calls` ficou vazio. Preservado o relatório inicial,
+não usado como evidência de prefill; coleta corrigida envolveu `create_chat_completion` e capturou
+contadores de ambas as respostas. Não foram trocados modelo, bibliotecas ou configurações globais.
+
+Ruff check/format passou em oito arquivos alterados. 15 cenários TCP reais passaram: login/recusa,
+respostas conhecidas sem modelo, ausência de `acesse`, módulo oculto, PDF do estoque real, agenda
+com vírgula sem confirmação, ACL/isolamento, revogação e WebSocket. Executados durante pytest;
+tempos de TCP não são nova linha-base. Fontes E23 fixadas em 86 hashes e cópias `before-*` no pacote
+`.tmp/enterprise-plan/E23-responsiveness-20261009`. Somente piloto E22 encerrado pelo marcador
+próprio; piloto E23 frio no mesmo runtime privado/8792, status `server-status-e23.json`, marcador
+`stop-server-e23`. Memória GPU liberada no fim dos ensaios. Instalação original/pairing preservados.
+
+**Primeiro pendente após o fechamento abaixo: E2.3.2**, avaliar
+rota de pergunta geral sem ferramentas e contexto/qualidade, consultas determinísticas locais
+independentes, prioridades e métricas nativas contínuas. Não expandir modo breve para raciocínio
+complexo sem avaliação. Na ausência de saúde positiva, JEV pode demorar até 300 s para retomar
+após falhas persistentes. Primeira tentativa falha ainda custa ~2 s; cancelamento nativo/HTTP
+continua cooperativo. E2 inteira e ativação original não concluídas; Qt continua LOCAL e retenção
+operacional prolongada segue pendente. Não repetir aceites físicos/snapshots sem mudança pertinente.
+
+### Revisão adicional da suíte ampla — cache de memórias
+
+Primeira execução ampla E23 terminou com 2.577 aprovados, 1 falha, 3 pulados e 10 desmarcados,
+376,79 s de CLI. A falha `test_multiple_instances_do_not_overwrite_recent_memories` foi reproduzida
+em teste determinístico congelando somente metadados do banco/WAL: os dois registros estavam
+salvos no SQLite, mas a instância desktop continuava mostrando uma memória antiga. Não foi
+confirmada perda dos dados persistidos. Data/tamanho do arquivo não são uma revisão confiável.
+Relatórios `full-suite.xml` e `memory-repro.xml` preservados, sem declarar aprovação dessa execução.
+
+Aplicado o mesmo padrão de revisão transacional do estoque às memórias: esquema 4 adiciona
+`memory_meta` e triggers de INSERT/UPDATE/DELETE. Não apaga tabelas ou registros. Lista e revisão
+são capturadas na mesma transação; assinatura de cache usa identidade do arquivo/revisão, inclusive
+para alterações SQL externas. Rollback não avança revisão. Leitura em cache conserva embeddings
+e índice quando não houve mudança; uma pergunta sem autorização não passou a consultar memórias.
+Migração 3 -> 4, idempotência, rollback, inserção/atualização/exclusão com metadados congelados e
+limites/auditoria passaram em **250 testes selecionados**, 25,16 s; há sobreposição com baterias
+anteriores. Ruff check/format passou em 12 arquivos alterados. Suíte ampla final aprovada abaixo.
+
+Fontes finais fixadas separadamente em `sources-final.json`, **88 hashes**; mantidos os 86 anteriores
+e suas evidências. Piloto anterior encerrado só pelo marcador próprio; script atual `serve_final.py`,
+status `server-status-e23-final.json`, encerramento `stop-server-e23-final`, mesmo endereço/ambiente
+privado, modelo frio/canais externos desativados. Banco original e bundles não foram substituídos.
+Perfis nativos precedem essa correção de cache e não acessavam memórias; nenhuma nova medição
+de geração é atribuída à correção.
+
+**Fechamento da revisão final:** suíte `not slow and not integration` passou com **2.581 aprovados,
+3 pulados e 10 desmarcados**, 352,60 s de CLI. JUnit `full-suite-verified.xml` e log correspondente;
+não substituir o `full-suite.xml` reprovado. Novo aceite TCP final também passou nos 15 cenários,
+`e23-tcp-final-acceptance-2026-10-09.json`. Não somar 350/250 aos 2.581 por haver sobreposição.
+88 hashes finais conferidos, piloto com fontes atuais, sem modelo carregado ou canais externos.
+Consolidado `data/enterprise_baselines/e23-responsiveness-acceptance-2026-10-09.json` fechado,
+incluindo medições, falhas/reprodução, migração 3 -> 4 e limites. Original/pairing/documentos
+preservados; sem commit/push. As mudanças entram na próxima inicialização da instalação normal;
+ativação final dos seus dados e partida completa dessa instalação não foram declaradas concluídas.
+
+**Primeiro pacote pendente: E2.3.2 — perguntas gerais e consultas locais independentes.** Avaliar
+contexto/qualidade para uma rota geral sem ferramentas; separar consultas locais determinísticas
+da fila pesada e definir prioridades/espera justa; métricas nativas contínuas ainda pendentes.
+Pergunta geral sem pedido breve explícito conserva raciocínio. Não ampliar essa política sem
+corpus/avaliação. Primeira conexão JEV parada custa ~2 s; recuperação automática pode esperar
+até 300 s sem saúde positiva. GPU reconhecida nos ensaios, sem medição de uso percentual/VRAM.
+E2 inteira e produção ainda não concluídas; Qt LOCAL, retenção prolongada e cancelamento nativo
+cooperativo mantêm os limites anteriores. Preservar piloto/bundles e aceites físicos já registrados.
+
+## Checkpoint para commit e push — 09/10/2026
+
+Usuário autorizou commit e push antes de E2.3.2. Preparado checkpoint cumulativo das fontes,
+testes, documentação e limpeza registrada até E2.3.1: a entrega mais recente depende dos módulos
+novos e das alterações anteriores de acesso, propriedade, persistência, interfaces e inicialização.
+Não é um commit isolado de doze arquivos. Seleção explícita de 242 arquivos; 37 rascunhos da raiz
+e medições JSON locais preservados fora do índice. Dados, bancos, modelos, pareamentos, credenciais
+e evidências privadas de `.tmp/`/`data/` excluídos. Não houve instalação ou troca de dependências.
+
+Cópia independente formada pelo índice, sem `.env`, dados privados ou scripts avulsos, passou em
+**2.581 testes, 3 pulados e 10 desmarcados**, 369,61 s de CLI. Ruff check e format check passaram
+no conteúdo Git com LF: 328 arquivos Python. Ajustados somente espaços/indentação de comentário
+e quebra de linha de argumento em três arquivos; AST comparada antes/depois e permaneceu igual.
+Nenhuma funcionalidade foi revertida. `git diff --cached --check` passou.
+
+`sync_requirements --check` e `lock_requirements --check` passaram no conteúdo versionado com LF.
+No diretório Windows, o verificador de lock ainda acusa diferença pelo hash de CRLF; não foi
+regenerado o lock nem alteradas bibliotecas para contornar isso. Portabilidade desse verificador
+permanece uma pendência operacional separada. Fontes do piloto E23 continuam conferidas e modelo
+descarregado; a instalação normal e seus canais não foram reiniciados para esse checkpoint.
+
+Destino de publicação autorizado: `origin`, branch existente `agent/consolida-web-seguranca`.
+Checkpoint identificado pelo título `feat: consolida evolução empresarial e responsividade`.
+Logs/manifestações locais da preparação em `.tmp/enterprise-plan/checkpoint-20261009/`.
+**Primeiro pacote pendente permanece E2.3.2 — perguntas gerais e consultas locais independentes.**
+Não incluir os rascunhos preservados automaticamente na próxima entrega nem repetir os testes
+amplos deste checkpoint sem alteração ou falha nova que justifique.

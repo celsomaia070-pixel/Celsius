@@ -2125,6 +2125,7 @@ a.message-file:hover {
   justify-content: flex-start;
   gap: 10px;
   margin-bottom: 7px;
+  flex-wrap: wrap;
 }
 
 .model-control {
@@ -2841,7 +2842,7 @@ a.message-file:hover {
 }
 
 .settings-dialog {
-  width: min(520px, calc(100% - 32px));
+  width: min(560px, calc(100% - 32px));
   max-height: min(760px, calc(100dvh - 32px));
   overflow: hidden;
   border: 1px solid var(--line);
@@ -2856,7 +2857,31 @@ a.message-file:hover {
   background: rgba(5, 15, 13, 0.38);
 }
 
+.settings-dialog form {
+  display: flex;
+  max-height: min(760px, calc(100dvh - 32px));
+  min-height: 0;
+  flex-direction: column;
+  margin: 0;
+}
+
+.settings-dialog .dialog-header {
+  flex-shrink: 0;
+}
+
+.settings-dialog .dialog-actions {
+  flex-shrink: 0;
+  margin-top: 0;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
+  padding: 14px 24px;
+}
+
 .settings-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 18px 24px;
 }
 
@@ -3380,7 +3405,17 @@ a.message-file:hover {
   }
 
   .topbar {
+    gap: 8px;
     padding: 0 14px;
+  }
+
+  .user-avatar {
+    max-width: 160px;
+    padding: 6px 8px;
+  }
+
+  #user-display-name {
+    max-width: 84px;
   }
 
   .work-mode-toggle {
@@ -3725,6 +3760,12 @@ a.message-file:hover {
   .privacy-state,
   .mode-health { display: none; }
 
+  #user-display-name { display: none; }
+
+  .user-avatar {
+    max-width: none;
+  }
+
   .conversation-identity h1 { font-size: 15px; }
 
   .chat-stage { background: var(--page); }
@@ -3820,9 +3861,11 @@ a.message-file:hover {
   .inventory-dialog,
   .movement-dialog,
   .product-dialog,
-  .profile-dialog { width: calc(100% - 18px); max-height: calc(100dvh - 18px); }
+  .profile-dialog,
+  .settings-dialog { width: calc(100% - 18px); max-height: calc(100dvh - 18px); }
 
-  .agenda-dialog form {
+  .agenda-dialog form,
+  .settings-dialog form {
     max-height: calc(100dvh - 18px);
   }
 
@@ -3940,7 +3983,9 @@ a.message-file:hover {
   }
 
   .dialog-header,
-  .memory-form {
+  .memory-form,
+  .settings-body,
+  .settings-dialog .dialog-actions {
     padding-right: 14px;
     padding-left: 14px;
   }
@@ -4077,12 +4122,18 @@ a.message-file:hover {
 
 .user-menu {
   position: relative;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .user-avatar {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: auto;
+  min-width: 0;
+  max-width: 230px;
+  flex: 0 1 auto;
   padding: 6px 10px;
   border-radius: 8px;
   cursor: pointer;
@@ -4091,6 +4142,7 @@ a.message-file:hover {
 .user-avatar svg {
   width: 20px;
   height: 20px;
+  flex-shrink: 0;
   stroke: var(--ink);
   fill: none;
   stroke-width: 2;
@@ -4100,6 +4152,40 @@ a.message-file:hover {
   color: var(--ink);
   font-size: 0.8rem;
   font-weight: 500;
+}
+
+#user-display-name {
+  min-width: 0;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-role-badge {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.user-role-badge.is-admin {
+  border-color: transparent;
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.user-role-badge.is-manager {
+  border-color: transparent;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
 }
 
 .user-dropdown {

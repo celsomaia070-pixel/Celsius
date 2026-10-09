@@ -1,6 +1,7 @@
 """Persist response delivery independently of agent execution and its effects."""
 
 import json
+import re
 import time
 
 from core.file_security import validate_managed_path
@@ -18,8 +19,14 @@ class WhatsAppOutbox:
                 created REAL NOT NULL, error TEXT NOT NULL DEFAULT '')""")
             db.execute("UPDATE deliveries SET state='uncertain' WHERE state='sending'")
 
-    def enqueue(self, message_id, jid, job):
+    def enqueue(self, message_id, jid, job, *, authorization=None):
         text = job.get("response") or job.get("error") or "Tarefa interrompida."
+        if job.get("attachments"):
+            text = re.sub(
+                r"(?im)^\s*(?:arquivo|caminho(?: local)?):\s*(?:[A-Za-z]:[\\/]|/|\\\\)[^\n]*$",
+                "",
+                text,
+            )
         payloads = [("text", {"text": "Celsius\n" + chunk}) for chunk in whatsapp_chunks(text)]
         payloads.extend(
             ("document", {"attachment_id": attachment["id"]})
@@ -28,6 +35,8 @@ class WhatsAppOutbox:
         )
         with connect(self.path) as db:
             for index, (kind, payload) in enumerate(payloads):
+                if authorization is not None:
+                    payload["authorization"] = authorization
                 db.execute(
                     "INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,?,'queued',?,'')",
                     (

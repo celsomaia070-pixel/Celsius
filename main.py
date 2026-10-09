@@ -25,7 +25,7 @@ BANNER = r"""
 
 
 def _safe_print(message: str) -> None:
-    """Write only when the current executable has a usable console stream."""
+    """Escreve só quando o executável atual tem console utilizável."""
 
     stream = getattr(sys, "stdout", None)
     if stream is None:
@@ -35,7 +35,7 @@ def _safe_print(message: str) -> None:
 
 
 def _enable_faulthandler(log_path: str | Path | None = None) -> None:
-    """Enable native crash diagnostics in console and windowed executables."""
+    """Ativa o diagnóstico nativo de travamentos em executáveis de console e janela."""
 
     global _FAULT_LOG_STREAM
     if faulthandler.is_enabled():
@@ -77,48 +77,26 @@ def _write_self_test_report(
     return path
 
 
-def _warm_background_services() -> None:
-    """Warm RAG/embeddings off the first question, in a background daemon thread."""
-    try:
-        from ai.rag import get_rag_service
-
-        get_rag_service().warmup()
-    except Exception:
-        logger.debug("Warmup em background incompleto", exc_info=True)
-
-
 def _start_health_check(app, model_id: str, settings):
-    """Start periodic health check for the LLM model."""
+    """Inicia a verificação periódica da saúde do modelo LLM."""
     from PySide6.QtCore import QTimer
 
     from core.llama_cpp import get_llama_manager
+    from core.model_health import ModelHealthMonitor
 
     manager = get_llama_manager()
 
-    def check_health():
-        if not manager.is_healthy():
-            logger.warning("Model unhealthy, attempting recovery")
-            try:
-                manager.stop()
-                if not manager.start(
-                    model_id=model_id,
-                    n_gpu_layers=settings.model.n_gpu_layers,
-                    n_ctx=settings.model.num_ctx,
-                    n_batch=settings.model.n_batch,
-                    n_threads=settings.model.n_threads,
-                ):
-                    logger.error("Failed to recover model")
-            except Exception as e:
-                logger.exception("Model recovery failed: %s", e)
-
+    monitor = ModelHealthMonitor(manager, settings)
     timer = QTimer(app)
-    timer.timeout.connect(check_health)
+    timer.timeout.connect(monitor.tick)
     timer.start(300000)
+    timer.monitor = monitor
+    app.aboutToQuit.connect(monitor.close)
     return timer
 
 
 def run_self_test() -> int:
-    """Validate the frozen runtime without starting the model or opening the UI."""
+    """Valida o modo congelado sem iniciar o modelo nem abrir a interface."""
     required_modules = (
         "ai.engine",
         "ai.react",
@@ -217,11 +195,13 @@ def run_self_test() -> int:
 
 
 def main():
-    from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
 
-    from core.app_context import CelsiusAppContext
     from core.settings import get_settings
+    from ui.startup_status import StartupStatus
     from ui.window import ModernChatWindow
+    from workers.startup_worker import StartupController
 
     _print_banner()
 
@@ -230,81 +210,73 @@ def main():
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    startup_progress = QProgressDialog(
-        "Inicializando o Celsius...",
-        None,
-        0,
-        0,
-    )
-    startup_progress.setWindowTitle("Celsius Project AI")
-    startup_progress.setCancelButton(None)
-    startup_progress.setMinimumDuration(0)
-    startup_progress.setAutoClose(False)
-    startup_progress.setAutoReset(False)
-    startup_progress.show()
-    app.processEvents()
+    window = ModernChatWindow(start_services=False)
+    startup_status = StartupStatus(window)
+    window.statusBar().addWidget(startup_status, 1)
+    startup = StartupController(settings, parent=app)
+    startup_status.cancel_requested.connect(startup.cancel)
+    startup_status.retry_requested.connect(startup.start)
+    startup.status.connect(startup_status.label.setText)
+    dialogs = []
+    health_timer = None
 
-    def update_startup_status(message: str) -> None:
-        startup_progress.setLabelText(message)
-        app.processEvents()
-
-    update_startup_status("Preparando os componentes locais...")
-
-    def _ask_model_download(model) -> bool:
+    def _ask_model_download(model):
         size_text = f" aproximadamente {model.size_gb:.1f} GB" if model else ""
-        answer = QMessageBox.question(
-            None,
-            "Baixar modelo local",
+        dialog = QMessageBox(window)
+        dialog.setWindowTitle("Baixar modelo local")
+        dialog.setText(
             "O modelo de inteligencia artificial ainda nao esta instalado.\n\n"
             f"O Celsius precisa baixar{size_text} pela internet "
             "(o suporte visual pode exigir um arquivo adicional). "
             "O download sera salvo somente neste computador.\n\n"
-            "Deseja iniciar agora?",
-            QMessageBox.Yes | QMessageBox.No,
+            "Deseja iniciar agora?"
         )
-        return answer == QMessageBox.Yes
+        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        dialog.setDefaultButton(QMessageBox.No)
+        dialogs.append(dialog)
+        dialog.finished.connect(lambda answer: startup.confirm_download(answer == QMessageBox.Yes))
+        dialog.open()
 
-    context = CelsiusAppContext(
-        settings=settings,
-        status=update_startup_status,
-        confirm_download=lambda _settings, model: _ask_model_download(model),
-    )
-    if not context.start():
-        startup_progress.close()
-        QMessageBox.critical(
-            None,
-            "Celsius nao pode iniciar",
-            context.failure_message or "Erro desconhecido ao iniciar o Celsius.",
-        )
-        return 1
+    def state_changed(state, message):
+        nonlocal health_timer
+        window._startup_state = state
+        startup_status.set_state(state, message)
+        if state != "preparing":
+            for dialog in dialogs:
+                dialog.reject()
+            dialogs.clear()
+        if state == "ready":
+            from core.mobile_access import get_mobile_runtime
 
-    update_startup_status("Abrindo a interface...")
-    window = ModernChatWindow()
+            runtime = get_mobile_runtime()
+            window._mobile_server = runtime.server
+            runtime.set_sink(window)
+            if health_timer is None:
+                health_timer = _start_health_check(app, settings.model.llm_model, settings)
+
+    startup.download_requested.connect(_ask_model_download, Qt.ConnectionType.QueuedConnection)
+    startup.state_changed.connect(state_changed, Qt.ConnectionType.QueuedConnection)
+    window.closing.connect(startup.close)
+    app.aboutToQuit.connect(startup.close)
     window.show()
-    startup_progress.close()
-    app.processEvents()
-
-    warmup_thread = threading.Thread(
-        target=_warm_background_services,
-        name="background-warmup",
-        daemon=True,
-    )
-    warmup_thread.start()
-
-    def _safe_shutdown():
-        context.shutdown()
-
-    app.aboutToQuit.connect(_safe_shutdown)
-
-    _start_health_check(app, settings.model.llm_model, settings)
+    # O event loop desenha a janela antes de começar qualquer carga nativa.
+    QTimer.singleShot(0, startup.start)
 
     signal.signal(signal.SIGINT, lambda *_: app.quit())
 
     result = app.exec()
+    startup.close()
+    startup.wait(timeout=1)
 
     for thread in threading.enumerate():
-        if thread is not threading.main_thread() and thread.is_alive():
+        if thread is threading.main_thread() or not thread.is_alive():
+            continue
+        # Threads criadas por libs nativas podem aparecer como "dummy threads";
+        # join() nelas levanta RuntimeError e derrubava o encerramento.
+        try:
             thread.join(timeout=1.0)
+        except RuntimeError:
+            continue
 
     return result
 

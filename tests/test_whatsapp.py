@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from core.chat_service import ChatBusyError, ChatCoordinator
 from core.settings import Settings
+from core.resource_access import bind_principal, principal_for_user
 from core.users import UserRole, UserService
 from core.web_api import EventHub, create_app
 from core.whatsapp import (
@@ -66,7 +67,8 @@ def service(tmp_path):
 
     instance._rpc = rpc
     instance.test_calls = calls
-    yield instance
+    with bind_principal(principal_for_user(user)):
+        yield instance
     instance.shutdown()
     instance.db.close()
 
@@ -162,7 +164,11 @@ def test_generated_documents_are_sent_from_registered_outputs(service, tmp_path)
 
 
 def test_contact_send_requires_single_use_confirmation(service):
-    row = ("msg1", SELF, "mande mensagem para João: relatório pronto")
+    row = (
+        "msg1",
+        SELF,
+        "acesse CANAIS E NOTIFICAÇÕES e mande mensagem para João: relatório pronto",
+    )
     receive(service, row[2])
     assert service._control(row)
     assert not any(payload.get("jid", "").startswith("551488") for _, payload in service.test_calls)
@@ -376,7 +382,7 @@ def test_greeting_does_not_reset_task_lane_and_approval_stays_in_same_conversati
     ("message", "expected_mode"),
     [
         ("Olá celsius, tudo bem?", "assistente"),
-        ("Liste meu estoque", "estoque"),
+        ("Acesse estoque e liste meu estoque", "estoque"),
     ],
 )
 def test_whatsapp_uses_real_coordinator_and_task_gate(service, message, expected_mode):
@@ -405,9 +411,10 @@ def test_whatsapp_uses_real_coordinator_and_task_gate(service, message, expected
     try:
         receive(service, message)
         service._tick()
+        job_id = service.db.execute("SELECT job_id FROM inbox WHERE id='msg1'").fetchone()[0]
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            job = coordinator.get_job(service._active["job_id"])
+            job = coordinator.get_job(job_id)
             if job["status"] in {"completed", "failed", "cancelled"}:
                 break
             time.sleep(0.01)

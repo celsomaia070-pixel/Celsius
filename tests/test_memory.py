@@ -103,6 +103,52 @@ class TestMemoryService:
             "Memoria da interface web",
         ]
 
+    def test_multiple_instances_refresh_with_unchanged_file_metadata(
+        self, temp_settings, monkeypatch
+    ):
+        from pathlib import Path
+
+        from core.sqlite_store import connect
+
+        desktop = MemoryService(temp_settings)
+        desktop.add("Memoria da janela desktop")
+        web = MemoryService(temp_settings)
+        original_stat = Path.stat
+        frozen = {}
+        for path in (desktop._db_path, Path(f"{desktop._db_path}-wal")):
+            try:
+                frozen[path] = original_stat(path)
+            except FileNotFoundError:
+                frozen[path] = None
+
+        def unchanged_stat(path, *args, **kwargs):
+            if path in frozen:
+                if frozen[path] is None:
+                    raise FileNotFoundError(path)
+                return frozen[path]
+            return original_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", unchanged_stat)
+        web.add("Memoria da interface web")
+        with connect(desktop._db_path) as conn:
+            assert conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0] == 2
+        assert [item["texto"] for item in desktop.get_all()] == [
+            "Memoria da janela desktop",
+            "Memoria da interface web",
+        ]
+        with connect(desktop._db_path) as conn:
+            conn.execute(
+                "UPDATE memories SET texto = ? WHERE texto = ?",
+                ("Memoria desktop atualizada", "Memoria da janela desktop"),
+            )
+        assert desktop.get_all_texts() == [
+            "Memoria desktop atualizada",
+            "Memoria da interface web",
+        ]
+        with connect(desktop._db_path) as conn:
+            conn.execute("DELETE FROM memories WHERE texto = ?", ("Memoria da interface web",))
+        assert desktop.get_all_texts() == ["Memoria desktop atualizada"]
+
     def test_thread_safety(self, memory_service):
         import threading
         import time

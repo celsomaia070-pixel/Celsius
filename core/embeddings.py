@@ -5,10 +5,11 @@ Keep user-facing aliases stable while loading the real provider model ids.
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from typing import Any
 
-from core.operation_control import cancellable_lock, check_control
+from core.operation_control import OperationTimeoutError, cancellable_lock, check_control
 
 EMBEDDING_MODEL_ALIASES = {
     "qwen3-embedding-0.6b": "Qwen/Qwen3-Embedding-0.6B",
@@ -16,6 +17,53 @@ EMBEDDING_MODEL_ALIASES = {
 }
 _MODEL_CACHE: dict[str, Any] = {}
 _MODEL_CACHE_LOCK = threading.RLock()
+
+
+def encode_static_descriptions(model: Any, texts: list[str]):
+    """Bound CPU padding/work per batch without changing shared model settings."""
+    check_control()
+    device = getattr(model, "device", None)
+    if str(device) == "cpu":
+        vectors = []
+        for start in range(0, len(texts), 4):
+            check_control()
+            with cancellable_lock(_MODEL_CACHE_LOCK):
+                vectors.extend(
+                    model.encode(texts[start : start + 4], batch_size=4, show_progress_bar=False)
+                )
+    else:
+        with cancellable_lock(_MODEL_CACHE_LOCK):
+            vectors = model.encode(texts)
+    check_control()
+    return vectors
+
+
+def encode_retrieval_query(model: Any, text: str):
+    """Instruction-aware retrieval uses query prompts, never on indexed descriptions."""
+    check_control()
+    prompts = getattr(model, "prompts", None)
+    options = {"prompt_name": "query"} if isinstance(prompts, dict) and "query" in prompts else {}
+    prompt = prompts.get("query", "") if isinstance(prompts, dict) else ""
+    if isinstance(prompt, str) and prompt.startswith("Instruct:"):
+        prompt = (
+            "Instruct: Given a user request, retrieve descriptions of tools or agents "
+            "that can carry out the requested action.\nQuery: "
+        )
+        options = {"prompt": prompt}
+    from core.turn_metrics import current_metrics
+
+    metrics = current_metrics()
+    cache = getattr(metrics, "_retrieval_queries", {}) if metrics is not None else {}
+    key = (id(model), hashlib.sha256((str(prompt) + "\0" + text).encode("utf-8")).digest())
+    if key in cache:
+        return cache[key]
+    with cancellable_lock(_MODEL_CACHE_LOCK):
+        vector = model.encode([text], **options)[0]
+    check_control()
+    if metrics is not None:
+        cache[key] = vector
+        metrics._retrieval_queries = cache
+    return vector
 
 
 def resolve_embedding_model_name(model_name: str) -> str:
@@ -57,5 +105,7 @@ def try_get_sentence_transformer(model_name: str) -> Any | None:
     """
     try:
         return create_sentence_transformer(model_name)
+    except OperationTimeoutError:
+        raise
     except Exception:
         return None

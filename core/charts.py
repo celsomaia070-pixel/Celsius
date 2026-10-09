@@ -1,4 +1,4 @@
-"""Deterministic local rendering for business charts and KPI indicators."""
+"""Desenho local e fixo para gráficos de negócio e sinais de meta."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ DEFAULT_COLORS = (
 
 
 class ChartError(ValueError):
-    """Raised when a chart specification cannot be rendered safely."""
+    """Erro quando a descrição do gráfico não pode ser desenhada com segurança."""
 
 
 def _number(value: Any) -> float:
@@ -98,7 +98,7 @@ def render_business_chart(
     unit: str = "",
     subtitle: str = "",
 ) -> Path:
-    """Render a chart locally and return its PNG path."""
+    """Desenha um gráfico local e devolve o caminho do PNG."""
     import matplotlib
 
     matplotlib.use("Agg")

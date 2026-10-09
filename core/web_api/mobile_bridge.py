@@ -8,8 +8,11 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
+from dataclasses import replace
 
+from core.chat_attachments import AttachmentError, StoredAttachment
 from core.chat_service import ChatBusyError, ChatCoordinator
+from core.file_security import validate_managed_path
 
 WAKE_ACKNOWLEDGEMENTS = (
     "Pode falar",
@@ -89,14 +92,39 @@ class MobileChatBridge:
         whisper_model: str,
         transcriber: Callable | None = None,
         wake_controller: WakeWordController | None = None,
+        local_access_allowed: Callable[[], bool] | None = None,
     ):
         self.chat_coordinator = chat_coordinator
         self.whisper_model = whisper_model
         self.transcriber = transcriber or self._transcribe
         self.wake_controller = wake_controller or WakeWordController()
+        self.local_access_allowed = local_access_allowed or (lambda: True)
         self._conversation_id = ""
         self._job_ids: set[str] = set()
+        self._delivered_ids: dict[str, None] = {}
         self._lock = threading.Lock()
+        from core.resource_access import LOCAL
+
+        self.principal = LOCAL
+        self.principal_resolver = None
+
+    def bind_owner(self, principal, resolver=None) -> None:
+        with self._lock:
+            if self.principal.id != principal.id and (
+                self.principal.id != "local" or self._conversation_id or self._job_ids
+            ):
+                raise PermissionError("O celular já está vinculado a outra conta nesta sessão.")
+            self.principal = principal
+            self.principal_resolver = resolver
+
+    def _require_account(self) -> None:
+        from core.resource_access import bind_principal, current_principal
+
+        with bind_principal(self.principal, self.principal_resolver):
+            if self.principal.id == "local" and not self.local_access_allowed():
+                raise PermissionError("Refaça o pareamento do celular com uma conta autenticada.")
+            if current_principal().role == "viewer":
+                raise PermissionError("Esta conta permite apenas consultas pela interface web.")
 
     @staticmethod
     def _transcribe(audio: bytes, *, model_name: str) -> str:
@@ -111,12 +139,69 @@ class MobileChatBridge:
         with self._lock:
             return bool(job_id and job_id in self._job_ids)
 
+    def _register_job(self, job_id: str, conversation_id: str) -> None:
+        with self._lock:
+            self._conversation_id = conversation_id
+            self._job_ids.add(job_id)
+
     def finish_job(self, job_id: str) -> None:
         with self._lock:
             self._job_ids.discard(job_id)
 
+    def remember_outputs(self, job_id: str, attachments: list) -> list[dict]:
+        """Entrega somente saídas registradas de um turno pertencente ao celular."""
+        from core.resource_access import bind_principal
+
+        self._require_account()
+        if not self.owns_job(job_id) or not isinstance(attachments, list):
+            return []
+        delivered = []
+        with bind_principal(self.principal, self.principal_resolver):
+            for item in attachments[:10]:
+                if not isinstance(item, dict):
+                    continue
+                attachment_id = item.get("id")
+                if not isinstance(attachment_id, str):
+                    continue
+                try:
+                    stored = self.chat_coordinator.outputs.get(attachment_id)
+                    self._validate_output(stored)
+                except (AttachmentError, OSError, PermissionError):
+                    continue
+                delivered.append(stored.public_dict())
+        with self._lock:
+            for item in delivered:
+                self._delivered_ids[item["id"]] = None
+            # Limita a sessão sem liberar o restante dos arquivos da conta.
+            while len(self._delivered_ids) > 100:
+                self._delivered_ids.pop(next(iter(self._delivered_ids)))
+        return delivered
+
+    def _validate_output(self, stored: StoredAttachment) -> StoredAttachment:
+        store = self.chat_coordinator.outputs
+        path = validate_managed_path(stored.path, data_root=store.root)
+        if (
+            not path.is_file()
+            or path.suffix.lower() not in store.allowed_extensions
+            or path.stat().st_size > store.max_bytes
+        ):
+            raise AttachmentError("Arquivo não disponível.")
+        return replace(stored, path=path, size=path.stat().st_size)
+
+    def download_output(self, attachment_id: str) -> StoredAttachment:
+        from core.resource_access import bind_principal
+
+        self._require_account()
+        with self._lock:
+            if attachment_id not in self._delivered_ids:
+                raise AttachmentError("Arquivo não disponível.")
+        # O pareamento não conserva privilégios de uma conta desativada.
+        with bind_principal(self.principal, self.principal_resolver):
+            return self._validate_output(self.chat_coordinator.outputs.get(attachment_id))
+
     def handle_voice(self, audio: bytes, _mime_type: str) -> dict:
         try:
+            self._require_account()
             transcript = self.transcriber(audio, model_name=self.whisper_model).strip()
         except Exception as exc:
             return {
@@ -137,17 +222,19 @@ class MobileChatBridge:
         return payload
 
     def _submit(self, message: str) -> dict:
+        from core.resource_access import bind_principal
+
         try:
+            self._require_account()
             with self._lock:
                 conversation_id = self._conversation_id
-            job = self.chat_coordinator.submit(
-                message=message,
-                conversation_id=conversation_id,
-                source="mobile",
-            )
-            with self._lock:
-                self._conversation_id = str(job["conversation_id"])
-                self._job_ids.add(str(job["id"]))
+            with bind_principal(self.principal, self.principal_resolver):
+                job = self.chat_coordinator.submit(
+                    message=message,
+                    conversation_id=conversation_id,
+                    source="mobile",
+                    on_job_created=self._register_job,
+                )
             return {
                 "ok": True,
                 "message": "Comando enviado ao Celsius.",
@@ -157,5 +244,5 @@ class MobileChatBridge:
             }
         except ChatBusyError as exc:
             return {"ok": False, "message": str(exc), "command_submitted": False}
-        except (LookupError, RuntimeError, ValueError) as exc:
+        except (LookupError, RuntimeError, ValueError, PermissionError) as exc:
             return {"ok": False, "message": str(exc), "command_submitted": False}

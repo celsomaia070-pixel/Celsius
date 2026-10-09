@@ -72,6 +72,7 @@ class ToolPolicy:
     #: Optional callable-ish check name; kept declarative so the table stays
     #: serializable and trivially testable.
     requires_confirmation: bool | None = None
+    semantic_guard: bool = True
 
     def resolve(self, arguments: Mapping[str, Any]) -> bool:
         if self.requires_confirmation is not None:
@@ -92,7 +93,11 @@ _POLICIES: dict[str, ToolPolicy] = {
     "informacoes_sistema": ToolPolicy(Risk.READ, "Informacoes do sistema, apenas leitura."),
     "itens_estoque_baixo": ToolPolicy(Risk.READ, "Consulta de itens abaixo do minimo."),
     "ler_arquivo": ToolPolicy(Risk.READ, "Leitura de arquivo do disco."),
-    "listar_agenda": ToolPolicy(Risk.READ, "Consulta da agenda local."),
+    "listar_agenda": ToolPolicy(
+        Risk.READ,
+        "Consulta da agenda local, sem efeitos externos ou alterações.",
+        semantic_guard=False,
+    ),
     "listar_arquivos": ToolPolicy(Risk.READ, "Listagem de diretorios, apenas leitura."),
     "listar_clientes": ToolPolicy(Risk.READ, "Consulta de clientes cadastrados."),
     "listar_documentos_rag": ToolPolicy(Risk.READ, "Consulta de documentos indexados."),

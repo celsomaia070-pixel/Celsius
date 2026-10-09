@@ -1,6 +1,6 @@
-"""Core module — lazy imports to avoid circular dependencies."""
+"""Módulo central — importações preguiçosas para evitar dependências circulares."""
 
-# Backwards compatibility — these re-export the original config values
+# Compatibilidade com versões antigas — reexporta os valores originais de config
 from core.agenda import AgendaService, get_agenda_service, reset_agenda_service
 from core.config import (
     ARQUIVO_AUDIO_TEMP,

@@ -9,7 +9,7 @@ class SecurityError(Exception):
 
 
 def truncar_texto(texto: str, limite: int | None = None) -> str:
-    """Truncate text at the document limit with a consistent marker."""
+    """Corta o texto no limite do documento com um aviso padrão."""
     if limite is None:
         limite = get_settings().doc_text_limit
     if len(texto) > limite:

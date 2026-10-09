@@ -1,4 +1,4 @@
-"""Durable checkpoints for local agent tasks, separate from conversation memory."""
+"""Pontos de retomada fixos para tarefas locais do agente, fora da memória de conversa."""
 
 from __future__ import annotations
 
@@ -11,19 +11,19 @@ from typing import Any
 from core.agent_modes import DEFAULT_MODE_ID, get_mode, is_valid_mode
 from core.sqlite_store import connect
 
-# ── Task lifecycle ──────────────────────────────────────────
+# ── Ciclo de vida da tarefa ──────────────────────────────────────────
 #
-# One vocabulary, used by the store, the runtime, the API and the UI, so a task
-# cannot be "running" in one surface and "paused" in another.
+# Um vocabulário só, usado pelo banco, pelo executor, pela API e pela tela,
+# para que a tarefa não fique "running" num lugar e "paused" em outro.
 #
-#   created             -> accepted, nothing executed yet
-#   planning            -> building the step list
-#   waiting_confirmation-> a step needs an explicit human decision
-#   running             -> at least one tool call is in flight
-#   paused              -> stopped on purpose (user, budget or ambiguity)
-#   cancelled           -> the user called it off; never resumed
-#   failed              -> an error the user has to resolve
-#   completed           -> finished with a result
+#   created             -> aceita, nada executado ainda
+#   planning            -> montando a lista de passos
+#   waiting_confirmation-> um passo precisa de decisão explícita do humano
+#   running             -> ao menos uma chamada de ferramenta em andamento
+#   paused              -> parada de propósito (usuário, verba ou dúvida)
+#   cancelled           -> o usuário mandou parar; nunca retoma
+#   failed              -> um erro que o usuário precisa resolver
+#   completed           -> terminou com resultado
 
 TASK_STATES: tuple[str, ...] = (
     "created",
@@ -36,15 +36,15 @@ TASK_STATES: tuple[str, ...] = (
     "completed",
 )
 
-#: States from which no further work happens.
+#: Estados em que nenhum trabalho mais acontece.
 TERMINAL_STATES: frozenset[str] = frozenset({"cancelled", "failed", "completed"})
 
-#: States a user may resume from. ``failed`` is deliberately absent: a task that
-#: hit a budget or an unrecoverable error stays final until the user starts a new
-#: one, so a spent budget can never be replayed by a stray RETOMAR.
+#: Estados de onde o usuário pode retomar. ``failed`` fica de fora de
+#: propósito: tarefa que estourou verba ou erro sem volta fica final até o
+#: usuário criar outra, para que verba gasta nunca volte por um RETOMAR solto.
 RESUMABLE_STATES: frozenset[str] = frozenset({"paused", "waiting_confirmation", "cancelled"})
 
-#: Legacy statuses still present in checkpoints written by older builds.
+#: Estados antigos ainda presentes em pontos salvos por versões antigas.
 _LEGACY_STATES: dict[str, str] = {
     "awaiting_approval": "waiting_confirmation",
     "needs_review": "paused",
@@ -60,7 +60,7 @@ _LEGACY_STATES: dict[str, str] = {
 
 
 def normalize_state(state: str) -> str:
-    """Map any historical/legacy status onto the current vocabulary."""
+    """Leva qualquer estado antigo para o vocabulário atual."""
     key = str(state or "").strip().lower()
     if key in TASK_STATES:
         return key
@@ -93,6 +93,9 @@ class AgentTaskStore:
             )
 
     def set_mode(self, scope: str, mode: str) -> str:
+        from core.resource_access import require_scope
+
+        require_scope(scope)
         if not scope:
             raise ValueError("Uma conversa e obrigatoria.")
         resolved = get_mode(mode if is_valid_mode(mode) else DEFAULT_MODE_ID).id
@@ -105,6 +108,9 @@ class AgentTaskStore:
         return resolved
 
     def get_stored_mode(self, scope: str) -> str | None:
+        from core.resource_access import require_scope
+
+        require_scope(scope)
         with connect(self.path) as db:
             row = db.execute(
                 "SELECT mode FROM agent_preferences WHERE scope=?", (scope,)
@@ -115,6 +121,9 @@ class AgentTaskStore:
         return self.get_stored_mode(scope) or DEFAULT_MODE_ID
 
     def create(self, scope: str, prompt: dict[str, Any], *, mode: str = "") -> dict[str, Any]:
+        from core.resource_access import require_scope
+
+        require_scope(scope)
         if not scope:
             raise ValueError("Uma tarefa precisa estar vinculada a uma conversa.")
         resolved_mode = mode if is_valid_mode(mode) else get_mode(mode or DEFAULT_MODE_ID).id
@@ -147,15 +156,32 @@ class AgentTaskStore:
         return task
 
     def save(self, task: dict[str, Any]) -> None:
+        from core.resource_access import require_scope
+
+        require_scope(task["scope"])
         task["status"] = normalize_state(task.get("status", "paused"))
         task["updated"] = time.time()
         with connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute(
+                "SELECT checkpoint FROM agent_tasks WHERE id=? AND scope=?",
+                (task["id"], task["scope"]),
+            ).fetchone()
+            if existing:
+                previous = json.loads(existing["checkpoint"])
+                if previous.get("authorization_closed") and previous["status"] == "cancelled":
+                    task["status"] = "cancelled"
+                    task["authorization_closed"] = True
+                    task["error"] = previous.get("error", "Tarefa cancelada.")
             db.execute(
                 "UPDATE agent_tasks SET updated=?, checkpoint=? WHERE id=? AND scope=?",
                 (task["updated"], json.dumps(task, ensure_ascii=False), task["id"], task["scope"]),
             )
 
     def get(self, task_id: str, scope: str) -> dict[str, Any] | None:
+        from core.resource_access import require_scope
+
+        require_scope(scope)
         with connect(self.path) as db:
             row = db.execute(
                 "SELECT checkpoint FROM agent_tasks WHERE id=? AND scope=?",
@@ -164,12 +190,15 @@ class AgentTaskStore:
         if not row:
             return None
         task = json.loads(row[0])
-        # Reading is also a migration point: legacy statuses are normalized on
-        # load so no caller has to deal with two vocabularies.
+        # Ler também é ponto de migração: estados antigos são ajustados na
+        # leitura para nenhum chamador lidar com dois vocabulários.
         task["status"] = normalize_state(task.get("status", "paused"))
         return task
 
     def list(self, scope: str, limit: int = 50) -> list[dict[str, Any]]:
+        from core.resource_access import require_scope
+
+        require_scope(scope)
         with connect(self.path) as db:
             rows = db.execute(
                 "SELECT checkpoint FROM agent_tasks WHERE scope=? ORDER BY updated DESC LIMIT ?",
@@ -183,7 +212,10 @@ class AgentTaskStore:
         return tasks
 
     def find_approval(self, code: str, scope: str) -> dict[str, Any] | None:
-        # Do not limit this lookup to the last page of tasks.
+        from core.resource_access import require_scope
+
+        require_scope(scope)
+        # Não limita esta busca à última página de tarefas.
         with connect(self.path) as db:
             rows = db.execute(
                 "SELECT checkpoint FROM agent_tasks WHERE scope=?", (scope,)

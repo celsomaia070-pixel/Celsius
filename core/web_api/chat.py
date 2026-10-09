@@ -7,7 +7,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from core.chat_attachments import AttachmentError
@@ -24,6 +24,29 @@ class ChatMessageRequest(BaseModel):
     agent_mode: str = ""
     work_agents: list[str] = Field(default_factory=list)
     work_mode: bool = False
+    access_modules: list[str] = Field(default_factory=list, max_length=12)
+
+    @field_validator("access_modules")
+    @classmethod
+    def validate_access_modules(cls, values: list[str]) -> list[str]:
+        from core.module_access import MODULE_ACCESS_NAMES
+
+        if any(value not in MODULE_ACCESS_NAMES for value in values):
+            raise ValueError("Módulo de acesso não reconhecido.")
+        return list(dict.fromkeys(values))
+
+
+@router.get("/access-modules")
+async def access_modules(request: Request) -> dict:
+    from core.module_access_context import access_policy_enabled, module_access_choices
+
+    settings = request.app.state.settings
+    active = access_policy_enabled(settings)
+    return {
+        "ok": True,
+        "enabled": active,
+        "items": module_access_choices(settings) if active else [],
+    }
 
 
 @router.get("/conversations")
@@ -93,6 +116,12 @@ async def download_attachment(attachment_id: str, request: Request) -> FileRespo
 
 @router.post("/messages", status_code=status.HTTP_202_ACCEPTED)
 async def send_message(payload: ChatMessageRequest, request: Request) -> dict:
+    user = getattr(request.state, "current_user", None)
+    if payload.access_modules:
+        raise HTTPException(
+            status_code=400,
+            detail="Libere os dados na mensagem: acesse seguido do nome do módulo e do pedido.",
+        )
     try:
         job = await run_in_threadpool(
             request.app.state.chat_coordinator.submit,
@@ -103,6 +132,7 @@ async def send_message(payload: ChatMessageRequest, request: Request) -> dict:
             agent_mode=payload.agent_mode,
             work_agents=payload.work_agents,
             work_mode=payload.work_mode,
+            access_identity=str(getattr(user, "id", "") or ""),
         )
     except ChatBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

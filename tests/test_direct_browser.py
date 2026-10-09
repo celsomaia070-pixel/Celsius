@@ -179,13 +179,20 @@ def test_rejecting_open_does_not_execute_or_resume(browser_chat, monkeypatch):
     assert store.get(task["id"], initial["conversation_id"])["status"] == "cancelled"
 
 
-def test_cancel_after_browser_effect_saves_progress_without_replaying(browser_chat, monkeypatch):
+@pytest.mark.parametrize("explicit_access", [False, True])
+def test_cancel_after_browser_effect_saves_progress_without_replaying(
+    browser_chat, monkeypatch, explicit_access
+):
     import threading
     import webbrowser
 
     import ai.engine as engine
+    import core.settings as config
 
     coordinator, store = browser_chat
+    settings = coordinator.settings
+    settings.agent.explicit_module_access = explicit_access
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
     opened = []
     cancelled = threading.Event()
 

@@ -11,9 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from core.conversations import _generate_id, _now_iso, _tokenize
+from core.file_security import validate_managed_path
 from core.json_persistence import atomic_write_json, read_json
+from core.resource_access import current_principal
 
 logger = logging.getLogger(__name__)
+
+
+def _require_owner(user_id: str) -> None:
+    principal = current_principal()
+    if not principal.system and principal.id != "local" and user_id != principal.id:
+        raise PermissionError("Histórico não pertence a esta conta.")
 
 
 class ConversationHistoryService:
@@ -29,10 +37,12 @@ class ConversationHistoryService:
         self._sharing_dir.mkdir(parents=True, exist_ok=True)
 
     def _conv_file(self, conversation_id: str) -> Path:
-        return self._dir / f"{conversation_id}.json"
+        return validate_managed_path(self._dir / f"{conversation_id}.json", data_root=self._dir)
 
     def _share_file(self, share_id: str) -> Path:
-        return self._sharing_dir / f"{share_id}.json"
+        return validate_managed_path(
+            self._sharing_dir / f"{share_id}.json", data_root=self._sharing_dir
+        )
 
     def create_conversation(
         self,
@@ -40,6 +50,7 @@ class ConversationHistoryService:
         title: str = "Nova conversa",
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        _require_owner(user_id)
         conv_id = _generate_id()
         now = _now_iso()
         conv: dict[str, Any] = {
@@ -65,6 +76,10 @@ class ConversationHistoryService:
         if data is None:
             return None
         if user_id and data.get("user_id") != user_id:
+            return None
+        try:
+            _require_owner(data.get("user_id", "local"))
+        except PermissionError:
             return None
         return deepcopy(data)
 
@@ -138,6 +153,7 @@ class ConversationHistoryService:
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
+        _require_owner(user_id)
         results: list[dict[str, Any]] = []
         for path in self._dir.glob("*.json"):
             try:
@@ -171,6 +187,7 @@ class ConversationHistoryService:
         tag: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
+        _require_owner(user_id)
         query_tokens = _tokenize(query)
         results: list[dict[str, Any]] = []
         for path in self._dir.glob("*.json"):
@@ -219,6 +236,7 @@ class ConversationHistoryService:
         return results[:limit]
 
     def get_statistics(self, user_id: str) -> dict[str, Any]:
+        _require_owner(user_id)
         total_conversations = 0
         total_messages = 0
         total_words = 0
@@ -320,6 +338,7 @@ class ConversationHistoryService:
         data = read_json(path, None)
         if data is None:
             return False
+        _require_owner(data.get("owner_id", "local"))
         data["is_active"] = False
         atomic_write_json(path, data)
         return True

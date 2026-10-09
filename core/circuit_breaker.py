@@ -1,11 +1,11 @@
-"""Circuit Breaker implementation for external service calls.
+"""Disjuntor para chamadas a serviços externos.
 
-States:
-- CLOSED: normal operation, requests pass through
-- OPEN: failures exceeded threshold, requests are rejected immediately
-- HALF_OPEN: cooldown expired, allowing a probe request
+Estados:
+- FECHADO: operação normal, pedidos passam
+- ABERTO: falhas passaram do limite, pedidos são recusados na hora
+- MEIO ABERTO: tempo de espera passou, liberando um pedido de teste
 
-Usage:
+Uso:
     @circuit_breaker(failure_threshold=5, recovery_timeout=60)
     def call_external_service():
         ...
@@ -29,7 +29,7 @@ class CircuitState(Enum):
 
 @dataclass
 class CircuitBreaker:
-    """Thread-safe circuit breaker for protecting external calls."""
+    """Disjuntor com trava para proteger chamadas externas."""
 
     name: str
     failure_threshold: int = 5
@@ -89,7 +89,7 @@ class CircuitBreaker:
             return True
         if state == CircuitState.HALF_OPEN:
             return True
-        # OPEN: reject
+        # ABERTO: recusa
         return False
 
     def reset(self) -> None:
@@ -109,7 +109,7 @@ class CircuitBreaker:
         }
 
 
-# Global registry
+# Registro global
 _breakers: dict[str, CircuitBreaker] = {}
 _registry_lock = threading.Lock()
 
@@ -120,7 +120,7 @@ def get_circuit_breaker(
     recovery_timeout: int = 60,
     expected_exceptions: tuple = (Exception,),
 ) -> CircuitBreaker:
-    """Get or create a named circuit breaker (singleton per name)."""
+    """Pega ou cria um disjuntor com nome (um só por nome)."""
     with _registry_lock:
         if name not in _breakers:
             _breakers[name] = CircuitBreaker(
@@ -137,7 +137,7 @@ def circuit_breaker(
     failure_threshold: int = 5,
     recovery_timeout: int = 60,
 ):
-    """Decorator that wraps a function with circuit breaker protection."""
+    """Enfeite que envolve uma função com proteção de disjuntor."""
 
     def decorator(func):
         cb_name = name or f"{func.__module__}.{func.__qualname__}"
@@ -165,11 +165,11 @@ def circuit_breaker(
 
 
 class CircuitBreakerOpenError(Exception):
-    """Raised when a circuit breaker is in OPEN state."""
+    """Erro quando o disjuntor está no estado ABERTO."""
 
     pass
 
 
 def get_all_breakers() -> list[dict]:
-    """Return status of all registered circuit breakers."""
+    """Devolve o estado de todos os disjuntores registrados."""
     return [cb.get_status() for cb in _breakers.values()]

@@ -178,6 +178,67 @@ class TestEnabledClient:
         assert result.resolved is False
 
 
+def test_default_provider_backs_off_then_recovers_without_caching_decisions(monkeypatch):
+    import core.decisions as decisions
+
+    clock = [100.0]
+    calls = []
+
+    class Response:
+        def read(self):
+            return b'{"answers": {}}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def urlopen(request, **kwargs):
+        calls.append(request)
+        if len(calls) == 1:
+            raise OSError("local server unavailable")
+        return Response()
+
+    monkeypatch.setattr(decisions.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(decisions.urllib.request, "urlopen", urlopen)
+    client = DecisionClient(DecisionLayerSettings(enabled=True))
+    assert client.decide(_request()).provider == "fallback"
+    assert client.decide(_request()).provider == "fallback"
+    assert len(calls) == 1
+    clock[0] += 60.1
+    assert client.decide(_request()).outcome == "ok"
+    assert client.decide(_request()).outcome == "ok"
+    assert len(calls) == 3
+
+
+def test_default_health_probes_real_provider_instead_of_assuming_available(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise OSError("local server unavailable")
+
+    monkeypatch.setattr("urllib.request.urlopen", unavailable)
+    health = DecisionClient(DecisionLayerSettings(enabled=True)).health()
+    assert not health.reachable
+    assert health.error
+
+
+def test_provider_setting_change_does_not_reuse_unavailable_endpoint(monkeypatch):
+    requests = []
+
+    def unavailable(request, **kwargs):
+        requests.append(request.full_url)
+        raise OSError("local server unavailable")
+
+    monkeypatch.setattr("urllib.request.urlopen", unavailable)
+    settings = DecisionLayerSettings(enabled=True)
+    client = DecisionClient(settings)
+    client.decide(_request())
+    client.decide(_request())
+    settings.base_url = "http://127.0.0.1:8010"
+    client.decide(_request())
+    assert requests == ["http://127.0.0.1:8009/v1/systemone", "http://127.0.0.1:8010/v1/systemone"]
+
+
 class TestHttpDecisionProvider:
     def test_unreachable_endpoint_returns_none(self) -> None:
         provider = HttpDecisionProvider("http://127.0.0.1:9", model="kev-latest")
@@ -232,6 +293,159 @@ class TestHttpDecisionProvider:
         assert body["questions"]["alterar_dados"]["type"] == "noul"
         assert answers is not None
         assert answers["alterar_dados"].noul == pytest.approx(0.66)
+
+
+class TestDecisionAvailability:
+    @staticmethod
+    def response(payload):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(payload).encode()
+
+        return Response()
+
+    def test_failure_backoff_survives_long_turns_and_is_bounded(self, monkeypatch):
+        from core import decisions
+
+        clock = [100.0]
+        calls = []
+        monkeypatch.setattr(decisions.time, "monotonic", lambda: clock[0])
+
+        def unavailable(*args, **kwargs):
+            calls.append(clock[0])
+            raise OSError("unavailable")
+
+        monkeypatch.setattr("urllib.request.urlopen", unavailable)
+        provider = HttpDecisionProvider()
+        for delay in (60, 120, 240, 300, 300):
+            count = len(calls)
+            assert provider.decide(_request(), timeout_ms=10) is None
+            assert len(calls) == count + 1
+            clock[0] += delay - 1
+            assert provider.decide(_request(), timeout_ms=10) is None
+            assert len(calls) == count + 1
+            clock[0] += 1
+
+    def test_success_resets_backoff_after_recovery(self, monkeypatch):
+        from core import decisions
+
+        clock = [100.0]
+        monkeypatch.setattr(decisions.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(
+            "urllib.request.urlopen", lambda *a, **k: self.response({"answers": {}})
+        )
+        provider = HttpDecisionProvider()
+        provider._retry_after = 100.0
+        provider._retry_delay = 300.0
+        assert provider.decide(_request(), timeout_ms=10) == {}
+        assert provider._retry_after == provider._retry_delay == 0
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: self.fail())
+        assert provider.decide(_request(), timeout_ms=10) is None
+        assert provider._retry_after == 160.0
+
+    @staticmethod
+    def fail():
+        raise OSError("unavailable")
+
+    @pytest.mark.parametrize("announced", ["kev-latest", "other"])
+    def test_health_only_recovers_when_requested_model_is_available(self, monkeypatch, announced):
+        monkeypatch.setattr(
+            "urllib.request.urlopen",
+            lambda *a, **k: self.response({"models": [{"name": announced}]}),
+        )
+        provider = HttpDecisionProvider()
+        provider._retry_after = float("inf")
+        provider._retry_delay = 300.0
+        assert provider.list_models() == ((announced,), "")
+        assert (provider._retry_after == 0) == (announced == "kev-latest")
+
+    def test_concurrent_decision_falls_back_without_waiting_or_second_request(self, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        entered, release = Event(), Event()
+        calls = []
+
+        def delayed(*args, **kwargs):
+            calls.append(1)
+            entered.set()
+            assert release.wait(5)
+            return self.response({"answers": {}})
+
+        monkeypatch.setattr("urllib.request.urlopen", delayed)
+        provider = HttpDecisionProvider()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            first = executor.submit(provider.decide, _request(), timeout_ms=10)
+            try:
+                assert entered.wait(5)
+                assert provider.decide(_request(), timeout_ms=10) is None
+                assert len(calls) == 1
+            finally:
+                release.set()
+            assert first.result(timeout=5) == {}
+        assert provider.decide(_request(), timeout_ms=10) == {}
+
+    def test_cancelled_decision_never_contacts_server_even_during_backoff(self, monkeypatch):
+        from core.operation_control import OperationCancelled, bind_control
+
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: pytest.fail("HTTP proibido"))
+        provider = HttpDecisionProvider()
+        provider._retry_after = float("inf")
+        with bind_control(lambda: True), pytest.raises(OperationCancelled):
+            provider.decide(_request(), timeout_ms=10)
+        assert provider._request_lock.acquire(blocking=False)
+        provider._request_lock.release()
+
+    @pytest.mark.parametrize("fail", [False, True])
+    def test_cancel_after_http_propagates_and_releases_lock(self, monkeypatch, fail):
+        from core.operation_control import OperationCancelled, bind_control
+
+        cancelled = [False]
+
+        def finish(*args, **kwargs):
+            cancelled[0] = True
+            if fail:
+                raise OSError("unavailable")
+            return self.response({"answers": {}})
+
+        monkeypatch.setattr("urllib.request.urlopen", finish)
+        provider = HttpDecisionProvider()
+        client = DecisionClient(DecisionLayerSettings(enabled=True), provider=provider)
+        with bind_control(lambda: cancelled[0]), pytest.raises(OperationCancelled):
+            client.decide(_request())
+        assert provider._retry_after == 0
+        assert provider._request_lock.acquire(blocking=False)
+        provider._request_lock.release()
+
+    def test_provider_error_does_not_swallow_bound_timeout(self, monkeypatch):
+        from core.operation_control import OperationTimeoutError, bind_control
+
+        expired = [False]
+        monkeypatch.setattr("core.operation_control.monotonic", lambda: 2.0 if expired[0] else 0.0)
+
+        class Provider(DecisionProvider):
+            def decide(self, request, *, timeout_ms):
+                expired[0] = True
+                raise ValueError("provider error")
+
+        client = DecisionClient(DecisionLayerSettings(enabled=True), provider=Provider())
+        with bind_control(None, deadline=1), pytest.raises(OperationTimeoutError):
+            client.decide(_request())
+
+    def test_endpoint_change_discards_old_backoff(self):
+        settings = DecisionLayerSettings(enabled=True)
+        client = DecisionClient(settings)
+        old = client._get_provider()
+        old._retry_after = float("inf")
+        settings.base_url = "http://127.0.0.1:8010"
+        assert client._get_provider() is not old
+        assert client._get_provider()._retry_after == 0
 
 
 class TestNoulGate:

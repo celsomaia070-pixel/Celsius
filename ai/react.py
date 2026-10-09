@@ -1,4 +1,9 @@
-"""ReAct loop using native OpenAI tool calling via llama-cpp-python."""
+"""Ciclo ReAct que alterna raciocínio local, ferramentas e verificação.
+
+O ciclo não deve ser usado para consultas determinísticas já resolvidas pelo
+plano de turno. Quando é necessário, ele limita ferramentas, contexto,
+cancelamento e conclusão verificável antes de devolver a resposta.
+"""
 
 import contextlib
 import gc
@@ -25,8 +30,19 @@ from ai.tools import (
 )
 from core.agent_modes import READ_CORE, READ_INVENTORY, filter_tools, get_mode
 from core.decisions import evaluate_tool_call, get_decision_client
-from core.message_intent import classify_intent, is_local_memory_read
 from core.model_router import apply_model_tool_policy, get_multi_model_manager
+from core.module_access_context import (
+    classify_access_intent as classify_intent,
+)
+from core.module_access_context import (
+    current_access,
+    guard_react_ingress,
+    module_context_allowed,
+)
+from core.module_access_context import (
+    is_access_memory_read as is_local_memory_read,
+)
+from core.module_tool_access import tool_available
 from core.operation_control import check_control
 from core.settings import get_settings
 from core.telemetry import trace_span
@@ -217,6 +233,43 @@ def _strip_visible_tool_calls(text: str) -> str:
     return re.sub(r"(?is)<tool_call\s*>.*?</tool_call\s*>", "", str(text or "")).strip()
 
 
+def _verified_model_prose(text: str, steps: list) -> str:
+    """Model prose cannot issue approvals; genuine requests exit through the tool guard."""
+    match = re.search(r"\bAUTORIZAR\s+([A-Z0-9]{6,12})\b", text, re.I)
+    access = current_access()
+    already_granted = bool(access and not access.denial and access.grant.modules)
+    repeated_access_request = already_granted and re.search(
+        r"\b(?:envie|escreva|digite|diga|confirme|responda)\b.{0,100}\b(?:autorizar|acesse)\b"
+        r"|\b(?:preciso|necessito|aguardo|e necessario|voce precisa)\b.{0,100}"
+        r"\b(?:autorizacao|permissao|confirmacao)\b.{0,100}"
+        r"\b(?:acessar|consultar|ler|acesso|consulta|leitura)\b",
+        _normalized_text(text),
+        re.S,
+    )
+    if not match and not repeated_access_request:
+        return text
+    from core.module_tool_access import is_authorized_local_consultation
+
+    observations = []
+    for step in steps:
+        if (
+            step.tipo == "observacao"
+            and step.resultado
+            and is_authorized_local_consultation(step.ferramenta, {})
+            and not step.resultado.startswith(("Erro", "Sem permissão"))
+        ):
+            observations.append(step.resultado)
+    if observations:
+        return "\n\n".join(dict.fromkeys(observations))
+    for step in reversed(steps):
+        if step.tipo == "observacao" and step.ferramenta == "listar_agenda" and step.resultado:
+            return step.resultado
+    return (
+        "O modelo sugeriu uma confirmação que não corresponde a uma ação pendente verificada. "
+        "Essa instrução foi descartada. Nenhuma ação foi autorizada por esta resposta."
+    )
+
+
 def _weather_evidence_for_task(task: dict[str, Any], question: str) -> str:
     """Use the meteorological source verbatim instead of model-invented forecasts."""
     normalized = _normalized_text(question)
@@ -292,6 +345,12 @@ def _try_direct_business_report(question: str) -> str | None:
     # unrelated stock/CRM report.
     if _is_pedagogical_request(normalized):
         return None
+    if re.search(
+        r"\b(?:suas|tuas) (?:funcionalidades?|funcinalidades?|funcoes|capacidades?|"
+        r"habilidades|ferramentas|recursos)\b",
+        normalized,
+    ):
+        return None
 
     sources = (
         (("estoque", "inventario"), "Estoque", "Relatorio de estoque"),
@@ -304,13 +363,17 @@ def _try_direct_business_report(question: str) -> str | None:
             "Relatorio de processos e prazos",
         ),
     )
-    source = "Executivo"
+    source = ""
     title = "Relatorio executivo"
     for keywords, candidate_source, candidate_title in sources:
-        if any(keyword in normalized for keyword in keywords):
+        if any(re.search(rf"\b{re.escape(keyword)}\b", normalized) for keyword in keywords):
             source = candidate_source
             title = candidate_title
             break
+    if not source:
+        if not re.search(r"\b(?:executivo|gerencial|operacional|empresa)\b", normalized):
+            return None
+        source = "Executivo"
 
     output_format = "docx" if "docx" in normalized or "word" in normalized else "pdf"
     if "markdown" in normalized or re.search(r"\bmd\b", normalized):
@@ -1276,6 +1339,8 @@ class _ReasoningStreamFilter:
 
 
 def _agenda_prompt_context() -> str:
+    if not module_context_allowed("agenda"):
+        return ""
     try:
         from core.agenda import get_agenda_service
 
@@ -1333,14 +1398,29 @@ def _expandir_ferramentas_por_semantica(pergunta: str, lexicais: set[str]) -> se
     """
     from ai.tool_retrieval import _is_conversational
 
+    eligible = [tool for tool in REGISTRO_FERRAMENTAS if tool_available(tool.nome)]
+    names = {tool.nome for tool in eligible}
+    lexicais = lexicais & names
+
     if _is_conversational(_normalize(pergunta)):
         return set(lexicais)
     if is_web_lookup(pergunta):
         # An explicit search already identifies the required capability. Avoid
         # encoding the entire registry before consulting the user's source.
-        return set(lexicais) | {"pesquisar_web", "pesquisar_noticias", "navegar_web"}
+        return (set(lexicais) | {"pesquisar_web", "pesquisar_noticias", "navegar_web"}) & names
 
     intent = classify_intent(pergunta)
+    if not intent.operational:
+        return set()
+    semantic_eligible = eligible
+    if intent.kind == "tools" and not re.search(
+        r"\b(?:lembre|lembrar|anote|anotar)\b", _normalize(pergunta)
+    ):
+        from core.tool_policy import assess_tool
+
+        semantic_eligible = [
+            tool for tool in eligible if not assess_tool(tool.nome).requires_confirmation
+        ]
     if (
         intent.kind == "tools"
         and lexicais
@@ -1348,8 +1428,32 @@ def _expandir_ferramentas_por_semantica(pergunta: str, lexicais: set[str]) -> se
         and re.search(r"\b(?:estoque|inventario|pecas|itens|componentes)\b", _normalize(pergunta))
     ):
         return set(lexicais)
+    clear_lookups = {
+        "listar_clientes": "clientes?",
+        "listar_fornecedores": "fornecedores?",
+        "listar_orcamentos": "orcamentos?",
+        "listar_agenda": "agenda|compromissos?",
+        "listar_processos_prazos": "processos?|prazos?",
+        "listar_produtos_servicos": "catalogo",
+    }
+    lookup_lexicals = set(lexicais)
+    if not re.search(
+        r"\b(?:estoque|inventario|pecas?|itens?|componentes?|quantidade)\b", _normalize(pergunta)
+    ):
+        lookup_lexicals.discard("buscar_item_estoque")
+    if intent.kind == "tools" and len(lookup_lexicals) == 1:
+        tool = next(iter(lookup_lexicals))
+        source = clear_lookups.get(tool)
+        words = _normalize(pergunta)
+        if source and re.search(rf"\b(?:{source})\b", words):
+            remaining = re.sub(rf"\b(?:{source})\b", "", words)
+            if not re.search(
+                r"\b(?:estoque|documentos?|arquivos?|memorias?|clientes?|fornecedores?|orcamentos?|agenda|contratos?)\b",
+                remaining,
+            ):
+                return set(lexicais)
 
-    scores = tool_retrieval.score_tools(pergunta)
+    scores = tool_retrieval.score_tools(pergunta, semantic_eligible)
     if not lexicais and not tool_retrieval.is_operational(pergunta, scores):
         # General-knowledge question: no lexical hit, no operational signal.
         # Keep the empty set so the model is reached with no tools at all.
@@ -1357,6 +1461,9 @@ def _expandir_ferramentas_por_semantica(pergunta: str, lexicais: set[str]) -> se
     else:
         selecionadas = set(lexicais)
         selecionadas.update(nome for nome, _score in tool_retrieval.top_tools(scores))
+        if not tool_retrieval.asks_about_local_data(pergunta):
+            # Producing a general artifact does not call for inspecting private records.
+            selecionadas.difference_update(set(READ_CORE) - set(lexicais))
 
         # The floor must be earned by a *local-data* noun, not by a topical one.
         # Otherwise "qual a diferenca entre lista e tupla em Python?" matches
@@ -1372,7 +1479,7 @@ def _expandir_ferramentas_por_semantica(pergunta: str, lexicais: set[str]) -> se
     if _is_pedagogical_request(_normalized_text(pergunta)):
         selecionadas.discard("gerar_relatorio_local")
 
-    return selecionadas
+    return selecionadas & names
 
 
 def _filtrar_ferramentas(pergunta: str, *, has_document: bool = False) -> list:
@@ -1388,7 +1495,28 @@ def _filtrar_ferramentas(pergunta: str, *, has_document: bool = False) -> list:
     if not classify_intent(pergunta, has_attachment=has_document).operational:
         return []
     if not has_document and is_local_memory_read(pergunta):
-        return [f for f in REGISTRO_FERRAMENTAS if f.nome == "buscar_memoria"]
+        return [
+            f for f in REGISTRO_FERRAMENTAS if f.nome == "buscar_memoria" and tool_available(f.nome)
+        ]
+    access = current_access()
+    if (
+        not has_document
+        and access
+        and access.grant.modules == {"knowledge"}
+        and not is_web_lookup(pergunta)
+    ):
+        relevant = {"listar_documentos_rag", "processar_arquivo", "ler_arquivo"}
+        if classify_intent(pergunta).kind == "task":
+            relevant.add("gerar_documento_local")
+        if _requires_template_file(pergunta):
+            relevant.update(
+                {
+                    "inspecionar_formulario_documento",
+                    "preencher_documento",
+                    "preencher_documento_com_fontes",
+                }
+            )
+        return [f for f in REGISTRO_FERRAMENTAS if f.nome in relevant and tool_available(f.nome)]
     relevant_tools = _expandir_ferramentas_por_semantica(
         pergunta, _keywords_para_ferramentas(pergunta)
     )
@@ -1410,7 +1538,9 @@ def _filtrar_ferramentas(pergunta: str, *, has_document: bool = False) -> list:
                 }
             )
             relevant_tools.discard("gerar_documento_local")
-        return [f for f in REGISTRO_FERRAMENTAS if f.nome in relevant_tools]
+        return [
+            f for f in REGISTRO_FERRAMENTAS if f.nome in relevant_tools and tool_available(f.nome)
+        ]
 
     broad_local_data_request = any(
         phrase in pergunta.casefold()
@@ -1434,7 +1564,7 @@ def _filtrar_ferramentas(pergunta: str, *, has_document: bool = False) -> list:
             }
         )
 
-    return [f for f in REGISTRO_FERRAMENTAS if f.nome in relevant_tools]
+    return [f for f in REGISTRO_FERRAMENTAS if f.nome in relevant_tools and tool_available(f.nome)]
 
 
 def _keywords_para_ferramentas(pergunta: str) -> set[str]:
@@ -1485,7 +1615,7 @@ def _keywords_para_ferramentas(pergunta: str) -> set[str]:
             "abrir site",
         ],
         "executar_codigo": ["codigo", "python", "calcular", "script", "programa", "executar"],
-        "salvar_memoria": ["lembrar", "memoria", "salvar", "guarda", "anota"],
+        "salvar_memoria": ["lembre que", "lembrar", "memoria", "salvar", "guarda", "anota"],
         "buscar_memoria": [
             "lembra",
             "memoria",
@@ -1717,6 +1847,7 @@ def _keywords_para_ferramentas(pergunta: str) -> set[str]:
     return relevant_tools
 
 
+@guard_react_ingress
 def loop_react(
     prompt_dict: dict[str, Any],
     fn_status: Callable[[str], None] | None = None,
@@ -1743,11 +1874,16 @@ def loop_react(
     nome_doc = _sanitize_internal_markers(prompt_dict.get("nome_documento", ""))
     caminho_doc = _sanitize_internal_markers(prompt_dict.get("caminho_documento", ""))
     attached_files = prompt_dict.get("documentos_anexados") or []
-    memorias_ativas = prompt_dict.get("memorias_ativas", True)
-    memorias_fornecidas = prompt_dict.get("memorias_relevantes")
-    memorias_consultadas = bool(prompt_dict.get("memorias_consultadas"))
+    memorias_ativas = prompt_dict.get("memorias_ativas", True) and module_context_allowed("memory")
+    memorias_fornecidas = (
+        prompt_dict.get("memorias_relevantes") if module_context_allowed("memory") else []
+    )
+    memorias_consultadas = bool(prompt_dict.get("memorias_consultadas")) and module_context_allowed(
+        "memory"
+    )
     document_extraction_failed = "EXTRACAO_INSUFICIENTE" in texto_doc
     intent = classify_intent(pergunta, has_attachment=bool(texto_doc or attached_files))
+    from core.capabilities import build_capabilities_report, capabilities_report_format
     from core.direct_actions import (
         direct_tool_allowed,
         inventory_report_arguments,
@@ -1755,6 +1891,103 @@ def loop_react(
         simple_news_query,
         youtube_open_arguments,
     )
+
+    capabilities_format = capabilities_report_format(pergunta)
+    if (
+        capabilities_format
+        and not texto_doc
+        and not attached_files
+        and not prompt_dict.get("anexos")
+    ):
+        settings = get_settings()
+        content = build_capabilities_report(settings)
+        allowed = direct_tool_allowed(
+            "gerar_documento_local", prompt_dict.get("agent_mode"), prompt_dict.get("work_agents")
+        )
+        if prompt_dict.get("disable_tools") or not allowed:
+            response = content + (
+                "\n\nO relatório foi apresentado no chat. A criação de arquivo não está "
+                "permitida nesta seleção; use o modo Documentos ou Executor para gerar o arquivo."
+            )
+        elif not settings.features.document_processing or not settings.features.report_generation:
+            response = content + "\n\nA geração de arquivo está desabilitada na configuração."
+        else:
+            if fn_status:
+                fn_status("Gerando relatório das funcionalidades do Celsius...")
+            arguments = {
+                "titulo": "Funcionalidades do Celsius",
+                "conteudo": content,
+                "formato": capabilities_format,
+            }
+            if task_session:
+                arguments["caminho_saida"] = str(
+                    Path(task_session.task["workspace"])
+                    / f"funcionalidades-celsius.{capabilities_format}"
+                )
+                previous = [
+                    step
+                    for step in task_session.task["steps"]
+                    if step.get("call_id") == "capabilities_report"
+                    and step.get("tool") == "gerar_documento_local"
+                    and step.get("arguments", {}).get("caminho_saida") == arguments["caminho_saida"]
+                ]
+                if not previous:
+                    task_session.queue(
+                        [],
+                        [
+                            {
+                                "id": "capabilities_report",
+                                "type": "function",
+                                "function": {
+                                    "name": "gerar_documento_local",
+                                    "arguments": arguments,
+                                },
+                            }
+                        ],
+                        {"gerar_documento_local"},
+                    )
+                task_session.drain()
+                step = previous[-1] if previous else task_session.task["steps"][-1]
+                result = step["result"]
+            else:
+                result = executar_ferramenta(
+                    "gerar_documento_local",
+                    arguments,
+                    require_approval=True,
+                    approval_scope=approval_scope,
+                )
+            check_control(should_cancel, prompt_dict.get("deadline"))
+            try:
+                written, _ = json.JSONDecoder().raw_decode(str(result).lstrip())
+                from core.file_security import validate_path
+
+                output = (
+                    validate_path(written.get("output", "")) if isinstance(written, dict) else None
+                )
+                valid = (
+                    isinstance(written, dict)
+                    and written.get("written") is True
+                    and output is not None
+                    and output.is_file()
+                    and output.stat().st_size > 0
+                    and output.suffix.lower() == f".{capabilities_format}"
+                )
+            except (ValueError, TypeError, OSError):
+                valid = False
+            # A própria ferramenta já registrou o arquivo em chat_outputs via
+            # _anexar_resultado; registrar de novo entregaria o mesmo PDF duas vezes.
+            response = content + (
+                f"\n\nRelatório {capabilities_format.upper()} gerado e disponível para download."
+                if valid
+                else f"\n\nNão consegui gerar o arquivo: {result}"
+            )
+        if task_session:
+            task_session.output = response
+            task_session.finish(response)
+        check_control(should_cancel, prompt_dict.get("deadline"))
+        if fn_chunk:
+            fn_chunk(response)
+        return response, [PassoReact("resposta", response)]
 
     browser_arguments = youtube_open_arguments(pergunta)
     if (
@@ -1855,7 +2088,13 @@ def loop_react(
             fn_chunk(response)
         return response, [PassoReact("resposta", response)]
 
-    direct_arguments = inventory_report_arguments(pergunta)
+    report_access = current_access()
+    direct_arguments = inventory_report_arguments(
+        pergunta,
+        source_modules=(
+            report_access.grant.modules if report_access and not report_access.denial else ()
+        ),
+    )
     if (
         direct_arguments
         and not texto_doc
@@ -1914,6 +2153,18 @@ def loop_react(
         return response, [PassoReact("resposta", response)]
     chart_request = _is_chart_request(pergunta)
     template_request = _requires_template_file(pergunta)
+    access = current_access()
+    has_inline_document = bool(
+        prompt_dict.get("documento") or prompt_dict.get("documentos_anexados")
+    )
+    required_local = _required_local_tools(pergunta)
+    if has_inline_document:
+        # O conteúdo já fornecido dispensa nova leitura da base de documentos,
+        # mas mantém as exigências de outros domínios (estoque, prazos etc.).
+        required_local.pop("listar_documentos_rag", None)
+    buffer_local_output = bool(
+        required_local or (intent.operational and access and access.grant.modules)
+    )
 
     if memorias_fornecidas is not None:
         memorias_relevantes = [
@@ -1954,7 +2205,7 @@ def loop_react(
 
     data_hora = datetime.now().strftime("%d/%m/%Y as %H:%M")
     settings = get_settings()
-    customer_context = settings.customer_prompt_context
+    customer_context = settings.customer_prompt_context if module_context_allowed("memory") else ""
     response_style_context = settings.response_style_prompt_context
     agenda_context = _agenda_prompt_context() if "agenda" in _normalize(pergunta) else ""
 
@@ -2124,7 +2375,7 @@ def loop_react(
     else:
         memorias_section = ""
 
-    if pergunta and not texto_doc and intent.needs_rag:
+    if pergunta and not texto_doc and intent.needs_rag and module_context_allowed("knowledge"):
         # Skip RAG for conversational queries to avoid unnecessary encoder loading
         from ai.tool_retrieval import _is_conversational
 
@@ -2153,7 +2404,11 @@ def loop_react(
         agente = (
             classificar_tarefa(
                 pergunta,
-                semantic=modo_da_rodada.id == "assistente" and not is_local_memory_read(pergunta),
+                semantic=(
+                    current_access() is None
+                    and modo_da_rodada.id == "assistente"
+                    and not is_local_memory_read(pergunta)
+                ),
             )
             if intent.operational
             else None
@@ -2167,6 +2422,11 @@ def loop_react(
     mensagens: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
 
     if history:
+        from core.conversation_context import continuity_note, select_history
+
+        with phase("conversation_context"):
+            history = select_history(history, pergunta)
+            mensagens[0]["content"] += continuity_note(pergunta, history)
         budget = get_budget()
         working_memory = WorkingMemory()
         query_terms = set(_normalize(pergunta).split()) if pergunta else set()
@@ -2233,6 +2493,8 @@ def loop_react(
                 "Confira erros e entregaveis antes de concluir; informe limitacoes e pendencias."
                 + (
                     f"\nPara qualquer arquivo novo, use somente a area da tarefa: {task_session.task['prompt'].get('workspace', '')}."
+                    " Arquivos de origem devem ser lidos nos caminhos reais retornados pelo catálogo."
+                    " Não presuma que documentos da biblioteca foram copiados para a área da tarefa."
                     if task_session.task["prompt"].get("workspace")
                     else ""
                 )
@@ -2240,6 +2502,42 @@ def loop_react(
             )
             task_session.task["messages"] = mensagens
             task_session.save()
+
+    if (
+        task_session
+        and access
+        and access.grant.allows("knowledge")
+        and intent.needs_rag
+        and not texto_doc
+        and not attached_files
+        and not any(
+            s.get("call_id") == "initial_document_catalog" for s in task_session.task["steps"]
+        )
+        and any(t["function"]["name"] == "listar_documentos_rag" for t in ferramentas_openai)
+    ):
+        if fn_status:
+            fn_status("Localizando os documentos na biblioteca autorizada...")
+        check_control(should_cancel, prompt_dict.get("deadline"))
+        call = {
+            "id": "initial_document_catalog",
+            "type": "function",
+            "function": {"name": "listar_documentos_rag", "arguments": {}},
+        }
+        mensagens.append(
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {**call, "function": {"name": "listar_documentos_rag", "arguments": "{}"}}
+                ],
+            }
+        )
+        with phase("document_catalog"):
+            task_session.queue(
+                mensagens, [call], {t["function"]["name"] for t in ferramentas_openai}
+            )
+            task_session.drain()
+        check_control(should_cancel, prompt_dict.get("deadline"))
 
     research_evidence = ""
     if (
@@ -2411,7 +2709,7 @@ def loop_react(
     if fn_status:
         fn_status("Selecionando melhor modelo local...")
     est_tokens = sum(estimate_message_tokens(m) for m in history) if history else 0
-    with phase("model_prepare"):
+    with phase("model_prepare"), phase("model_routing"):
         model_id, llama = multi_manager.route_and_invoke(
             pergunta,
             has_document=has_document,
@@ -2553,12 +2851,16 @@ def loop_react(
 
         # Inject working memory into messages before each model call
         budget = get_budget()
-        mensagens = budget.inject_working_memory(mensagens, working_memory)
+        from core.model_messages import normalize_model_messages
+
+        model_messages = normalize_model_messages(
+            budget.inject_working_memory(normalize_model_messages(mensagens), working_memory)
+        )
 
         with trace_span("react.llm_call", {"model": model_id, "iteration": i}) as span:
             try:
                 kwargs: dict[str, Any] = {
-                    "messages": mensagens,
+                    "messages": model_messages,
                     "temperature": settings.response.temperature,
                     "max_tokens": min(settings.num_predict, settings.agent.task_max_tokens)
                     if task_session
@@ -2576,6 +2878,11 @@ def loop_react(
                 if ferramentas_openai:
                     kwargs["tools"] = ferramentas_openai
                     kwargs["tool_choice"] = "auto"
+                elif task_session is None:
+                    from core.message_intent import prefers_brief_answer
+
+                    if prefers_brief_answer(pergunta):
+                        kwargs["allow_reasoning"] = False
 
                 kwargs["should_cancel"] = should_cancel
                 kwargs["deadline"] = prompt_dict.get("deadline")
@@ -2593,7 +2900,13 @@ def loop_react(
             ultimo_token = ""
             thinking_emitted = False
             writing_emitted = False
-            reasoning_filter = _ReasoningStreamFilter(_is_reasoning_model(model_id))
+            brief_template = (
+                kwargs.get("allow_reasoning") is False
+                and getattr(llama, "supports_brief_template", lambda: False)() is True
+            )
+            reasoning_filter = _ReasoningStreamFilter(
+                _is_reasoning_model(model_id) and not brief_template
+            )
 
             cancelado_stream = False
 
@@ -2645,17 +2958,32 @@ def loop_react(
 
                             if not thinking_emitted and conteudo_acumulado.strip():
                                 thinking_emitted = True
-                                passo_pensamento = PassoReact("raciocinio", conteudo_acumulado)
+                                passo_pensamento = PassoReact(
+                                    "raciocinio",
+                                    "Analisando a solicitação com as fontes autorizadas."
+                                    if buffer_local_output
+                                    else conteudo_acumulado,
+                                )
                                 passos.append(passo_pensamento)
                                 if fn_passo:
                                     fn_passo(passo_pensamento)
 
-                            if fn_chunk and not chart_request and not template_request:
+                            if (
+                                fn_chunk
+                                and not chart_request
+                                and not template_request
+                                and not buffer_local_output
+                            ):
                                 if metrics:
                                     metrics.first_visible_token()
                                 if not writing_emitted and fn_status:
                                     writing_emitted = True
                                     fn_status("Escrevendo resposta...")
+                                # Se o cancelamento já foi pedido, não emite e interrompe imediatamente
+                                if should_cancel and should_cancel():
+                                    cancelado_stream = True
+                                    _fechar_stream()
+                                    break
                                 fn_chunk(visible_content)
 
                         if stop_stream:
@@ -2679,12 +3007,19 @@ def loop_react(
             trailing_content = reasoning_filter.finish()
             if trailing_content:
                 conteudo_acumulado += trailing_content
-                if fn_chunk and not chart_request and not template_request:
+                if (
+                    fn_chunk
+                    and not chart_request
+                    and not template_request
+                    and not buffer_local_output
+                ):
                     metrics = current_metrics()
                     if metrics:
                         metrics.first_visible_token()
                     fn_chunk(trailing_content)
 
+            if intent.operational:
+                conteudo_acumulado = _verified_model_prose(conteudo_acumulado, passos)
             if task_session and conteudo_acumulado.strip() and not template_request:
                 saida_acumulada.append(conteudo_acumulado)
                 # Publish now, before the turn's tools run: draining can pause
@@ -2889,7 +3224,6 @@ def loop_react(
                 # Celsius-owned data domain.  Local models sometimes produce a
                 # plausible inventory/agenda/document table without calling a
                 # tool; the authoritative module must be consulted first.
-                required_local = _required_local_tools(pergunta)
                 if memorias_consultadas:
                     # A preloaded read is evidence even when it found no records.
                     # Repeating it would force an unnecessary second model turn.
@@ -2957,8 +3291,15 @@ def loop_react(
                                 {
                                     "role": "tool",
                                     "tool_call_id": call["id"],
-                                    "content": str(result),
+                                    "content": result.model_content
+                                    if isinstance(result, ToolResult)
+                                    else str(result),
                                 }
+                            )
+                            passos.append(
+                                PassoReact(
+                                    "observacao", "", ferramenta=tool_name, resultado=str(result)
+                                )
                             )
                         continue
 
@@ -3079,6 +3420,12 @@ def loop_react(
                             mensagens.append({"role": "user", "content": nudge})
                             continue  # go to next iteration instead of returning
 
+                if buffer_local_output and fn_chunk:
+                    check_control(should_cancel, prompt_dict.get("deadline"))
+                    metrics = current_metrics()
+                    if metrics:
+                        metrics.first_visible_token()
+                    fn_chunk(resposta_final)
                 return resposta_final, passos
             continue
 
@@ -3143,6 +3490,12 @@ def loop_react(
                     force_approval=force_approval,
                 )
                 tool_span.set_attribute("result_length", len(str(resultado)))
+                if isinstance(resultado, ToolResult) and not resultado.ok and resultado.error:
+                    tool_span.set_attribute("error_code", resultado.error.code.value)
+                    _log_turno(
+                        "tool_failed",
+                        {"ferramenta": nome_func, "codigo": resultado.error.code.value},
+                    )
 
             # Approval handling uses the structured error code when available;
             # falls back to string prefix for legacy string results.
@@ -3157,7 +3510,7 @@ def loop_react(
                 passos.append(PassoReact("resposta", resposta_aprovacao))
                 return resposta_aprovacao, passos
 
-            passo_obs = PassoReact("observacao", "", resultado=str(resultado))
+            passo_obs = PassoReact("observacao", "", ferramenta=nome_func, resultado=str(resultado))
             passos.append(passo_obs)
             if fn_passo:
                 fn_passo(passo_obs)
@@ -3166,7 +3519,9 @@ def loop_react(
                 {
                     "role": "tool",
                     "tool_call_id": f"call_{j}",
-                    "content": str(resultado),
+                    "content": resultado.model_content
+                    if isinstance(resultado, ToolResult)
+                    else str(resultado),
                 }
             )
 
@@ -3259,9 +3614,13 @@ def _resposta_de_loop(
         task_session.pause(
             "Sem progresso verificável: ciclo repetido de ferramentas. Revise o pedido antes de continuar."
         )
-    resposta = (
-        f"A execucao foi interrompida por um ciclo repetido de chamadas de ferramenta. {aviso}"
-    )
+    # The nudge addresses the model and can contain implementation instructions.
+    # Keep it in the trajectory; present only the stop reason to the user.
+    resposta = "A execução foi interrompida por um ciclo repetido, sem progresso na solicitação."
+    if "ja falhou" in _normalized_text(aviso):
+        resposta += (
+            " A consulta continuou retornando erro e foi interrompida para evitar repetições."
+        )
     passos.append(PassoReact("resposta", resposta))
     return resposta, passos
 

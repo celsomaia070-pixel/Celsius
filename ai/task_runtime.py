@@ -19,7 +19,23 @@ from pathlib import Path
 from core.agent_modes import get_mode, resolve_mode
 from core.agent_tasks import AgentTaskStore, normalize_state
 from core.json_persistence import locked_path
-from core.operation_control import OperationCancelled, OperationTimeoutError
+from core.module_access_checkpoint import (
+    access_scope,
+    capture_access,
+    digest_proposal,
+    file_record,
+    restore_access,
+)
+from core.module_access_context import (
+    access_policy_enabled,
+    approval_outcome,
+    bind_agent_mode,
+    bind_module_access,
+    current_access,
+    permitted_modules,
+    turn_outputs,
+)
+from core.operation_control import OperationCancelled, OperationTimeoutError, check_control
 from core.tool_approval import (
     APPROVAL_REQUIRED_PREFIX,
     PendingToolApproval,
@@ -175,6 +191,12 @@ class TaskSession:
 
     def save(self):
         self.task["output"] = self.output
+        if self.task.get("authorization") and self.task["status"] in {
+            "completed",
+            "failed",
+            "cancelled",
+        }:
+            self.task["authorization_closed"] = True
         self.store.save(self.task)
 
     def pause(self, reason, status="paused"):
@@ -184,6 +206,21 @@ class TaskSession:
         raise TaskPausedError(reason)
 
     def check(self):
+        if self.task.get("authorization"):
+            latest = self.store.get(self.task["id"], self.task["scope"])
+            if latest and latest.get("authorization_closed"):
+                self.task["status"] = "cancelled"
+                self.task["authorization_closed"] = True
+                self.pause("Autorização encerrada; execução interrompida.", "cancelled")
+            decision = current_access()
+            if (
+                decision is None
+                or decision.denial
+                or decision.grant.scope != self.task["authorization"]["scope"]
+                or decision.grant.modules != frozenset(self.task["authorization"]["modules"])
+                or not decision.grant.modules <= permitted_modules(self.settings)
+            ):
+                self.pause("Sem permissão: a autorização da tarefa não é mais válida.", "failed")
         if self.should_cancel and self.should_cancel():
             self.task["status"] = "cancelled"
             self.task["error"] = "Execucao cancelada; o progresso foi salvo."
@@ -191,6 +228,18 @@ class TaskSession:
             raise TaskPausedError(self.task["error"])
         if time.monotonic() >= self.deadline:
             self.pause("Limite de tempo desta execucao atingido.")
+
+    def cancelled(self):
+        if self.should_cancel and self.should_cancel():
+            return True
+        now = time.monotonic()
+        if now >= getattr(self, "_next_cancel_poll", 0):
+            self._next_cancel_poll = now + 0.25
+            latest = self.store.get(self.task["id"], self.task["scope"])
+            self._cancelled_checkpoint = bool(
+                latest and latest.get("authorization_closed") and latest["status"] == "cancelled"
+            )
+        return getattr(self, "_cancelled_checkpoint", False)
 
     def before_model(self, messages, tools, context_size):
         from ai.context_budget import estimate_messages_tokens, estimate_tokens
@@ -256,6 +305,44 @@ class TaskSession:
             )
         self.save()
 
+    def _resolve_document_input(self, step: dict) -> None:
+        decision = current_access()
+        args = step.get("arguments")
+        if (
+            step.get("status") != "planned"
+            or not step.get("allowed")
+            or step.get("tool") not in {"ler_arquivo", "processar_arquivo"}
+            or not isinstance(args, dict)
+            or not isinstance(args.get("caminho"), str)
+            or decision is None
+            or decision.denial
+            or not decision.grant.allows("knowledge")
+        ):
+            return
+        target = Path(args["caminho"]).expanduser()
+        if not target.is_absolute():
+            return
+        target = target.resolve()
+        workspace = Path(self.task["workspace"]).resolve()
+        # Repair a missing input misplaced in this task, never another task's file.
+        if target.parent != workspace or target.exists():
+            return
+        from core.documents import DocumentLibraryError, get_document_library_service
+        from core.file_security import validate_agent_path
+
+        self.check()
+        try:
+            source = get_document_library_service().resolve_filename(target.name)
+        except DocumentLibraryError as exc:
+            self.pause(str(exc))
+        if source is None:
+            return
+        source = validate_agent_path(source, settings=self.settings)
+        self.check()
+        step["requested_arguments"] = dict(args)
+        step["arguments"] = {**args, "caminho": str(source)}
+        self.save()
+
     def drain(self):
         from ai.tool_result import ToolResult
         from ai.tools import _validate_tool_args, executar_ferramenta, obter_ferramenta
@@ -272,6 +359,7 @@ class TaskSession:
                     "paused",
                 )
             self.check()
+            self._resolve_document_input(step)
             tool = obter_ferramenta(step["tool"])
             args = step["arguments"]
             valid, error = (False, "Ferramenta fora do conjunto autorizado para esta etapa.")
@@ -282,6 +370,19 @@ class TaskSession:
             if not valid:
                 self.record(step, f"Erro de validacao: {error}", failed=True)
                 continue
+            if self.task.get("authorization"):
+                from core.module_tool_access import enforce_tool_access
+
+                if not get_mode(self.task["mode"]).allows(step["tool"]):
+                    self.pause("Ferramenta fora do modo autorizado.", "failed")
+                try:
+                    enforce_tool_access(step["tool"], args, settings=self.settings)
+                except PermissionError as exc:
+                    self.pause(str(exc), "failed")
+                if step.get("approval_code") and step.get("approval_digest") != digest_proposal(
+                    step["tool"], args, self.task["authorization"]
+                ):
+                    self.pause("A ação proposta foi alterada. Crie uma nova tarefa.", "failed")
             # Deterministic policy first, then Jev may only add a confirmation.
             sensitive = assess_tool(step["tool"], args).requires_confirmation
             if step["status"] == "authorized" and step.get("expires", 0) <= time.time():
@@ -296,6 +397,10 @@ class TaskSession:
                 if not step.get("approval_code") or step.get("expires", 0) <= time.time():
                     step["approval_code"] = secrets.token_hex(5).upper()
                     step["expires"] = time.time() + 300
+                    if self.task.get("authorization"):
+                        step["approval_digest"] = digest_proposal(
+                            step["tool"], args, self.task["authorization"]
+                        )
                 step["status"] = "awaiting_approval"
                 pending = PendingToolApproval(
                     step["approval_code"], step["tool"], args, time.time(), self.task["scope"]
@@ -307,20 +412,42 @@ class TaskSession:
             if self.fn_status:
                 self.fn_status(f"Tarefa {self.task['id']}: executando {step['tool']}...")
             # Consume authorization before the effect. Never replay an uncertain effect.
-            step.pop("approval_code", None)
+            approved_code = step.pop("approval_code", None)
             step["status"] = "running"
             self.save()
-            result = executar_ferramenta(step["tool"], args)
+            self.check()
+            # Persist a returned effect before honoring cancellation, so it cannot be replayed.
+            result = executar_ferramenta(step["tool"], args, defer_post_control=True)
             failed = (
                 not result.ok
                 if isinstance(result, ToolResult)
                 else str(result).startswith(("Erro", "Servico '"))
             )
-            self.record(step, str(result), failed=failed)
+            self.record(step, result, failed=failed)
+            if approved_code:
+                approval_outcome(approved_code, not failed)
+            self.check()
+            check_control()
 
     def record(self, step, result, *, failed=False):
+        from ai.tool_result import ToolResult
+
+        model_content = result.model_content if isinstance(result, ToolResult) else str(result)
+        result = str(result)
         step["status"] = "failed" if failed else "succeeded"
         step["result"] = result
+        if not failed and self.task.get("authorization"):
+            self.save()
+            files = {f["path"]: f for f in self.task["authorization"]["files"]}
+            outputs = set(self.task["authorization"].get("output_paths", []))
+            inputs = Path(self.task["workspace"]).resolve() / "inputs"
+            for path in turn_outputs():
+                if Path(path).is_file():
+                    files[path] = file_record(path)
+                    if not Path(path).resolve().is_relative_to(inputs):
+                        outputs.add(path)
+            self.task["authorization"]["files"] = list(files.values())
+            self.task["authorization"]["output_paths"] = sorted(outputs)
         assessment = assess_tool(step["tool"], step.get("arguments", {}))
         try:
             from core.audit_log import AuditLogger
@@ -344,7 +471,7 @@ class TaskSession:
             # Auditing must not hide the real tool result if local storage is full.
             pass
         self.task["messages"].append(
-            {"role": "tool", "tool_call_id": step["call_id"], "content": result}
+            {"role": "tool", "tool_call_id": step["call_id"], "content": model_content}
         )
         self.save()
 
@@ -414,7 +541,7 @@ class TaskSession:
         self.task["verification"] = verify_task(self.task, Path(self.store.path).parent)
         objective = str(self.task.get("objective") or "").casefold()
         if task_requests_artifact(self.task) and re.search(
-            r"\b(?:preench\w*|complet\w*)\b", objective
+            r"\b(?:preench\w*|complete|completem|completar|completando)\b", objective
         ):
             filled = False
             for step in self.task.get("steps", []):
@@ -505,7 +632,7 @@ def _executar_com_continuacao(
                 fn_passo=fn_passo,
                 fn_chunk=fn_chunk,
                 history=task["prompt"].get("historico"),
-                should_cancel=should_cancel,
+                should_cancel=session.cancelled if task.get("authorization") else should_cancel,
                 task_session=session,
             )
             if should_cancel and should_cancel():
@@ -552,17 +679,27 @@ def handle_task_command(
     approval = re.fullmatch(r"(AUTORIZAR|CANCELAR)\s+([A-Z0-9]{6,12})", text, re.I)
     if not is_task_command(text):
         return None
-    scope = str(prompt.get("approval_scope", "")).strip()
+    strict = current_access() is not None or access_policy_enabled(settings)
+    if strict and current_access() is None:
+        return "Sem permissão: tarefa sem contexto confiável de autorização."
+    scope = access_scope(str(prompt.get("approval_scope", "")))
     if not scope:
         return None if approval else "Abra uma conversa antes de criar uma tarefa."
     store = AgentTaskStore(Path(settings.data_dir) / "agent_tasks.db")
     try:
         # One task runner per data directory, also across desktop/web processes.
-        with _execution_lock(store.path.with_suffix(".execution")):
+        with (
+            _execution_lock(store.path.with_suffix(".execution")),
+            ExitStack() as authorization_stack,
+        ):
             if text.upper() == "TAREFAS":
                 items = store.list(scope)
                 return "Tarefas desta conversa:\n" + (
-                    "\n".join(f"- {t['id']} [{t['status']}]: {t['objective'][:160]}" for t in items)
+                    "\n".join(
+                        f"- {t['id']} [{t['status']}]"
+                        + ("" if strict else f": {t['objective'][:160]}")
+                        for t in items
+                    )
                     or "Nenhuma tarefa criada."
                 )
             if approval:
@@ -579,10 +716,20 @@ def handle_task_command(
                     step.pop("approval_code", None)
                     task["status"] = "cancelled"
                     task["rejected_action"] = True
+                    if strict:
+                        task["authorization_closed"] = True
                     store.save(task)
                     return f"Tarefa {task['id']} cancelada. A acao pendente nao foi executada."
                 if step["expires"] <= time.time():
                     return f"Autorizacao expirada. Envie RETOMAR {task['id']} para revisar a acao novamente."
+                if strict and not task.get("authorization"):
+                    return "Tarefa antiga sem autorização registrada. Crie uma nova tarefa com acesso explícito."
+                if strict and step.get("approval_digest") != digest_proposal(
+                    step["tool"], step["arguments"], task.get("authorization")
+                ):
+                    return (
+                        "A ação proposta foi alterada. Crie uma nova tarefa com acesso explícito."
+                    )
                 step["status"] = "authorized"
             elif text.upper().startswith("TAREFA"):
                 objective = text.split(":", 1)[1].strip()
@@ -592,7 +739,9 @@ def handle_task_command(
                 # ``store.create`` below. Every later slice and iteration reuses
                 # ``task["prompt"]["agent_mode"]``, so a long task cannot flip
                 # lanes between turns while holding one workspace.
-                mode_id = resolve_mode(objective, requested=prompt.get("agent_mode"))
+                mode_id = resolve_mode(
+                    objective, requested=prompt.get("agent_mode"), semantic=not strict
+                )
                 # Older web clients always sent ``executor`` for Work mode. A
                 # current-data objective must still enter the web researcher
                 # lane so the allowlist exposes real source tools. Kept as a
@@ -640,6 +789,16 @@ def handle_task_command(
                 from core.chat_attachments import retain_task_document_attachments
 
                 task["prompt"].update(retain_task_document_attachments(prompt, task["workspace"]))
+                if strict:
+                    originals = {
+                        str(Path(item["caminho"]).resolve())
+                        for item in prompt.get("documentos_anexados", [])
+                    }
+                    retained = {
+                        item["caminho"] for item in task["prompt"].get("documentos_anexados", [])
+                    }
+                    paths = (current_access().grant.attached_paths - originals) | retained
+                    task["authorization"] = capture_access(mode=mode_id, paths=paths)
                 # Tell the model where task-owned outputs belong. The directory
                 # is below the local data root and is later inventoried by the
                 # deterministic artifact verifier.
@@ -662,6 +821,8 @@ def handle_task_command(
                     return "Tarefa nao encontrada nesta conversa."
                 if match[1].upper().startswith("CANCELAR"):
                     task["status"] = "cancelled"
+                    if strict:
+                        task["authorization_closed"] = True
                     store.save(task)
                     return (
                         f"Tarefa {task['id']} cancelada; resultados anteriores foram preservados."
@@ -671,8 +832,23 @@ def handle_task_command(
             # A cancelled task is resumable only when the user merely stopped the
             # stream; if they rejected a specific pending action, that decision
             # stands and RETOMAR only reports it.
+            if strict and task["status"] in {"completed", "failed", "cancelled"}:
+                return f"Tarefa {task['id']}: {task['status']}. O acesso foi encerrado."
             if task["status"] in {"completed", "failed"} or task.get("rejected_action"):
                 return f"Tarefa {task['id']}: {task['status']}.\n{task['result'] or task['error']}".rstrip()
+            if strict:
+                try:
+                    restored = restore_access(
+                        task.get("authorization"),
+                        settings=settings,
+                        closed=task.get("authorization_closed", False),
+                    )
+                except PermissionError as exc:
+                    return str(exc)
+                if task.get("mode") != task["authorization"].get("mode"):
+                    return "Modo da tarefa alterado. Crie uma nova tarefa."
+                authorization_stack.enter_context(bind_module_access(restored))
+                authorization_stack.enter_context(bind_agent_mode(task["mode"]))
             session = TaskSession(
                 store, task, should_cancel=should_cancel, fn_status=fn_status, settings=settings
             )
@@ -691,17 +867,25 @@ def handle_task_command(
                     should_cancel=should_cancel,
                 )
                 if task["status"] != "completed":
+                    if approval:
+                        approval_outcome(approval[2], False)
                     detail = task.get("error") or response or "A tarefa nao foi concluida."
                     return _com_relatorio(task, detail)
                 return f"{response}\n\nTarefa {task['id']} concluida."
             except TaskPausedError as exc:
+                if approval:
+                    approval_outcome(approval[2], False)
                 return _com_relatorio(task, str(exc), retomar=task["status"] == "paused")
             except OperationCancelled:
+                if approval:
+                    approval_outcome(approval[2], False)
                 task["status"] = "cancelled"
                 task["error"] = "Execução cancelada; o progresso foi salvo."
                 session.save()
                 raise
             except OperationTimeoutError:
+                if approval:
+                    approval_outcome(approval[2], False)
                 task["status"] = "paused"
                 task["error"] = (
                     "Limite de tempo atingido; o progresso foi salvo. Revise o estado antes de retomar."
@@ -709,12 +893,16 @@ def handle_task_command(
                 session.save()
                 raise
             except BaseException:
+                if approval:
+                    approval_outcome(approval[2], False)
                 # A tool that was in flight when we died has an unknown effect:
                 # never replay it silently, park the task for a human.
                 task["status"] = (
                     "paused" if any(s["status"] == "running" for s in task["steps"]) else "failed"
                 )
                 task["error"] = "Execucao interrompida. Consulte o estado antes de continuar."
+                if strict:
+                    task["authorization_closed"] = True
                 session.save()
                 raise
     except TaskBusyError:

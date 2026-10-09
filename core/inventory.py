@@ -1,7 +1,9 @@
 import logging
+import sqlite3
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import Enum
@@ -9,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from core.json_persistence import locked_path
+from core.module_tool_access import protect_service, protect_source
+from core.operation_control import check_control
 from core.settings import get_settings
 from core.sqlite_store import (
     connect,
@@ -145,6 +149,7 @@ class Movimentacao:
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
+@protect_service("inventory")
 class InventoryService:
     def __init__(self, settings: Any | None = None, data_file: Path | None = None):
         self.settings = settings or get_settings()
@@ -179,76 +184,115 @@ class InventoryService:
         try:
             with connect(self._db_path) as conn:
                 init_schema(conn)
+                conn.execute("BEGIN IMMEDIATE")
                 migrate_inventory_json(self.data_file, conn)
                 for row in conn.execute("SELECT * FROM inventory_items"):
                     item = ItemEstoque.from_dict(row_to_dict(row))
                     self._items[item.id] = item
                 for row in conn.execute("SELECT * FROM inventory_movements ORDER BY rowid"):
                     self._movimentacoes.append(Movimentacao.from_dict(row_to_dict(row)))
-            self._file_signature = self._signature()
+                self._file_signature = self._db_path.stat().st_ino, self._revision(conn)
         except Exception as error:
             self._load_error = error
-            logger.error("Erro ao ler estoque: %s", error)
+            logger.error("Erro ao ler estoque (%s); arquivo preservado.", type(error).__name__)
+
+    @staticmethod
+    def _revision(conn: sqlite3.Connection) -> int:
+        return int(
+            conn.execute("SELECT value FROM inventory_meta WHERE key = 'revision'").fetchone()[0]
+        )
 
     def _signature(self) -> tuple[int, int] | None:
-        try:
-            stat = self._db_path.stat()
-            return stat.st_mtime_ns, stat.st_size
-        except FileNotFoundError:
+        if not self._db_path.exists():
             return None
+        with connect(self._db_path) as conn:
+            try:
+                return self._db_path.stat().st_ino, self._revision(conn)
+            except sqlite3.OperationalError:
+                # Uma base restaurada de versão antiga precisa passar pela migração.
+                return None
 
     def _refresh_if_changed(self) -> None:
-        if self._signature() == self._file_signature:
+        if self._load_error is None and self._signature() == self._file_signature:
             return
         with locked_path(self._db_path):
-            if self._signature() != self._file_signature:
+            if self._load_error is not None or self._signature() != self._file_signature:
                 self._load_unlocked()
+        if self._load_error is not None:
+            raise RuntimeError(
+                "Não foi possível ler o estoque; dados existentes preservados."
+            ) from self._load_error
 
-    def _save_unlocked(self) -> None:
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
         if self._load_error is not None:
             raise RuntimeError(
                 "O estoque nao foi salvo porque o arquivo existente esta invalido."
             ) from self._load_error
-        with connect(self._db_path) as conn:
-            init_schema(conn)
-            conn.execute("DELETE FROM inventory_items")
-            for item in self._items.values():
-                conn.execute(
-                    "INSERT INTO inventory_items "
-                    "(id, nome, categoria, quantidade, estoque_min, estoque_max, "
-                    "localizacao, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        item.id,
-                        item.nome,
-                        item.categoria,
-                        int(item.quantidade),
-                        int(item.estoque_min),
-                        int(item.estoque_max),
-                        item.localizacao,
-                        item.created_at,
-                        item.updated_at,
-                    ),
-                )
-            conn.execute("DELETE FROM inventory_movements")
-            for movement in self._movimentacoes[-200:]:
-                conn.execute(
-                    "INSERT INTO inventory_movements "
-                    "(id, item_id, item_nome, tipo, quantidade, quantidade_anterior, "
-                    "quantidade_nova, timestamp) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        movement.id,
-                        movement.item_id,
-                        movement.item_nome,
-                        movement.tipo,
-                        int(movement.quantidade),
-                        int(movement.quantidade_anterior),
-                        int(movement.quantidade_nova),
-                        movement.timestamp,
-                    ),
-                )
-        self._file_signature = self._signature()
+        try:
+            with connect(self._db_path) as conn:
+                check_control()
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn
+                check_control()
+        finally:
+            # A coleção só é recarregada na próxima leitura; falhas não deixam saldo fictício.
+            self._file_signature = None
+
+    @staticmethod
+    def _read_item(conn: sqlite3.Connection, item_id: str) -> ItemEstoque | None:
+        row = conn.execute("SELECT * FROM inventory_items WHERE id = ?", (item_id,)).fetchone()
+        return ItemEstoque.from_dict(row_to_dict(row)) if row else None
+
+    @staticmethod
+    def _save_unlocked(
+        conn: sqlite3.Connection,
+        item: ItemEstoque,
+        movement: Movimentacao | None = None,
+        *,
+        new: bool = False,
+    ) -> None:
+        values = (
+            item.nome,
+            item.categoria,
+            int(item.quantidade),
+            int(item.estoque_min),
+            int(item.estoque_max),
+            item.localizacao,
+            item.created_at,
+            item.updated_at,
+            item.id,
+        )
+        if new:
+            conn.execute(
+                "INSERT INTO inventory_items "
+                "(nome, categoria, quantidade, estoque_min, estoque_max, localizacao, "
+                "created_at, updated_at, id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                values,
+            )
+        else:
+            conn.execute(
+                "UPDATE inventory_items SET nome=?, categoria=?, quantidade=?, estoque_min=?, "
+                "estoque_max=?, localizacao=?, created_at=?, updated_at=? WHERE id=?",
+                values,
+            )
+        if movement is not None:
+            # Saldo e histórico são confirmados juntos; o histórico não tem corte implícito.
+            conn.execute(
+                "INSERT INTO inventory_movements "
+                "(id, item_id, item_nome, tipo, quantidade, quantidade_anterior, quantidade_nova, "
+                "timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    movement.id,
+                    movement.item_id,
+                    movement.item_nome,
+                    movement.tipo,
+                    int(movement.quantidade),
+                    int(movement.quantidade_anterior),
+                    int(movement.quantidade_nova),
+                    movement.timestamp,
+                ),
+            )
 
     def get_all_items(self) -> list[ItemEstoque]:
         with self._lock:
@@ -280,8 +324,7 @@ class InventoryService:
         estoque_min: int,
         estoque_max: int,
     ) -> ItemEstoque:
-        with self._lock, locked_path(self._db_path):
-            self._load_unlocked()
+        with self._lock, locked_path(self._db_path), self._transaction() as conn:
             item_id = str(uuid.uuid4())[:8]
             item = ItemEstoque(
                 id=item_id,
@@ -292,20 +335,16 @@ class InventoryService:
                 estoque_max=estoque_max,
             )
             item.atualizar_coluna_automaticamente()
-            self._items[item_id] = item
-            self._save_unlocked()
-            self._notify("item_adicionado", item)
-            return item
+            self._save_unlocked(conn, item, new=True)
+        self._notify("item_adicionado", item)
+        return item
 
     def remover_item(self, item_id: str) -> bool:
-        with self._lock, locked_path(self._db_path):
-            self._load_unlocked()
-            if item_id in self._items:
-                del self._items[item_id]
-                self._save_unlocked()
-                self._notify("item_removido", item_id)
-                return True
-            return False
+        with self._lock, locked_path(self._db_path), self._transaction() as conn:
+            removed = conn.execute("DELETE FROM inventory_items WHERE id = ?", (item_id,)).rowcount
+        if removed:
+            self._notify("item_removido", item_id)
+        return bool(removed)
 
     def editar_item(
         self,
@@ -315,9 +354,8 @@ class InventoryService:
         estoque_min: int | None = None,
         estoque_max: int | None = None,
     ) -> ItemEstoque | None:
-        with self._lock, locked_path(self._db_path):
-            self._load_unlocked()
-            item = self._items.get(item_id)
+        with self._lock, locked_path(self._db_path), self._transaction() as conn:
+            item = self._read_item(conn, item_id)
             if not item:
                 return None
             if nome is not None:
@@ -330,14 +368,13 @@ class InventoryService:
                 item.estoque_max = estoque_max
             item.updated_at = datetime.now().strftime("%d/%m/%Y %H:%M")
             item.atualizar_coluna_automaticamente()
-            self._save_unlocked()
-            self._notify("item_editado", item)
-            return item
+            self._save_unlocked(conn, item)
+        self._notify("item_editado", item)
+        return item
 
     def entrada(self, item_id: str, quantidade: int) -> Movimentacao | None:
-        with self._lock, locked_path(self._db_path):
-            self._load_unlocked()
-            item = self._items.get(item_id)
+        with self._lock, locked_path(self._db_path), self._transaction() as conn:
+            item = self._read_item(conn, item_id)
             if not item or quantidade <= 0:
                 return None
             antiga = item.quantidade
@@ -353,15 +390,13 @@ class InventoryService:
                 quantidade_anterior=antiga,
                 quantidade_nova=item.quantidade,
             )
-            self._movimentacoes.append(mov)
-            self._save_unlocked()
-            self._notify("entrada", mov)
-            return mov
+            self._save_unlocked(conn, item, mov)
+        self._notify("entrada", mov)
+        return mov
 
     def saida(self, item_id: str, quantidade: int) -> Movimentacao | None:
-        with self._lock, locked_path(self._db_path):
-            self._load_unlocked()
-            item = self._items.get(item_id)
+        with self._lock, locked_path(self._db_path), self._transaction() as conn:
+            item = self._read_item(conn, item_id)
             if not item or quantidade <= 0 or quantidade > item.quantidade:
                 return None
             antiga = item.quantidade
@@ -377,24 +412,22 @@ class InventoryService:
                 quantidade_anterior=antiga,
                 quantidade_nova=item.quantidade,
             )
-            self._movimentacoes.append(mov)
-            self._save_unlocked()
-            self._notify("saida", mov)
-            if item.precisa_repor:
-                self._notify("alerta_estoque_minimo", item)
-            return mov
+            self._save_unlocked(conn, item, mov)
+        self._notify("saida", mov)
+        if item.precisa_repor:
+            self._notify("alerta_estoque_minimo", item)
+        return mov
 
     def mover_item(self, item_id: str, nova_coluna: ColunaKanban) -> bool:
-        with self._lock, locked_path(self._db_path):
-            self._load_unlocked()
-            item = self._items.get(item_id)
+        with self._lock, locked_path(self._db_path), self._transaction() as conn:
+            item = self._read_item(conn, item_id)
             if not item:
                 return False
             item.coluna = nova_coluna
             item.updated_at = datetime.now().strftime("%d/%m/%Y %H:%M")
-            self._save_unlocked()
-            self._notify("item_movido", item)
-            return True
+            self._save_unlocked(conn, item)
+        self._notify("item_movido", item)
+        return True
 
     def itens_estoque_baixo(self) -> list[ItemEstoque]:
         with self._lock:
@@ -413,6 +446,7 @@ class InventoryService:
 _inventory_service: InventoryService | None = None
 
 
+@protect_source("inventory")
 def get_inventory_service() -> InventoryService:
     global _inventory_service
     if _inventory_service is None:

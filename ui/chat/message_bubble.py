@@ -4,14 +4,14 @@ MessageBubble - Widget para exibir mensagens do chat.
 
 import re
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
-    QTextEdit,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -20,14 +20,16 @@ from ui.icons import icon
 from ui.theme import LIGHT_SCHEME
 from ui.theme.tokens import RADIUS, SPACING, TYPOGRAPHY
 
-#: Cadence for redrawing a streaming bubble.  Tokens arrive far faster than a
-#: human reads, and every redraw re-parses the whole markdown, so the rate is
-#: capped here instead of once per token.
+#: Ritmo para redesenhar o balão de streaming. Os tokens chegam bem mais
+#: rápido do que se lê, e cada redesenho relê todo o markdown, então o ritmo
+#: é limitado aqui em vez de uma vez por token.
 _RENDER_INTERVAL_MS = 80
 
 
 class MessageBubble(QWidget):
-    """Clean message with label - no bubble, text directly on page."""
+    """Mensagem limpa com rótulo - sem balão, texto direto na página."""
+
+    report_open_requested = Signal(str)
 
     def __init__(
         self,
@@ -69,7 +71,7 @@ class MessageBubble(QWidget):
         main_layout.setContentsMargins(0, 4, 0, 4)
         main_layout.setSpacing(4)
 
-        # Container for alignment - expands full width
+        # Contêiner de alinhamento - ocupa toda a largura
         self.container = QWidget()
         container_layout = QHBoxLayout(self.container)
         container_layout.setContentsMargins(0, 0, 0, 0)
@@ -90,7 +92,7 @@ class MessageBubble(QWidget):
         self.message_widget.setObjectName("messageSurface")
         self.message_widget.setMaximumWidth(760 if self.is_user else 860)
 
-        # Label: "Voce" or "Celsius"
+        # Rótulo: "Voce" ou "Celsius"
         self.name_label = QLabel("Voce" if self.is_user else "Celsius")
         name_row = QHBoxLayout()
         name_row.setContentsMargins(0, 0, 0, 0)
@@ -104,12 +106,16 @@ class MessageBubble(QWidget):
         if not self.is_user:
             msg_layout.addWidget(self.status_label)
 
-        # Attachments
+        # Anexos
         if self.attachments:
             self._add_attachments(msg_layout)
 
-        # Text content
-        self.content_label = QTextEdit()
+        # Conteúdo de texto
+        self.content_label = QTextBrowser()
+        # O clique não pode navegar diretamente para um caminho sugerido pelo modelo.
+        self.content_label.setOpenLinks(False)
+        self.content_label.setOpenExternalLinks(False)
+        self.content_label.anchorClicked.connect(self._on_link_clicked)
         self.content_label.setReadOnly(True)
         self.content_label.setFocusPolicy(Qt.StrongFocus)
         self.content_label.setFrameStyle(0)
@@ -122,7 +128,7 @@ class MessageBubble(QWidget):
         )
         msg_layout.addWidget(self.content_label)
 
-        # Actions for assistant - on hover
+        # Ações do assistente - ao passar o mouse
         if not self.is_user:
             self.actions_widget = self._create_actions()
             msg_layout.addWidget(self.actions_widget)
@@ -135,7 +141,7 @@ class MessageBubble(QWidget):
             self.actions_widget.enterEvent = lambda e: self._cancel_hide_actions()
             self.actions_widget.leaveEvent = lambda e: self._schedule_hide_actions()
 
-        # Add message_widget
+        # Adiciona o widget da mensagem
         if self.is_user:
             container_layout.addWidget(self.message_widget, 0)
         else:
@@ -143,7 +149,7 @@ class MessageBubble(QWidget):
 
         main_layout.addWidget(self.container)
 
-        # Ensure message widget expands properly
+        # Garante que o widget estica direito
         if self.is_user:
             self.message_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         else:
@@ -292,14 +298,21 @@ class MessageBubble(QWidget):
         self.content_label.setHtml(self._markdown_to_html(display))
         self._adjust_height()
 
+    def _on_link_clicked(self, url):
+        link = url.toString()
+        if re.fullmatch(
+            r"/api/v1/(?:reports/[a-f0-9]{8}/download|chat/attachments/[a-f0-9]{32})", link
+        ):
+            self.report_open_requested.emit(link)
+
     def _markdown_to_html(self, text: str) -> str:
         s = self._scheme
         tp = s.text_primary
 
-        # Escape HTML
+        # Escapa o HTML
         text = text.replace("&", "&").replace("<", "<").replace(">", ">")
 
-        # Code blocks
+        # Blocos de código
         text = re.sub(
             r"```(\w*)\n(.*?)```",
             lambda m: (
@@ -310,18 +323,18 @@ class MessageBubble(QWidget):
             flags=re.DOTALL,
         )
 
-        # Inline code
+        # Código em linha
         text = re.sub(
             r"`([^`]+)`",
             f'<code style="background:{s.code_bg}; border:1px solid {s.code_border}; border-radius:4px; padding:2px 6px; font-family:Consolas,monospace; font-size:13px; color:{s.accent_primary};">\\1</code>',
             text,
         )
 
-        # Bold/italic
+        # Negrito/itálico
         text = re.sub(r"\*\*(.+?)\*\*", f'<b style="color:{tp};">\\1</b>', text)
         text = re.sub(r"\*(.+?)\*", f'<i style="color:{s.text_secondary};">\\1</i>', text)
 
-        # Headers
+        # Cabeçalhos
         text = re.sub(
             r"^### (.+)$",
             f'<h4 style="color:{tp}; margin:12px 0 4px 0; font-size:15px;">\\1</h4>',
@@ -341,7 +354,7 @@ class MessageBubble(QWidget):
             flags=re.MULTILINE,
         )
 
-        # Lists
+        # Listas
         def process_list(match):
             items = match.group(0).strip().split("\n")
             html = f'<ul style="margin:6px 0; padding-left:20px; color:{tp};">'
@@ -354,7 +367,7 @@ class MessageBubble(QWidget):
 
         text = re.sub(r"(?:^[-*] .+\n?)+", process_list, text, flags=re.MULTILINE)
 
-        # Numbered lists
+        # Listas numeradas
         def process_num_list(match):
             items = match.group(0).strip().split("\n")
             html = f'<ol style="margin:6px 0; padding-left:20px; color:{tp};">'
@@ -367,7 +380,7 @@ class MessageBubble(QWidget):
 
         text = re.sub(r"(?:^\d+\. .+\n?)+", process_num_list, text, flags=re.MULTILINE)
 
-        # Tables
+        # Tabelas
         def process_table(match):
             lines = match.group(0).strip().split("\n")
             rows = [
@@ -395,7 +408,7 @@ class MessageBubble(QWidget):
 
         text = re.sub(r"(?:^\|.+\|\n?)+", process_table, text, flags=re.MULTILINE)
 
-        # Images: ![alt](path) -> <img>
+        # Imagens: ![alt](path) -> <img>
         def process_image(m):
             alt = m.group(1)
             src = m.group(2)
@@ -417,7 +430,7 @@ class MessageBubble(QWidget):
             text,
         )
 
-        # Newlines to <br>
+        # Quebras de linha viram <br>
         text = text.replace("\n", "<br>")
 
         return text
@@ -426,7 +439,7 @@ class MessageBubble(QWidget):
         doc = self.content_label.document()
         doc.setTextWidth(self.content_label.viewport().width())
         h = int(doc.size().height()) + 8
-        self.content_label.setMinimumHeight(max(h, 24))
+        self.content_label.setFixedHeight(max(h, 24))
 
     def _fade_in(self):
         from ui.animations import fade_in
@@ -440,12 +453,12 @@ class MessageBubble(QWidget):
             self._render_content()
 
     def _schedule_render(self) -> bool:
-        """Coalesce streaming redraws onto a timer.
+        """Junta os redesenhos do streaming em um temporizador.
 
-        ``update_content`` arrives once per token, and rendering re-parses the
-        whole markdown, so a long answer would cost O(n) per token and freeze
-        the UI.  Marking the bubble dirty and rendering at a fixed cadence keeps
-        the cost linear; the trailing text is picked up on the next tick.
+        ``update_content`` chega uma vez por token, e renderizar relê todo
+        o markdown, então uma resposta longa custaria O(n) por token e
+        travaria a tela. Marcar o balão como sujo e renderizar em ritmo
+        fixo mantém o custo linear; o resto do texto entra no próximo ciclo.
         """
         if not self.is_streaming or self._render_timer is None:
             return False
@@ -480,14 +493,14 @@ class MessageBubble(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Reflow text when bubble resizes
+        # Reajusta o texto quando o balão redimensiona
         self._adjust_height()
 
     def set_scheme(self, scheme):
         self._scheme = scheme
         self._apply_message_style()
         if hasattr(self, "actions_widget"):
-            # Recreate actions with new scheme
+            # Recria as ações com o novo tema
             self.actions_widget.deleteLater()
             self.actions_widget = self._create_actions()
             self.layout().itemAt(0).widget().layout().addWidget(self.actions_widget)

@@ -84,7 +84,8 @@ installer/   -> Windows installer build (Inno Setup)
 - `asyncio_mode = "auto"` — async tests don't need `@pytest.mark.asyncio`
 - Markers: `@pytest.mark.slow`, `@pytest.mark.integration`, `@pytest.mark.unit`
 - `tests/conftest.py` isolates `CELSIUS_PREFERENCES_FILE` and `CELSIUS_CUSTOMER_PROFILE_FILE` to temp dirs
-- Expected: ~1134 passed, 3 skipped
+- `tests/conftest.py` pins `CELSIUS_AGENT__EXPLICIT_MODULE_ACCESS=false`: the machine-local `.env` rollout flag must not leak into the suite; tests needing the policy set `settings.agent.explicit_module_access = True` explicitly
+- Expected: ~2275 passed, 3 skipped (with `-m "not slow and not integration"`)
 - Coverage minimum: 50%
 
 ## What NOT to Commit

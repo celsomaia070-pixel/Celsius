@@ -2,9 +2,7 @@
 
 import builtins
 import json
-import os
 import re
-import tempfile
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -12,7 +10,9 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 
-from core.file_security import restrict_private_file
+from core.file_security import validate_managed_path
+from core.json_persistence import atomic_write_json, locked_path, read_json
+from core.resource_access import current_principal, owns
 from core.telemetry import (
     MetricNames,
     record_metric,
@@ -56,32 +56,67 @@ class ConversationVersion:
     """Tracks conversation version history with backup rotation."""
 
     def __init__(self, conversation_id: str, base_dir: Path) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", conversation_id):
+            raise ValueError("Identificação de conversa inválida.")
         self.conversation_id = conversation_id
-        self.version_dir = base_dir / conversation_id / "versions"
+        self.version_dir = validate_managed_path(
+            base_dir / conversation_id / "versions", data_root=base_dir
+        )
+        # O lock fica fora da pasta removida na exclusão; não apagar um lock em uso.
+        self._lock_path = base_dir / f"{conversation_id}.versions"
         self.version_dir.mkdir(parents=True, exist_ok=True)
 
-    def save_backup(self, data: dict[str, Any], version: int) -> Path:
+    def _version_path(self, version: int) -> Path:
+        if type(version) is not int or version < 1:
+            raise ValueError("Versão de conversa inválida.")
+        return validate_managed_path(
+            self.version_dir / f"v{version}.json", data_root=self.version_dir
+        )
+
+    def _versions(self) -> list[Path]:
+        return sorted(
+            (
+                path
+                for path in self.version_dir.glob("v*.json")
+                if re.fullmatch(r"v[1-9][0-9]*\.json", path.name)
+            ),
+            key=lambda path: int(path.stem[1:]),
+        )
+
+    def save_backup(self, data: dict[str, Any], version: int, *, prune: bool = True) -> Path:
         """Save a versioned backup, pruning old versions beyond _MAX_VERSIONS."""
-        path = self.version_dir / f"v{version}.json"
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        restrict_private_file(path)
-        self._prune(version)
+        path = self._version_path(version)
+        with locked_path(self._lock_path):
+            previous = read_json(path, None)
+            if not owns(data.get("owner_id")) or (previous and not owns(previous.get("owner_id"))):
+                raise PermissionError("Backup não pertence a esta conta.")
+            atomic_write_json(path, data)
+            if prune:
+                self._prune(version)
         return path
 
     def load_version(self, version: int) -> dict[str, Any] | None:
-        path = self.version_dir / f"v{version}.json"
-        if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
-        return None
+        path = self._version_path(version)
+        with locked_path(self._lock_path):
+            data = read_json(path, None)
+            if data is not None and not isinstance(data, dict):
+                raise ValueError("Backup de conversa inválido; original preservado.")
+            return data if data is not None and owns(data.get("owner_id")) else None
+
+    def version_history(self) -> list[int]:
+        with locked_path(self._lock_path):
+            return [int(path.stem[1:]) for path in self._versions()]
 
     def latest_version(self) -> int:
-        versions = sorted(self.version_dir.glob("v*.json"))
-        if not versions:
-            return 0
-        return int(versions[-1].stem[1:])
+        versions = self.version_history()
+        return versions[-1] if versions else 0
+
+    def prune(self) -> None:
+        with locked_path(self._lock_path):
+            self._prune(0)
 
     def _prune(self, current_version: int) -> None:
-        versions = sorted(self.version_dir.glob("v*.json"), key=lambda p: int(p.stem[1:]))
+        versions = self._versions()
         while len(versions) > _MAX_VERSIONS:
             versions.pop(0).unlink(missing_ok=True)
 
@@ -92,6 +127,7 @@ class FullTextSearch:
     def __init__(self) -> None:
         self._lock = RLock()
         self._index: dict[str, list[tuple[str, str, int]]] = {}
+        self._owners: dict[str, str] = {}
         # conversation_id -> [(message_id, content, token_count)]
 
     @trace_function("conversation.search.reindex")
@@ -99,8 +135,10 @@ class FullTextSearch:
         """Rebuild the full index from a list of conversations."""
         with self._lock:
             self._index.clear()
+            self._owners.clear()
             for conv in conversations:
                 cid = conv.get("id", "")
+                self._owners[cid] = conv.get("owner_id") or "local"
                 msgs = conv.get("messages", [])
                 entries: list[tuple[str, str, int]] = []
                 for msg in msgs:
@@ -120,6 +158,8 @@ class FullTextSearch:
 
             results: list[dict[str, Any]] = []
             for cid, entries in self._index.items():
+                if not owns(self._owners.get(cid)):
+                    continue
                 for mid, content, _token_count in entries:
                     content_lower = content.lower()
                     score = sum(content_lower.count(t) for t in query_tokens)
@@ -163,6 +203,7 @@ class FullTextSearch:
         """Index or update a single conversation in the search index."""
         with self._lock:
             cid = conv.get("id", "")
+            self._owners[cid] = conv.get("owner_id") or "local"
             msgs = conv.get("messages", [])
             entries: list[tuple[str, str, int]] = []
             for msg in msgs:
@@ -175,6 +216,7 @@ class FullTextSearch:
     def remove_conversation(self, conversation_id: str) -> None:
         with self._lock:
             self._index.pop(conversation_id, None)
+            self._owners.pop(conversation_id, None)
 
 
 class ConversationManager:
@@ -199,6 +241,7 @@ class ConversationManager:
         now = _now_iso()
         conv: dict[str, Any] = {
             "id": conv_id,
+            "owner_id": current_principal().id,
             "title": title or "Nova conversa",
             "created_at": now,
             "updated_at": now,
@@ -220,6 +263,8 @@ class ConversationManager:
             for path in sorted(self._dir.glob("*.json")):
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
+                    if not owns(data.get("owner_id")):
+                        continue
                     summary = {
                         "id": data.get("id"),
                         "title": data.get("title"),
@@ -236,20 +281,35 @@ class ConversationManager:
     @trace_function("conversation.load")
     def load(self, conversation_id: str) -> dict[str, Any] | None:
         """Load a full conversation including messages."""
-        path = self._dir / f"{conversation_id}.json"
+        path = self._conversation_path(conversation_id)
         if not path.exists():
             return None
         with self._lock:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return deepcopy(data)
+            return deepcopy(data) if owns(data.get("owner_id")) else None
 
     @trace_function("conversation.save")
     def save(self, conversation: dict[str, Any]) -> dict[str, Any]:
         """Save a conversation, incrementing its version and creating a backup."""
+        path = self._conversation_path(conversation["id"])
+        with self._lock, locked_path(path):
+            return self._save_unlocked(conversation)
+
+    def _save_unlocked(self, conversation: dict[str, Any]) -> dict[str, Any]:
+        # Chamado com o lock da conversa, inclusive no read-modify-write de add_message.
         with self._lock:
             conv_id = conversation["id"]
             existing = self._load_raw(conv_id)
-            version = (existing.get("version", 0) if existing else 0) + 1
+            if existing is None and self._conversation_path(conv_id).exists():
+                raise PermissionError("Conversa não encontrada nesta conta.")
+            conversation["owner_id"] = (
+                existing.get("owner_id", "local") if existing else current_principal().id
+            )
+            ver_tracker = ConversationVersion(conv_id, self._dir)
+            # Uma gravação interrompida pode deixar um backup sem o arquivo principal atualizado.
+            version = (
+                max(existing.get("version", 0) if existing else 0, ver_tracker.latest_version()) + 1
+            )
             conversation["version"] = version
             conversation["updated_at"] = _now_iso()
 
@@ -262,10 +322,10 @@ class ConversationManager:
                 if not self._is_default_title(auto):
                     conversation["title"] = auto
 
-            ver_tracker = ConversationVersion(conv_id, self._dir)
-            ver_tracker.save_backup(conversation, version)
+            ver_tracker.save_backup(conversation, version, prune=False)
 
             self._write(conversation)
+            ver_tracker.prune()
             self._search.index_conversation(conversation)
 
             record_metric(MetricNames.TOOL_CALLS_TOTAL, 1, {"operation": "conversation.save"})
@@ -278,15 +338,18 @@ class ConversationManager:
 
     def load_version(self, conversation_id: str, version: int) -> dict[str, Any] | None:
         """Load a specific backup version of a conversation."""
+        if self._conversation_path(conversation_id).exists() and self.load(conversation_id) is None:
+            return None
         vt = ConversationVersion(conversation_id, self._dir)
         data = vt.load_version(version)
-        return deepcopy(data) if data else None
+        return deepcopy(data) if data and owns(data.get("owner_id")) else None
 
     def get_version_history(self, conversation_id: str) -> builtins.list[int]:
         """Return sorted list of available version numbers."""
+        if self.load(conversation_id) is None:
+            return []
         vt = ConversationVersion(conversation_id, self._dir)
-        files = sorted(vt.version_dir.glob("v*.json"))
-        return [int(f.stem[1:]) for f in files]
+        return vt.version_history()
 
     # ------------------------------------------------------------------
     # Messages
@@ -301,7 +364,7 @@ class ConversationManager:
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Append a message to a conversation and save it."""
-        with self._lock:
+        with self._lock, locked_path(self._conversation_path(conversation_id)):
             conv = self._load_raw(conversation_id)
             if conv is None:
                 raise ValueError(f"Conversation {conversation_id} not found")
@@ -317,7 +380,7 @@ class ConversationManager:
             if len(conv.get("messages", [])) == 1 and self._is_default_title(conv.get("title", "")):
                 conv["title"] = self._auto_title(conv)
 
-            self.save(conv)
+            self._save_unlocked(conv)
             record_metric(
                 "celsius.conversation.messages.total",
                 len(conv["messages"]),
@@ -335,7 +398,9 @@ class ConversationManager:
             conversations = []
             for path in self._dir.glob("*.json"):
                 try:
-                    conversations.append(json.loads(path.read_text(encoding="utf-8")))
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    # O índice compartilhado filtra o dono antes de pontuar e paginar.
+                    conversations.append(data)
                 except (json.JSONDecodeError, KeyError):
                     continue
             self._search.reindex(conversations)
@@ -344,6 +409,7 @@ class ConversationManager:
         """Full-text search across all conversations."""
         with trace_span("conversation.search", {"query_length": len(query)}):
             results = self._search.search(query, limit=limit)
+            results = [item for item in results if self.load(item["conversation_id"]) is not None]
             record_metric(MetricNames.MEMORY_SEARCHES_TOTAL, 1, {"source": "conversation"})
             return results
 
@@ -359,6 +425,8 @@ class ConversationManager:
             for path in self._dir.glob("*.json"):
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
+                    if not owns(data.get("owner_id")):
+                        continue
                     updated = data.get("updated_at", "")
                     if start_date and updated < start_date:
                         continue
@@ -410,14 +478,18 @@ class ConversationManager:
 
     def delete(self, conversation_id: str) -> bool:
         """Delete a conversation and its version backups."""
-        with self._lock:
-            path = self._dir / f"{conversation_id}.json"
+        path = self._conversation_path(conversation_id)
+        with self._lock, locked_path(path), locked_path(self._dir / f"{conversation_id}.versions"):
+            if path.exists() and self._load_raw(conversation_id) is None:
+                return False
             if path.exists():
                 path.unlink()
-            version_dir = self._dir / conversation_id / "versions"
+            version_dir = validate_managed_path(
+                self._dir / conversation_id / "versions", data_root=self._dir
+            )
             if version_dir.exists():
                 for f in version_dir.glob("v*.json"):
-                    f.unlink()
+                    validate_managed_path(f, data_root=version_dir).unlink()
                 version_dir.rmdir()
             parent = self._dir / conversation_id
             if parent.exists():
@@ -431,24 +503,19 @@ class ConversationManager:
     # ------------------------------------------------------------------
 
     def _load_raw(self, conversation_id: str) -> dict[str, Any] | None:
-        path = self._dir / f"{conversation_id}.json"
+        path = self._conversation_path(conversation_id)
         if not path.exists():
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if owns(data.get("owner_id")) else None
 
     def _write(self, conversation: dict[str, Any]) -> None:
-        path = self._dir / f"{conversation['id']}.json"
-        self._dir.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            dir=self._dir,
-            text=True,
-        )
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(conversation, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_name, path)
-        restrict_private_file(path)
+        atomic_write_json(self._conversation_path(conversation["id"]), conversation)
+
+    def _conversation_path(self, conversation_id: str) -> Path:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", conversation_id):
+            raise ValueError("Identificação de conversa inválida.")
+        return validate_managed_path(self._dir / f"{conversation_id}.json", data_root=self._dir)
 
     @staticmethod
     def _auto_title(conv: dict[str, Any]) -> str:

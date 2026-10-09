@@ -1,11 +1,11 @@
-"""Hybrid tool retrieval: semantic union, intent gate and top-k floor.
+"""Recuperação híbrida de ferramentas: união semântica, trava de intenção e piso top-k.
 
-The encoder is faked with explicit, orthogonal one-hot directions so a test can
-say exactly which tool is "close" to the query and prove which signal produced
-the result. ``tests/conftest.py`` mocks SentenceTransformer with a *random*
-encoder; the scores that produces are ~0 (sd ~= 0.05 for 384 dims), far below
-``tool_retrieval_min_score`` and ``operational_intent_min_score``, so production
-code paths stay deterministic under the suite's own mock too.
+O codificador é simulado com direções únicas e ortogonais para que um teste
+diga exatamente qual ferramenta está "perto" da pergunta e prove qual sinal gerou
+o resultado. O `tests/conftest.py` simula o SentenceTransformer com um codificador
+*aleatório*; as notas que ele gera ficam perto de 0 (desvio de uns 0.05 para 384
+dimensões), bem abaixo de `tool_retrieval_min_score` e `operational_intent_min_score`,
+então os caminhos de produção seguem previsíveis mesmo com a simulação da suíte.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ def _direction(index: int) -> np.ndarray:
     return vector
 
 
-#: Orthogonal directions, so cosine similarity is 1.0 only for the pair that
-#: shares a direction and exactly 0.0 for everything else.
+#: Direções ortogonais, então a similaridade de cosseno é 1.0 só para o par que
+#: divide a direção e exatamente 0.0 para todo o resto.
 DOCUMENTS = _direction(0)
 STOCK = _direction(1)
 CODE = _direction(2)
@@ -37,7 +37,7 @@ UNRELATED = _direction(7)
 
 
 def _tool_direction(text: str) -> np.ndarray:
-    """Map a tool's semantic text to the direction that tool stands for."""
+    """Mapeia o texto semântico da ferramenta para a direção que ela representa."""
     if "listar documentos rag" in text:
         return DOCUMENTS
     if "listar estoque" in text:
@@ -48,12 +48,12 @@ def _tool_direction(text: str) -> np.ndarray:
 
 
 class FakeEncoder:
-    """Deterministic stand-in for SentenceTransformer.
+    """Substituto previsível do SentenceTransformer.
 
-    Tool texts resolve through :func:`_tool_direction`; the query resolves
-    through ``query_direction``, so a test declares its scenario by naming one
-    direction instead of writing a resolver. Every batch is recorded, letting a
-    test assert the static tool embeddings were encoded exactly once.
+    Os textos das ferramentas passam por :func:`_tool_direction`; a pergunta passa
+    por `query_direction`, então um teste descreve seu cenário nomeando uma
+    direção em vez de escrever um resolvedor. Todo lote é guardado, deixando um
+    teste verificar que os vetores estáticos foram codificados exatamente uma vez.
     """
 
     def __init__(self, query_direction):
@@ -77,7 +77,7 @@ class FakeEncoder:
 
 @pytest.fixture
 def fake_encoder(monkeypatch):
-    """Install a fake encoder and clear the cached vectors around the test."""
+    """Instala um codificador falso e limpa os vetores guardados no teste."""
 
     def install(text: str, direction) -> FakeEncoder:
         encoder = FakeEncoder(direction).for_query(text)
@@ -91,13 +91,12 @@ def fake_encoder(monkeypatch):
 
 @pytest.fixture
 def agent_settings(monkeypatch):
-    """The **live** ``AgentModeSettings``, not the session-scoped snapshot.
+    """O `AgentModeSettings` **vivo**, não a cópia da sessão.
 
-    ``core.settings.reset_settings()`` (exercised by ``tests/test_settings.py``)
-    rebuilds the singleton, which leaves the session ``settings`` fixture holding
-    a stale object whose mutations production code never sees. Resolving it per
-    test keeps these assertions honest, and ``monkeypatch`` still undoes every
-    change, so nothing leaks forward either.
+    O `core.settings.reset_settings()` (usado em `tests/test_settings.py`)
+    reconstrói o objeto global, deixando a fixture `settings` da sessão com um
+    objeto velho que o código de produção nunca vê. Resolver por teste mantém
+    estas verificações honestas, e o `monkeypatch` desfaz tudo, então nada vaza.
     """
     from core.settings import get_settings
 
@@ -111,7 +110,7 @@ def _names(question: str, *, has_document: bool = False) -> set[str]:
 
 
 def _lexical_names(question: str) -> set[str]:
-    """What the keyword map alone decides, with retrieval disabled."""
+    """O que só o mapa de palavras-chave decide, com a recuperação desligada."""
     return set(ai_react._keywords_para_ferramentas(question))
 
 
@@ -156,21 +155,24 @@ class TestIntentGate:
         assert not tool_retrieval.is_operational("   ")
 
     def test_noun_must_match_on_word_boundaries(self):
-        # "itensismo" contains "itens" but is not a stock request.
+        # "itensismo" contém "itens", mas não é um pedido de estoque.
         assert not tool_retrieval.is_operational("explique o itensismo da palavra")
 
     def test_high_similarity_alone_opens_the_gate(self):
-        # The paraphrase carries no known noun; confidence is the only reason left.
+        # A paráfrase não tem substantivo conhecido; só resta a confiança.
         assert tool_retrieval.is_operational("me mostre o que guardei", {"listar_estoque": 0.9})
 
-    def test_low_similarity_does_not_open_the_gate(self):
-        assert not tool_retrieval.is_operational("me mostre o que guardei", {"listar_estoque": 0.1})
+    def test_weak_similarity_does_not_override_explicit_local_intent(self):
+        assert tool_retrieval.is_operational("me mostre o que guardei", {"listar_estoque": 0.1})
+
+    def test_high_similarity_never_makes_general_questions_operational(self):
+        assert not tool_retrieval.is_operational("Explique energia solar", {"listar_estoque": 0.99})
 
 
 class TestSelection:
     def test_lexical_map_alone_misses_the_paraphrase(self):
-        # Establishes the bug this module exists to fix: the phrase names no tool
-        # keyword, so the document tools are never offered.
+        # Mostra o erro que este módulo existe para corrigir: a frase não nomeia
+        # nenhuma palavra-chave, então as ferramentas de documento nunca aparecem.
         assert "listar_documentos_rag" not in _lexical_names("quais documentos eu tenho")
 
     def test_semantic_retrieval_finds_the_hidden_tool(self, fake_encoder):
@@ -179,15 +181,16 @@ class TestSelection:
         assert "listar_documentos_rag" in _names("quais documentos eu tenho")
 
     def test_general_question_keeps_zero_tools(self, fake_encoder):
-        # No lexical hit, no domain noun, and the encoder says the question is
-        # unrelated to every tool: the model must still be reached with nothing.
+        # Sem acerto léxico, sem substantivo do assunto, e o codificador diz que
+        # a pergunta não tem nada a ver com as ferramentas: o modelo ainda precisa
+        # ser chamado sem nada.
         fake_encoder("Explique energia solar", UNRELATED)
 
         assert _names("Explique energia solar") == set()
 
     def test_lexical_matches_are_never_dropped(self, fake_encoder):
-        # The ranker is useless here (everything scores 0), so the keyword match
-        # is the only thing that can keep this tool available.
+        # O ranqueador não serve aqui (tudo fica com 0), então só o acerto de
+        # palavra-chave pode manter esta ferramenta disponível.
         assert "listar_arquivos" in _lexical_names("liste os arquivos")
 
         fake_encoder("liste os arquivos", UNRELATED)
@@ -197,8 +200,8 @@ class TestSelection:
     def test_top_k_bounds_the_semantic_contribution(
         self, fake_encoder, agent_settings, monkeypatch
     ):
-        # Every tool scores 1.0, so only the cap can hold this back. The lexical
-        # hit is additive and outside the cap, hence the union is top_k + 1.
+        # Toda ferramenta fica com 1.0, então só o teto pode segurar. O acerto
+        # léxico soma por fora do teto, por isso a união é top_k + 1.
         fake_encoder("liste os documentos do cliente", DOCUMENTS)
         monkeypatch.setattr(agent_settings, "tool_retrieval_top_k", 4)
 
@@ -208,8 +211,8 @@ class TestSelection:
         assert len(names) < len(REGISTRO_FERRAMENTAS)
 
     def test_operational_request_without_any_signal_gets_the_floor(self, fake_encoder):
-        # "componentes" is a known domain noun but appears in no tool keyword
-        # list, and the encoder is orthogonal to every tool.
+        # "componentes" é um substantivo conhecido do assunto, mas não está em
+        # nenhuma palavra-chave de ferramenta, e o codificador é ortogonal a tudo.
         assert _lexical_names("quais componentes temos") == set()
 
         fake_encoder("quais componentes temos", UNRELATED)
@@ -222,8 +225,8 @@ class TestSelection:
         assert _names("Explique energia solar") == set()
 
     def test_pedagogical_request_keeps_the_business_report_out(self, fake_encoder):
-        # Maximum similarity for the business report generator would otherwise
-        # expose it, but it answers stock/CRM data, not school documents.
+        # A similaridade máxima do gerador de relatório empresarial iria expô-lo,
+        # mas ele responde dados de estoque/CRM, não documentos escolares.
         fake_encoder("Gere um relatorio pedagogico PEI do aluno", SCHOOL)
 
         names = _names("Gere um relatorio pedagogico PEI do aluno")
@@ -232,8 +235,8 @@ class TestSelection:
         assert "gerar_relatorio_local" not in names
 
     def test_attachment_discards_still_win_over_retrieval(self, fake_encoder):
-        # processar_arquivo is deliberately dropped for an already-extracted
-        # attachment, even when the ranker wants it.
+        # O processar_arquivo é descartado de propósito para anexo já extraído,
+        # mesmo quando o ranqueador o quer.
         fake_encoder("liste os documentos", DOCUMENTS)
 
         names = _names("liste os documentos", has_document=True)
@@ -242,6 +245,53 @@ class TestSelection:
 
 
 class TestCaching:
+    def test_subsets_and_order_changes_reuse_vectors_without_exposing_other_tools(
+        self, fake_encoder
+    ):
+        encoder = fake_encoder("meus documentos", DOCUMENTS)
+        first, second = REGISTRO_FERRAMENTAS[:2]
+        assert set(tool_retrieval._tool_embeddings([first])) == {first.nome}
+        assert set(tool_retrieval._tool_embeddings([second, first])) == {first.nome, second.nome}
+        assert set(tool_retrieval._tool_embeddings([second])) == {second.nome}
+        assert len(encoder.batches) == 2
+        assert len(encoder.batches[-1]) == 1
+
+    def test_changed_tool_description_invalidates_only_its_vector(self, fake_encoder, monkeypatch):
+        encoder = fake_encoder("meus documentos", DOCUMENTS)
+        tools = REGISTRO_FERRAMENTAS[:2]
+        tool_retrieval._tool_embeddings(tools)
+        monkeypatch.setattr(tools[0], "descricao", "Descrição alterada")
+        tool_retrieval._tool_embeddings(tools)
+        assert [len(batch) for batch in encoder.batches] == [2, 1]
+
+    def test_model_change_invalidates_tool_vectors(self, fake_encoder, monkeypatch):
+        from core.settings import get_settings
+
+        encoder = fake_encoder("meus documentos", DOCUMENTS)
+        tools = REGISTRO_FERRAMENTAS[:2]
+        tool_retrieval._tool_embeddings(tools)
+        monkeypatch.setattr(get_settings().model, "embedding_model", "other-model")
+        tool_retrieval._tool_embeddings(tools)
+        assert len(encoder.batches) == 2
+
+    def test_disabled_retrieval_never_loads_the_encoder(self, monkeypatch, agent_settings):
+        monkeypatch.setattr(agent_settings, "tool_retrieval_enabled", False)
+        monkeypatch.setattr(tool_retrieval, "get_embedding_model", lambda: pytest.fail("encoder"))
+        assert tool_retrieval.score_tools("liste meus documentos") == {}
+
+    def test_timeout_does_not_publish_partial_tool_vectors(self, fake_encoder, monkeypatch):
+        from core.operation_control import OperationTimeoutError
+
+        encoder = fake_encoder("meus documentos", DOCUMENTS)
+
+        def timeout(*a, **kw):
+            raise OperationTimeoutError()
+
+        monkeypatch.setattr(encoder, "encode", timeout)
+        with pytest.raises(OperationTimeoutError):
+            tool_retrieval._tool_embeddings(REGISTRO_FERRAMENTAS[:2])
+        assert not tool_retrieval._embeddings
+
     def test_static_tool_embeddings_are_encoded_once(self, fake_encoder):
         encoder = fake_encoder("quais documentos eu tenho", DOCUMENTS)
 
@@ -249,8 +299,9 @@ class TestCaching:
         ai_react._filtrar_ferramentas("qual o estoque de parafusos")
         ai_react._filtrar_ferramentas("meus clientes")
 
-        batches_com_todas = [b for b in encoder.batches if len(b) == len(REGISTRO_FERRAMENTAS)]
-        assert len(batches_com_todas) == 1
+        descriptions = {tool_retrieval.tool_semantic_text(t) for t in REGISTRO_FERRAMENTAS}
+        encoded = [text for batch in encoder.batches for text in batch if text in descriptions]
+        assert encoded and len(encoded) == len(set(encoded))
 
     def test_reset_clears_the_cache(self, fake_encoder):
         encoder = fake_encoder("quais documentos eu tenho", DOCUMENTS)
@@ -259,8 +310,21 @@ class TestCaching:
         tool_retrieval.reset_tool_embeddings()
         ai_react._filtrar_ferramentas("quais documentos eu tenho")
 
-        batches_com_todas = [b for b in encoder.batches if len(b) == len(REGISTRO_FERRAMENTAS)]
-        assert len(batches_com_todas) == 2
+        descriptions = {tool_retrieval.tool_semantic_text(t) for t in REGISTRO_FERRAMENTAS}
+        encoded = [text for batch in encoder.batches for text in batch if text in descriptions]
+        assert encoded and all(encoded.count(text) == 2 for text in set(encoded))
+
+    def test_read_query_does_not_semantically_propose_mutations(self, monkeypatch):
+        seen = []
+
+        def score(text, tools):
+            seen.extend(tool.nome for tool in tools)
+            return {tool.nome: 1.0 for tool in tools}
+
+        monkeypatch.setattr(tool_retrieval, "score_tools", score)
+        ai_react._filtrar_ferramentas("o que já está armazenado aqui?")
+        assert "listar_documentos_rag" in seen
+        assert not {"saida_estoque", "salvar_memoria", "remover_documento"} & set(seen)
 
     def test_missing_encoder_degrades_to_the_lexical_path(self, monkeypatch):
         monkeypatch.setattr(tool_retrieval, "get_embedding_model", lambda: None)

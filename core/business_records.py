@@ -1,18 +1,20 @@
 import json
 import logging
-import os
-import tempfile
 import threading
 import uuid
-from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from core.file_security import restrict_private_file
+from core.json_persistence import locked_path
+from core.legacy_storage import legacy_signature, require_unchanged_legacy
+from core.module_access_context import current_access
+from core.module_tool_access import require_sources
 from core.modules import get_module_definition
 from core.settings import get_settings
+from core.sqlite_store import connect, db_path_for
+from core.store_audit import record_write
 
 logger = logging.getLogger(__name__)
 
@@ -46,73 +48,194 @@ class BusinessRecord:
 
 
 class BusinessRecordService:
-    """Simple local registry for modular business records."""
+    """Cadastro local simples para registros empresariais por módulo."""
 
     def __init__(self, data_file: Path | None = None, settings: Any | None = None):
+        require_sources()
+        decision = current_access()
+        if decision is not None and not (decision.grant.modules - {"memory"}):
+            raise PermissionError("Sem permissão para consultar cadastros empresariais.")
         self.settings = settings or get_settings()
         self.data_file = (
             Path(data_file) if data_file else self.settings.data_dir / "business_records.json"
         )
-        self._records: dict[str, BusinessRecord] = {}
         self._lock = threading.RLock()
+        self._db_path = db_path_for(self.data_file)
         self._load()
 
     def _load(self) -> None:
-        with self._lock:
-            self._records = {}
-            if not self.data_file.exists():
-                return
-            try:
-                raw = json.loads(self.data_file.read_text(encoding="utf-8"))
-                records_raw = raw.get("records", []) if isinstance(raw, dict) else []
-                for record_data in records_raw:
-                    record = BusinessRecord.from_dict(record_data)
-                    if get_module_definition(record.module_id):
-                        self._records[record.id] = record
-            except Exception as exc:
-                logger.error("Erro ao ler registros modulares: %s", exc)
-
-    def _save(self) -> None:
-        with self._lock:
-            data = {"records": [record.to_dict() for record in self._records.values()]}
-            self.data_file.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                prefix=f".{self.data_file.name}.",
-                suffix=".tmp",
-                dir=self.data_file.parent,
-                text=True,
+        with self._lock, locked_path(self._db_path), connect(self.data_file) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS business_records "
+                "(id TEXT PRIMARY KEY, module_id TEXT NOT NULL, payload TEXT NOT NULL)"
             )
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as file:
-                    json.dump(data, file, ensure_ascii=False, indent=2)
-                os.replace(tmp_name, self.data_file)
-                restrict_private_file(self.data_file)
-            except Exception as exc:
-                logger.error("Erro ao salvar registros modulares: %s", exc)
-                with suppress(OSError):
-                    os.unlink(tmp_name)
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS business_records_module ON business_records(module_id)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS business_records_meta "
+                "(key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            imported = connection.execute(
+                "SELECT value FROM business_records_meta WHERE key = 'legacy_imported'"
+            ).fetchone()
+            if imported:
+                signature = connection.execute(
+                    "SELECT value FROM business_records_meta WHERE key = 'legacy_signature'"
+                ).fetchone()
+                if signature is None:
+                    # Bases migradas por uma versão intermediária que registrava
+                    # apenas 'legacy_imported' não têm assinatura. Adota a atual
+                    # como referência em vez de bloquear a abertura: o SQLite já
+                    # contém os registros e o JSON foi preservado.
+                    self._legacy_signature = self._signature()
+                    logger.warning(
+                        "Assinatura de cadastros legados ausente; adotada referência atual. "
+                        "Alterações anteriores não puderam ser verificadas."
+                    )
+                    connection.execute(
+                        "INSERT OR IGNORE INTO business_records_meta VALUES "
+                        "('legacy_signature', ?)",
+                        (json.dumps(self._legacy_signature),),
+                    )
+                else:
+                    self._legacy_signature = json.loads(signature["value"])
+                    self._check_legacy_signature()
+                return
+            if self.data_file.exists():
+                if current_access() is not None:
+                    raise PermissionError(
+                        "A base de cadastros precisa ser preparada fora do chat antes "
+                        "do acesso seletivo. O arquivo original foi preservado."
+                    )
+                signature_before = self._signature()
+                raw = json.loads(self.data_file.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict) or not isinstance(raw.get("records"), list):
+                    raise ValueError("Base de cadastros legada inválida; migração cancelada.")
+                for values in raw["records"]:
+                    record = BusinessRecord.from_dict(values)
+                    self._insert(connection, record)
+                require_unchanged_legacy(self.data_file, signature_before)
+            connection.execute("INSERT INTO business_records_meta VALUES ('legacy_imported', '1')")
+            self._legacy_signature = self._signature()
+            connection.execute(
+                "INSERT INTO business_records_meta VALUES ('legacy_signature', ?)",
+                (json.dumps(self._legacy_signature),),
+            )
+
+    def _signature(self) -> list[int] | None:
+        return legacy_signature(self.data_file)
+
+    def _check_legacy_signature(self) -> None:
+        require_unchanged_legacy(self.data_file, self._legacy_signature)
+
+    @staticmethod
+    def _insert(connection, record: BusinessRecord) -> None:
+        connection.execute(
+            "INSERT INTO business_records (id, module_id, payload) VALUES (?, ?, ?)",
+            (record.id, record.module_id, json.dumps(record.to_dict(), ensure_ascii=False)),
+        )
+
+    @staticmethod
+    def _scope_filter() -> tuple[str, tuple[str, ...]]:
+        from core.module_access import MODULE_ACCESS_NAMES
+        from core.resource_access import current_principal
+
+        decision = current_access()
+        principal = current_principal()
+        if decision is None and principal.id == "local":
+            return "", ()
+        require_sources()
+        allowed = {source for source in MODULE_ACCESS_NAMES if principal.allows(source)}
+        if decision is not None:
+            allowed &= decision.grant.modules
+        modules = tuple(sorted(allowed))
+        if not modules:
+            raise PermissionError("Sem permissão para consultar cadastros empresariais.")
+        return " AND module_id IN (" + ",".join("?" for _ in modules) + ")", modules
+
+    def _get(self, connection, record_id: str) -> BusinessRecord | None:
+        clause, modules = self._scope_filter()
+        row = connection.execute(
+            "SELECT payload FROM business_records WHERE id = ?" + clause,
+            (record_id, *modules),
+        ).fetchone()
+        return BusinessRecord.from_dict(json.loads(row["payload"])) if row else None
+
+    def save_generated_report(self, title: str, fields: dict[str, str]) -> BusinessRecord:
+        """Insere a saída desta tarefa sem ler a coleção de relatórios."""
+        from core.module_tool_access import report_sources
+
+        sources = report_sources(fields.get("fonte_dados", ""))
+        if not sources:
+            raise PermissionError("Relatório sem fonte operacional definida.")
+        require_sources(*sources)
+        from core.resource_access import require_module
+
+        require_module("reports", "write")
+        record = BusinessRecord(
+            id=str(uuid.uuid4())[:8],
+            module_id="reports",
+            title=title,
+            fields=fields,
+        )
+        from core.transaction_audit import audit_operation
+
+        with (
+            self._lock,
+            audit_operation("reports", "save_generated_report"),
+            connect(self.data_file) as connection,
+        ):
+            self._check_legacy_signature()
+            self._insert(connection, record)
+        record_write(self.settings, "reports", "save_generated_report", "committed", value=record)
+        return record
 
     def list_by_module(self, module_id: str) -> list[BusinessRecord]:
-        with self._lock:
-            records = [record for record in self._records.values() if record.module_id == module_id]
+        require_sources(module_id)
+        self._check_legacy_signature()
+        with self._lock, connect(self.data_file) as connection:
+            rows = connection.execute(
+                "SELECT payload FROM business_records WHERE module_id = ?", (module_id,)
+            )
+            records = [BusinessRecord.from_dict(json.loads(row["payload"])) for row in rows]
             return sorted(records, key=lambda record: record.updated_at, reverse=True)
 
     def get(self, record_id: str) -> BusinessRecord | None:
-        with self._lock:
-            return self._records.get(record_id)
+        self._scope_filter()
+        self._check_legacy_signature()
+        with self._lock, connect(self.data_file) as connection:
+            return self._get(connection, record_id)
 
     def save_record(
         self, module_id: str, title: str, fields: dict[str, str], record_id: str = ""
     ) -> BusinessRecord:
+        require_sources(module_id)
+        from core.resource_access import require_module
+
+        require_module(module_id, "write")
+        self._check_legacy_signature()
         title = title.strip()
         if not title:
             raise ValueError("Titulo do registro e obrigatorio.")
         if get_module_definition(module_id) is None:
             raise ValueError("Modulo desconhecido.")
 
-        with self._lock:
-            if record_id and record_id in self._records:
-                record = self._records[record_id]
+        from core.transaction_audit import audit_operation
+
+        with (
+            self._lock,
+            audit_operation(module_id, "save_record"),
+            connect(self.data_file) as connection,
+        ):
+            connection.execute("BEGIN IMMEDIATE")
+            record = self._get(connection, record_id) if record_id else None
+            if record_id and record is None:
+                raise ValueError("Registro não encontrado nas fontes autorizadas.")
+            if record is not None:
+                if record.module_id != module_id:
+                    raise ValueError("O registro pertence a outro módulo.")
                 record.title = title
                 record.fields = {key: value.strip() for key, value in fields.items()}
                 record.updated_at = _now()
@@ -123,17 +246,35 @@ class BusinessRecordService:
                     title=title,
                     fields={key: value.strip() for key, value in fields.items()},
                 )
-                self._records[record.id] = record
-            self._save()
-            return record
+                self._insert(connection, record)
+            connection.execute(
+                "UPDATE business_records SET payload = ? WHERE id = ? AND module_id = ?",
+                (json.dumps(record.to_dict(), ensure_ascii=False), record.id, module_id),
+            )
+        record_write(self.settings, module_id, "save_record", "committed", value=record)
+        return record
 
     def delete(self, record_id: str) -> bool:
-        with self._lock:
-            if record_id not in self._records:
+        from contextlib import ExitStack
+
+        from core.transaction_audit import audit_operation, current_operation
+
+        self._scope_filter()
+        self._check_legacy_signature()
+        with self._lock, ExitStack() as context, connect(self.data_file) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record = self._get(connection, record_id)
+            if record is None:
                 return False
-            del self._records[record_id]
-            self._save()
-            return True
+            require_sources(record.module_id)
+            from core.resource_access import require_module
+
+            require_module(record.module_id, "write")
+            context.enter_context(audit_operation(record.module_id, "delete"))
+            connection.set_audit_operation(current_operation())
+            connection.execute("DELETE FROM business_records WHERE id = ?", (record_id,))
+        record_write(self.settings, record.module_id, "delete", "committed", value=record)
+        return True
 
     def search(self, module_id: str, term: str) -> list[BusinessRecord]:
         query = term.strip().lower()

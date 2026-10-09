@@ -53,11 +53,19 @@ class ToolResult:
     tool: str
     data: Any = None
     error: ToolError | None = None
+    display_text: str | None = None
 
     def __str__(self) -> str:
         if self.ok:
+            if self.display_text is not None:
+                return self.display_text
             return str(self.data) if self.data is not None else ""
         return str(self.error) if self.error else ""
+
+    @property
+    def model_content(self) -> str:
+        """Keep record references available to tools without exposing them in chat."""
+        return str(self.data) if self.ok and self.display_text is not None else str(self)
 
     # Delegate string methods for backward compatibility
     def __getattr__(self, name: str):
@@ -76,8 +84,8 @@ class ToolResult:
         return len(str(self))
 
     @staticmethod
-    def success(tool: str, data: Any = None) -> ToolResult:
-        return ToolResult(ok=True, tool=tool, data=data)
+    def success(tool: str, data: Any = None, *, display_text: str | None = None) -> ToolResult:
+        return ToolResult(ok=True, tool=tool, data=data, display_text=display_text)
 
     @staticmethod
     def failure(

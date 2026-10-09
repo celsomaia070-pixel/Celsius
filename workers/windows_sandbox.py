@@ -1,7 +1,7 @@
-"""Windows-specific sandboxing using Win32 Job Objects via ctypes.
+"""Sandbox só para Windows usando Job Objects do Win32 via ctypes.
 
-Provides CPU time limits, memory limits, and process tree restrictions
-without requiring pywin32 as a dependency.
+Limita tempo de CPU e memória e impede processos filhos extras,
+sem precisar do pywin32.
 """
 
 import ctypes
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 from core.sandbox import build_restricted_wrapper
 
-# Win32 constants
+# Constantes do Win32
 JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
 JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
 JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
@@ -36,7 +36,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 @dataclass
 class WindowsSandboxConfig:
-    """Configuration for Windows sandbox limits."""
+    """Limites do sandbox no Windows."""
 
     cpu_time_limit_seconds: int = 30
     process_memory_limit_mb: int = 256
@@ -48,7 +48,7 @@ class WindowsSandboxConfig:
 
 @dataclass
 class WindowsSandboxResult:
-    """Result from a Windows sandboxed execution."""
+    """Resultado da execução isolada no Windows."""
 
     stdout: str
     stderr: str
@@ -62,7 +62,7 @@ class WindowsSandboxResult:
 
 
 def _create_job_object() -> ctypes.wintypes.HANDLE:
-    """Create a Win32 Job Object."""
+    """Cria um Job Object do Win32."""
     job_handle = kernel32.CreateJobObjectW(None, None)
     if not job_handle:
         raise ctypes.WinError(ctypes.get_last_error())
@@ -70,9 +70,9 @@ def _create_job_object() -> ctypes.wintypes.HANDLE:
 
 
 def _configure_job_limits(job_handle: ctypes.wintypes.HANDLE, config: WindowsSandboxConfig) -> None:
-    """Set resource limits on a Job Object using JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
+    """Define limites de recursos no Job Object usando JOBOBJECT_EXTENDED_LIMIT_INFORMATION.
 
-    Layout (x64, packed via struct module):
+    Estrutura (x64, montada com o módulo struct):
       BasicLimitInformation (64 bytes):
         [0..7]   PerProcessUserTimeLimit  (int64)
         [8..15]  PerJobUserTimeLimit      (int64)
@@ -85,7 +85,7 @@ def _configure_job_limits(job_handle: ctypes.wintypes.HANDLE, config: WindowsSan
         [48..55] Affinity                 (uint64)
         [56..59] PriorityClass            (uint32)
         [60..63] SchedulingClass          (uint32)
-      IoInfo (48 bytes, all zeros):
+      IoInfo (48 bytes, tudo zero):
         [64..111]
       ProcessMemoryLimit (uint64):
         [112..119]
@@ -121,24 +121,24 @@ def _configure_job_limits(job_handle: ctypes.wintypes.HANDLE, config: WindowsSan
         "QQQQ",  # ProcMem(8) + JobMem(8) + PeakProc(8) + PeakJob(8) = 32
         # BasicLimitInformation
         0,  # PerProcessUserTimeLimit
-        max(0, config.cpu_time_limit_seconds) * 10_000_000,  # 100-nanosecond units
+        max(0, config.cpu_time_limit_seconds) * 10_000_000,  # unidades de 100 nanossegundos
         flags,  # LimitFlags
         0,  # padding
         4 * 1024 * 1024,  # MinimumWorkingSetSize (4MB)
         256 * 1024 * 1024,  # MaximumWorkingSetSize (256MB)
         config.active_process_limit,  # ActiveProcessLimit
         0,  # padding
-        0,  # Affinity (all cores)
+        0,  # Affinity (todos os núcleos)
         0,  # PriorityClass
         0,  # SchedulingClass
-        # IoInfo (all zeros)
+        # IoInfo (tudo zero)
         0,
         0,
         0,
         0,
         0,
         0,
-        # Memory limits
+        # Limites de memória
         config.process_memory_limit_mb * 1024 * 1024,  # ProcessMemoryLimit
         config.job_memory_limit_mb * 1024 * 1024,  # JobMemoryLimit
         0,  # PeakProcessMemoryUsed
@@ -156,10 +156,10 @@ def _configure_job_limits(job_handle: ctypes.wintypes.HANDLE, config: WindowsSan
 
 
 def _sandbox_env() -> dict[str, str]:
-    """Create a minimal environment for the subprocess.
+    """Cria um ambiente mínimo para o subprocesso.
 
-    Uses the shared allowlist implementation so both execution paths remain
-    identical.
+    Usa a lista permitida compartilhada para que os dois caminhos
+    de execução fiquem iguais.
     """
     from core.sandbox import build_sandbox_env
 
@@ -172,7 +172,7 @@ def executar_codigo_windows(
     max_output: int = 50000,
     config: WindowsSandboxConfig | None = None,
 ) -> WindowsSandboxResult:
-    """Execute Python code in a Windows sandboxed subprocess using Job Objects."""
+    """Executa código Python em subprocesso isolado no Windows usando Job Objects."""
     config = config or WindowsSandboxConfig(cpu_time_limit_seconds=timeout)
 
     temp_path = None
@@ -190,8 +190,8 @@ def executar_codigo_windows(
             temp_path = f.name
 
         env = _sandbox_env()
-        # Windows venv launchers spawn a second process, forbidden by our Job Object.
-        # Restricted code uses stdlib only and does not need the venv's packages.
+        # Lançadores de venv no Windows criam um segundo processo, proibido pelo Job Object.
+        # O código restrito usa só a stdlib e não precisa dos pacotes da venv.
         executable = getattr(sys, "_base_executable", sys.executable)
         if getattr(sys, "frozen", False) or not os.path.isfile(executable):
             return WindowsSandboxResult(
@@ -222,8 +222,8 @@ def executar_codigo_windows(
             )
 
             try:
-                # Get native process handle for Job Object assignment
-                # Python 3.14 uses ._handle on Windows
+                # Pega o handle nativo do processo para ligar ao Job Object
+                # O Python 3.14 usa ._handle no Windows
                 proc_handle = getattr(process, "_handle", None)
                 if proc_handle is None:
                     proc_handle = getattr(process, "process_handle", None)
@@ -246,7 +246,7 @@ def executar_codigo_windows(
                         returncode=-1,
                     )
 
-                # The child cannot reach user code until the Job Object is active.
+                # O filho só alcança o código do usuário após o Job Object estar ativo.
                 stdout, stderr = process.communicate(
                     input=f"{startup_gate}\n",
                     timeout=timeout + 5,

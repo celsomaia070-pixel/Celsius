@@ -86,7 +86,14 @@ class ConversationManager(QObject):
     def get_all_conversations(self):
         return sorted(self._conversations.values(), key=lambda c: c["updated_at"], reverse=True)
 
-    def add_message(self, conv_id: str, role: str, content: str, attachments: list = None):
+    def add_message(
+        self,
+        conv_id: str,
+        role: str,
+        content: str,
+        attachments: list = None,
+        metadata: dict | None = None,
+    ):
         conv = self._conversations.get(conv_id)
         if not conv:
             return
@@ -94,20 +101,21 @@ class ConversationManager(QObject):
             conv_id,
             role,
             content,
-            metadata={"attachments": attachments or []},
+            metadata={**(metadata or {}), "attachments": attachments or []},
         )
         refreshed = self._core_manager.load(conv_id)
         if refreshed:
             self._conversations[conv_id] = refreshed
         self.conversation_list_changed.emit()
 
-    def get_history_for_ai(self, conv_id: str, max_turns: int = 20) -> list:
+    def get_history_for_ai(self, conv_id: str, max_turns: int | None = None) -> list:
         """Retorna histórico formatado para IA."""
         conv = self._conversations.get(conv_id)
         if not conv:
             return []
         history = []
-        for msg in conv["messages"][-max_turns:]:
+        messages = conv["messages"]
+        for msg in messages[-max_turns:] if max_turns else messages:
             if msg["role"] in ("user", "assistant"):
                 history.append({"role": msg["role"], "content": msg["content"]})
         return history

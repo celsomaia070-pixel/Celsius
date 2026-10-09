@@ -1,6 +1,6 @@
-"""Install the larger local GGUF models requested for Celsius.
+"""Instala os modelos GGUF maiores pedidos para o Celsius.
 
-Run from the project root:
+Rode da raiz do projeto:
     python tools/install_requested_models.py
 """
 

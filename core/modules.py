@@ -312,7 +312,7 @@ def sidebar_modules(module_ids) -> list[ModuleDefinition]:
 
 
 def effective_module_preferences(settings, user=None) -> tuple[list[str], dict[str, bool]]:
-    """Personal module selection inherits the installation defaults until customized."""
+    """Escolha pessoal de módulos herda o padrão da instalação até mudar."""
     preferences = getattr(user, "sidebar_preferences", {}) or {}
     enabled = normalize_module_ids(preferences.get("enabled", settings.modules.enabled))
     visibility = {**settings.modules.sidebar_visible, **preferences.get("sidebar_visible", {})}

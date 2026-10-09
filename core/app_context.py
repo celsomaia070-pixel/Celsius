@@ -1,8 +1,8 @@
-"""Non-Qt application lifecycle: logging, telemetry, model and local servers.
+"""Ciclo de vida do app sem Qt: registro, telemetria, modelo e servidores locais.
 
-Keeps the heavy startup orchestration out of ``main.py`` so it can be tested
-headlessly. Qt concerns (progress dialog, message boxes, window) stay in the
-entry point and are passed in as callbacks.
+Guarda a orquestração pesada de início fora do ``main.py`` para poder ser
+testada sem tela. Coisas de Qt (diálogo de progresso, caixas de mensagem,
+janela) ficam no ponto de entrada e chegam aqui como retornos.
 """
 
 from __future__ import annotations
@@ -25,13 +25,14 @@ from core.file_security import restrict_private_directory
 from core.llama_cpp import start_llama_server, stop_llama_server
 from core.logging_config import setup_logging
 from core.mobile_access import get_mobile_runtime, rotate_mobile_token, start_for_settings
+from core.operation_control import OperationCancelled, check_control
 from core.settings import Settings, get_feature_flags, get_settings
 from core.sqlite_store import DEFAULT_BACKUP_KEEP, backup_database, db_path_for
 from core.telemetry import init_telemetry, shutdown_telemetry
 
 logger = logging.getLogger(__name__)
 
-#: Tests opt out of creating real ``backups/`` folders on shutdown.
+#: Testes não criam pastas reais de ``backups/`` ao encerrar.
 _SKIP_BACKUP_UNDER_PYTEST = True
 
 StatusCallback = Callable[[str], None]
@@ -42,7 +43,7 @@ _FAULT_LOG_STREAM = None
 
 
 def enable_faulthandler(log_path: str | Path | None = None) -> None:
-    """Enable native crash diagnostics in console and windowed executables."""
+    """Liga o diagnóstico de falha nativa no console e no executável com janela."""
     global _FAULT_LOG_STREAM
     if faulthandler.is_enabled():
         return
@@ -57,13 +58,6 @@ def enable_faulthandler(log_path: str | Path | None = None) -> None:
             faulthandler.enable(file=stream, all_threads=True)
     except (AttributeError, OSError, RuntimeError):
         _FAULT_LOG_STREAM = None
-
-
-def _import_optional(name: str):
-    try:
-        return __import__(name)
-    except ImportError:
-        return None
 
 
 def _ensure_model_available(settings, fn_status=None) -> None:
@@ -97,7 +91,7 @@ def _ensure_model_available(settings, fn_status=None) -> None:
 
 
 class CelsiusAppContext:
-    """Owns the runtime components started before the window opens."""
+    """Guarda os componentes ligados antes de a janela abrir."""
 
     def __init__(
         self,
@@ -107,17 +101,20 @@ class CelsiusAppContext:
         confirm_download: ConfirmDownload | None = None,
         start_llama: bool = True,
         start_web: bool = True,
+        preload_optional: bool = False,
     ) -> None:
         self.settings = settings or get_settings()
         self._status = status or (lambda _message: None)
         self._confirm_download = confirm_download
         self.start_llama = start_llama
         self.start_web = start_web
+        self.preload_optional = preload_optional
 
         self.web_api_server: Any | None = None
         self._whisper_thread: threading.Thread | None = None
         self._llama_started = False
         self._started = False
+        self._shutdown_completed = False
         self.failure_message: str | None = None
 
     def report(self, message: str) -> None:
@@ -127,27 +124,40 @@ class CelsiusAppContext:
     def start(self) -> bool:
         settings = self.settings
         self.failure_message = None
+        self._shutdown_completed = False
         try:
+            check_control()
             self._prepare_private_runtime(settings)
             self._bootstrap_logging(settings)
+            check_control()
             self._start_decision_layer(settings)
+            check_control()
             if getattr(settings.customer, "local_offline_required", False):
                 self.report(
                     "Celsius em MODO OFF-LINE: documentos, memorias e dados permanecem nesta maquina."
                 )
             self._log_hardware(settings)
-            features = get_feature_flags()
-            self._preload_embeddings(features)
-            self._preload_whisper(features)
+            check_control()
+            # A capacidade continua disponível; abrir o app não exige carregar seus modelos.
+            if self.preload_optional:
+                features = get_feature_flags()
+                self._preload_embeddings(features)
+                self._preload_whisper(features)
 
             if self.start_llama and not self._prepare_model(settings):
+                self.shutdown()
                 return False
+            check_control()
             if self.start_web:
                 self._start_web_server(settings)
+            check_control()
             self._start_mobile(settings)
+            check_control()
 
             self._started = True
             return True
+        except OperationCancelled:
+            self.failure_message = "Preparação cancelada."
         except FileNotFoundError as exc:
             self.failure_message = str(exc)
         except Exception as exc:
@@ -159,18 +169,21 @@ class CelsiusAppContext:
 
     @staticmethod
     def _prepare_private_runtime(settings: Settings) -> None:
-        """Keep application and third-party caches inside a private local tree."""
+        """Mantém caches do app e de terceiros numa árvore local privada."""
         restrict_private_directory(settings.data_dir)
         cache_dir = settings.data_dir / "cache"
         restrict_private_directory(cache_dir)
         os.environ.setdefault("CELSIUS_CACHE_HOME", str(cache_dir))
         os.environ.setdefault("HF_HOME", str(cache_dir / "huggingface"))
         os.environ.setdefault("XDG_CACHE_HOME", str(cache_dir))
-        # Force offline mode for Hugging Face Hub and transformers
+        # Força modo sem rede para o Hub Hugging Face e transformers
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
         os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
     def shutdown(self) -> None:
+        if self._shutdown_completed:
+            return
+        self._shutdown_completed = True
         self._backup_databases()
         self._stop_mobile()
         with contextlib.suppress(Exception):
@@ -191,9 +204,16 @@ class CelsiusAppContext:
             return
         if _SKIP_BACKUP_UNDER_PYTEST and "pytest" in sys.modules:
             return
-        for json_file in (settings.inventory_file, settings.memorias_file):
-            with contextlib.suppress(sqlite3.Error, OSError):
+        for module, json_file in (
+            ("estoque", settings.inventory_file),
+            ("memórias", settings.memorias_file),
+            ("fornecedores", settings.data_dir / "suppliers.json"),
+            ("cadastros", settings.data_dir / "business_records.json"),
+        ):
+            try:
                 backup_database(db_path_for(json_file), keep=DEFAULT_BACKUP_KEEP)
+            except (sqlite3.Error, OSError):
+                logger.warning("Backup de %s não concluído; original preservado.", module)
 
     def _bootstrap_logging(self, settings: Settings) -> None:
         enable_faulthandler(settings.logs_dir / "fault.log")
@@ -201,9 +221,6 @@ class CelsiusAppContext:
             level=settings.telemetry.log_level.value,
             log_file=str(settings.logs_dir / "celsius.log"),
         )
-        _import_optional("edge_tts")
-        _import_optional("sentence_transformers")
-        _import_optional("transformers")
         if settings.telemetry.enabled:
             if settings.customer.local_offline_required:
                 logger.warning(
@@ -221,7 +238,7 @@ class CelsiusAppContext:
         get_container()
 
     def _start_decision_layer(self, settings: Settings) -> None:
-        """Start the already-installed local KEV supervisor when configured."""
+        """Inicia o supervisor local KEV já instalado, quando ajustado."""
         decision = settings.decision
         if not decision.enabled or decision.provider != "local" or not decision.auto_start:
             return
@@ -282,6 +299,7 @@ class CelsiusAppContext:
                 settings,
                 command_callback=runtime.command,
                 voice_command_callback=runtime.voice,
+                attachment_callback=runtime.attachment,
             )
             runtime.attach(server)
             self.report("Acesso pelo celular disponivel.")
@@ -319,8 +337,8 @@ class CelsiusAppContext:
                 from ai.tool_retrieval import preload_tool_embeddings
 
                 preload_embedding_model()
-                # Shares the encoder loaded just above; only the static tool
-                # vectors are new, so the first chat turn starts warm.
+                # Usa o codificador já carregado acima; só os vetores fixos de
+                # ferramenta são novos, então o primeiro turno já começa quente.
                 preload_tool_embeddings()
             except Exception as exc:
                 logger.warning("Falha ao pre-carregar modelo de embeddings: %s", exc)

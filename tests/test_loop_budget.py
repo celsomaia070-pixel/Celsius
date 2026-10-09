@@ -1,8 +1,8 @@
-"""Tests for the ReAct execution budget (see ``ai.loop_budget``).
+"""Testes do orçamento de execução do ReAct (veja `ai.loop_budget`).
 
-These are policy tests: no model, no tools, no session. The loop wires the
-policy in; what matters here is that the decision itself is explainable and
-that no configuration can produce an unbounded run.
+São testes de política: sem modelo, sem ferramentas, sem sessão. O laço só usa
+a política; o que importa aqui é que a decisão seja explicável e que nenhuma
+configuração permita uma execução sem fim.
 """
 
 from __future__ import annotations
@@ -29,10 +29,10 @@ def _modo(max_iterations: int = 0) -> SimpleNamespace:
 
 @pytest.fixture
 def settings_agent():
-    """The real settings object with a small cap, so tests stay fast.
+    """O objeto real de configurações com um teto pequeno, para testes rápidos.
 
-    Defaults would be fine for correctness, but a small cap makes the clamping
-    tests meaningful instead of accidentally satisfied.
+    Os padrões serviriam para a lógica, mas um teto pequeno faz os testes de
+    corte terem sentido em vez de passarem por acaso.
     """
     agent = SimpleNamespace(
         loop_hard_cap=40,
@@ -45,7 +45,7 @@ def settings_agent():
     return agent
 
 
-# ── Complexity classification ───────────────────────────────────
+# ── Classificação de complexidade ─────────────────────────────────
 
 
 class TestClassifyComplexity:
@@ -69,7 +69,7 @@ class TestClassifyComplexity:
         assert classify_complexity("Resuma o relatorio e salve em disco").kind == MULTI_STEP
 
     def test_reading_twice_is_not_multi_step(self):
-        # Two verbs from the same group are one action repeated, not two steps.
+        # Dois verbos do mesmo grupo são uma ação repetida, não dois passos.
         assert (
             classify_complexity(
                 "consulte o estoque e veja o saldo", ferramentas=["consultar_estoque"]
@@ -78,7 +78,7 @@ class TestClassifyComplexity:
         )
 
     def test_reading_two_documents_is_multi_step(self):
-        # ...but an explicit "e leia" is a second action and does count.
+        # ...mas um "e leia" explícito é uma segunda ação e conta sim.
         assert (
             classify_complexity(
                 "Leia o contrato e leia a planilha", ferramentas=["ler_arquivo"]
@@ -99,7 +99,7 @@ class TestClassifyComplexity:
         assert classify_complexity("Leia, resuma e salve").signals
 
 
-# ── Budget resolution ───────────────────────────────────────────
+# ── Resolução de orçamento ──────────────────────────────────────────
 
 
 class TestResolveBudget:
@@ -162,15 +162,15 @@ class TestResolveBudget:
         assert orcamento >= 1
 
     def test_previous_five_iteration_leftover_is_gone(self, settings_agent):
-        # The old code hardcoded 5 for every non-task turn, which truncated real
-        # multi-step work rather than protecting anything.
+        # O código antigo fixava 5 para todo turno sem tarefa, o que cortava
+        # trabalho real de várias etapas em vez de proteger qualquer coisa.
         orcamento, _ = resolve_budget(
             "Leia o contrato e depois salve o resumo", settings_agent=settings_agent
         )
         assert orcamento > 5
 
 
-# ── Loop detection ──────────────────────────────────────────────
+# ── Detecção de laço ───────────────────────────────────────────────
 
 
 class TestLoopDetector:
@@ -204,8 +204,8 @@ class TestLoopDetector:
         assert detector.register("ler_arquivo", {"caminho": "a.pdf"}) is None
 
     def test_revisiting_a_tool_is_not_treated_as_a_loop(self, settings_agent):
-        # list -> read -> list is a sensible plan; only *consecutive* repeats
-        # are a loop, otherwise oscillation would be invisible.
+        # listar -> ler -> listar é um plano sensato; só repetições *seguidas*
+        # são laço, senão a oscilação ficaria invisível.
         detector = LoopDetector(settings_agent=settings_agent)
         detector.register("listar_documentos_rag", {})
         detector.register("ler_arquivo", {"caminho": "a.pdf"})
@@ -246,8 +246,8 @@ class TestLoopDetector:
         assert detector._error is None
 
     def test_varying_arguments_on_the_same_error_also_exhausts(self, settings_agent):
-        # A model retrying a rejected write usually nudges the arguments rather
-        # than repeating them verbatim, so the signature never repeats.
+        # Um modelo tentando de novo uma escrita rejeitada costuma ajustar os argumentos
+        # em vez de repetir igual, então a assinatura nunca se repete.
         detector = LoopDetector(settings_agent=settings_agent)
         erro = "Erro ao executar salvar: campo 'a' invalido"
         for i in range(detector.threshold):
@@ -276,7 +276,7 @@ class TestLoopDetector:
         assert "Mude de estrategia" in detector.nudge(repeticao)
 
 
-# ── Defaults must exist ─────────────────────────────────────────
+# ── Padrões precisam existir ───────────────────────────────────────
 
 
 def test_agent_settings_expose_every_loop_knob(settings_agent):
@@ -309,11 +309,11 @@ def test_resolution_never_raises_on_any_golden_shape(pergunta, settings_agent):
     assert 1 <= orcamento <= settings_agent.loop_hard_cap
 
 
-# ── Loop wiring ─────────────────────────────────────────────────
+# ── Ligação do laço ─────────────────────────────────────────────────
 
 
 def _fake_llama(call_specs: list[dict]) -> object:
-    """A llama stub that replays one scripted turn per call."""
+    """Um dublê de llama que repete um turno roteirizado por chamada."""
 
     class FakeLlama:
         def __init__(self) -> None:
@@ -353,7 +353,7 @@ def _fake_llama(call_specs: list[dict]) -> object:
 def _preparar_loop(
     monkeypatch, chamada: str, argumentos: str, *, max_turnos: int = 30
 ) -> list[int]:
-    """Drive ``loop_react`` with a model that always makes the same call."""
+    """Guia o `loop_react` com um modelo que sempre faz a mesma chamada."""
     from ai import react
 
     estado = {"n": 0}
@@ -381,6 +381,38 @@ def _preparar_loop(
 
 
 class TestLoopWiring:
+    def test_failed_tool_loop_stops_without_exposing_model_instructions(self, monkeypatch, caplog):
+        import logging
+
+        from ai import react
+        from ai.tool_result import ToolErrorCode, ToolResult
+
+        state = _preparar_loop(monkeypatch, "listar_agenda", '{"dias": "INVALID"}')
+        calls = []
+
+        def fail(name, arguments, **kwargs):
+            calls.append(name)
+            return ToolResult.failure(
+                name,
+                ToolErrorCode.VALIDATION,
+                "Erro de validacao em 'listar_agenda': dias invalido",
+            )
+
+        monkeypatch.setattr(react, "executar_ferramenta", fail)
+        with caplog.at_level(logging.INFO, logger="ai.react"):
+            response, steps = react.loop_react({"pergunta": "Consulte a agenda"})
+        assert len(calls) == 3
+        assert state["n"] <= 12
+        assert "ciclo repetido" in response
+        assert "retornando erro" in response
+        for internal in ("Mude de estrategia", "listar_agenda", "ajuste os argumentos", "INVALID"):
+            assert internal not in response
+        assert any(step.tipo == "observacao" and "validacao" in step.resultado for step in steps)
+        assert any(
+            "tool_failed" in record.message and "validation" in record.message
+            for record in caplog.records
+        )
+
     def test_a_repeating_model_is_stopped(self, monkeypatch):
         from ai import react
 
@@ -391,8 +423,8 @@ class TestLoopWiring:
         assert any(p.tipo == "resposta" for p in passos)
 
     def test_stop_happens_long_before_the_hard_cap(self, monkeypatch):
-        # The point of loop detection is that the cap is not the thing that
-        # ends a stuck run; 5 model calls already exceeds the old budget.
+        # O objetivo da detecção de laço é que o teto não seja o que encerra
+        # uma execução travada; 5 chamadas de modelo já passam do orçamento antigo.
         estado = _preparar_loop(monkeypatch, "informacoes_sistema", "{}", max_turnos=12)
         react_loop = monkeypatch
         from ai import react
@@ -468,6 +500,6 @@ class TestLoopWiring:
         react.loop_react(
             {"pergunta": "Leia, resuma e salve o relatorio"}, task_session=SessaoEncerrada()
         )
-        # Early stop means only the initial model selection happens (1 call),
-        # not the full budget which would be 60+ generation calls.
+        # Parada cedo quer dizer só a escolha inicial do modelo (1 chamada),
+        # não o orçamento cheio que faria mais de 60 chamadas.
         assert estado["n"] == 1

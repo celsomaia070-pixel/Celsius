@@ -1,4 +1,11 @@
 import contextlib
+
+"""Executa a resposta fora da interface e repassa eventos para a janela.
+
+O worker prepara anexos, memória e cancelamento em uma thread. A UI recebe
+somente sinais; nenhuma etapa pesada deve ser movida para a thread principal.
+"""
+
 import gc
 import logging
 import threading
@@ -10,7 +17,16 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from ai.engine import gerar_resposta, gerar_resposta_com_imagem
 from ai.interruption import marcar_interrompida
 from core.chat_attachments import prepare_prompt_attachments
-from core.operation_control import OperationCancelled, check_control
+from core.module_access_context import (
+    access_metadata,
+    access_reply,
+    bind_module_access,
+    current_access,
+    module_context_allowed,
+    prepare_ingress,
+)
+from core.operation_control import OperationCancelled, bind_control, check_control
+from core.turn_metrics import current_metrics, track_turn
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +34,7 @@ _AI_GENERATION_LOCK = threading.Lock()
 
 
 class WorkerSignals(QObject):
-    """Signals for worker communication."""
+    """Sinais para a comunicação do worker."""
 
     finished = Signal(str)
     status = Signal(str)
@@ -28,10 +44,12 @@ class WorkerSignals(QObject):
     suggestion = Signal(str)
     notice = Signal(str)
     cancelled = Signal(str)
+    access = Signal(dict)
+    outputs = Signal(list)
 
 
 class AIWorker(QRunnable):
-    """QRunnable for AI responses using thread pool."""
+    """QRunnable para respostas da IA usando pool de threads."""
 
     def __init__(
         self,
@@ -42,12 +60,19 @@ class AIWorker(QRunnable):
         fn_suggestion: Callable[[str], None] | None = None,
         fn_notice: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
+        output_store_factory: Callable | None = None,
     ):
         super().__init__()
         self.setAutoDelete(False)
         self.prompt_dict = prompt_dict
         self.signals = WorkerSignals()
         self.cancel_event = cancel_event or threading.Event()
+        self.output_store_factory = output_store_factory
+        self._generated_outputs = []
+        from core.resource_access import current_principal, current_resolver
+
+        self.principal = current_principal()
+        self.principal_resolver = current_resolver()
 
         self._fn_status = fn_status
         self._fn_step = fn_step
@@ -65,7 +90,61 @@ class AIWorker(QRunnable):
             self.signals.notice.connect(fn_notice)
 
     @Slot()
+    @track_turn
     def run(self):
+        from core.quick_response import quick_response
+        from core.resource_access import bind_principal
+        from core.settings import get_settings
+
+        try:
+            with (
+                bind_principal(self.principal, self.principal_resolver),
+                bind_control(self.cancel_event.is_set),
+            ):
+                settings = get_settings()
+                self.prompt_dict, access = prepare_ingress(self.prompt_dict, settings)
+                self.signals.access.emit(access_metadata(access))
+                reply = access_reply(access)
+                if reply is None:
+                    reply = quick_response(
+                        self.prompt_dict.get("pergunta", ""),
+                        settings=settings,
+                        has_attachment=bool(
+                            self.prompt_dict.get("anexos")
+                            or self.prompt_dict.get("documento")
+                            or self.prompt_dict.get("caminho_imagem")
+                        ),
+                    )
+                check_control()
+                if reply is not None:
+                    metrics = current_metrics()
+                    if metrics:
+                        metrics.first_visible_token()
+                    self.signals.chunk.emit(reply)
+                    self.signals.finished.emit(reply)
+                    return
+                with bind_module_access(access), self._collect_generated_outputs():
+                    self._run_bound()
+        except OperationCancelled:
+            with contextlib.suppress(RuntimeError):
+                self.signals.cancelled.emit(marcar_interrompida(""))
+        except Exception as exc:
+            with contextlib.suppress(RuntimeError):
+                self.signals.error.emit(str(exc))
+
+    @contextlib.contextmanager
+    def _collect_generated_outputs(self):
+        if self.output_store_factory is None:
+            yield
+            return
+        from core.chat_outputs import collect_outputs
+
+        check_control()
+        with collect_outputs(self.output_store_factory()) as outputs:
+            self._generated_outputs = outputs
+            yield
+
+    def _run_bound(self):
         started_at = time.perf_counter()
         if not _AI_GENERATION_LOCK.acquire(blocking=False):
             with contextlib.suppress(RuntimeError):
@@ -82,6 +161,27 @@ class AIWorker(QRunnable):
             self._prepare_attachments()
             check_control(self.cancel_event.is_set)
             attachments_seconds = time.perf_counter() - attachments_started_at
+            self._load_turn_memory()
+            check_control(self.cancel_event.is_set)
+            from core.settings import get_settings
+            from core.turn_routing import plan_turn, resolve_turn_mode
+
+            question = self.prompt_dict.get("pergunta", "")
+            plan = plan_turn(
+                question,
+                access=current_access(),
+                has_attachment=bool(
+                    self.prompt_dict.get("documento")
+                    or self.prompt_dict.get("anexos")
+                    or self.prompt_dict.get("caminho_imagem")
+                ),
+                allow_unscoped_reads=not get_settings().agent.explicit_module_access,
+            )
+            self.prompt_dict["agent_mode"] = resolve_turn_mode(
+                plan,
+                requested=self.prompt_dict.get("agent_mode"),
+                work_mode=bool(self.prompt_dict.get("work_mode")),
+            )
             generation_started_at = time.perf_counter()
             should_cancel = self.cancel_event.is_set
             from ai.task_runtime import is_task_command
@@ -105,6 +205,7 @@ class AIWorker(QRunnable):
                     should_cancel=should_cancel,
                 )
             generation_seconds = time.perf_counter() - generation_started_at
+            self.signals.access.emit(access_metadata(current_access()))
             logger.info(
                 "Desempenho da resposta: anexos=%.2fs geracao=%.2fs total=%.2fs",
                 attachments_seconds,
@@ -116,13 +217,16 @@ class AIWorker(QRunnable):
                 with contextlib.suppress(RuntimeError):
                     self.signals.cancelled.emit(resposta)
             else:
+                self.signals.outputs.emit([dict(item) for item in self._generated_outputs])
                 self.signals.finished.emit(resposta)
                 self._emit_slow_model_suggestion(resposta, generation_seconds)
                 self._emit_switch_notice()
         except OperationCancelled:
+            self.signals.access.emit(access_metadata(current_access()))
             with contextlib.suppress(RuntimeError):
                 self.signals.cancelled.emit(marcar_interrompida(""))
         except Exception as e:
+            self.signals.access.emit(access_metadata(current_access()))
             if self.cancel_event.is_set():
                 logger.info("Geracao interrompida pelo usuario: %s", e)
                 with contextlib.suppress(RuntimeError):
@@ -149,8 +253,41 @@ class AIWorker(QRunnable):
             fn_status=self.signals.status.emit,
         )
 
+    def _load_turn_memory(self) -> None:
+        from core.module_access_context import (
+            classify_access_intent as classify_intent,
+        )
+        from core.module_access_context import (
+            is_access_memory_read as is_local_memory_read,
+        )
+        from core.settings import get_settings
+
+        question = self.prompt_dict.get("pergunta", "")
+        if (
+            not self.prompt_dict.get("load_turn_memory")
+            or not module_context_allowed("memory")
+            or not classify_intent(question).needs_memory
+            or not get_settings().features.memory
+        ):
+            return
+        from core.memory import get_memory_service, memory_query_context
+        from core.turn_metrics import phase
+
+        queries = [question]
+        if not is_local_memory_read(question):
+            queries.extend(
+                item["content"]
+                for item in self.prompt_dict.get("historico", [])
+                if item.get("role") == "user"
+            )
+        with phase("memory"):
+            self.prompt_dict["memorias_relevantes"] = get_memory_service().search_multi(
+                memory_query_context(queries)
+            )
+            self.prompt_dict["memorias_consultadas"] = True
+
     def _emit_slow_model_suggestion(self, resposta: str, generation_seconds: float) -> None:
-        """Emit a lighter-model suggestion when the response was too slow."""
+        """Emite sugestão de modelo mais leve quando a resposta demorou demais."""
         if not resposta:
             return
         try:
@@ -190,7 +327,7 @@ class AIWorker(QRunnable):
             logger.debug("Nao foi possivel avaliar lentidao do modelo: %s", exc)
 
     def _emit_switch_notice(self) -> None:
-        """Emit the router notice (e.g. model swapped / kept) to the UI."""
+        """Emite o aviso do roteador (ex.: modelo trocado ou mantido) para a interface."""
         try:
             from core.model_router import get_multi_model_manager
 
@@ -205,7 +342,7 @@ class AIWorker(QRunnable):
 
 
 class WorkerManager:
-    """Manages thread pool and workers."""
+    """Gerencia o pool de threads e os workers."""
 
     def __init__(self, max_threads: int = 1):
         self.pool = QThreadPool()
@@ -227,8 +364,11 @@ class WorkerManager:
         on_notice: Callable[[str], None] | None = None,
         on_error: Callable[[str], None] | None = None,
         on_cancelled: Callable[[str], None] | None = None,
+        on_access: Callable[[dict], None] | None = None,
+        on_outputs: Callable[[list], None] | None = None,
+        output_store_factory: Callable | None = None,
     ) -> AIWorker:
-        """Submit an AI task to the thread pool."""
+        """Envia uma tarefa de IA para o pool de threads."""
         if self.is_busy():
             raise RuntimeError("Ja existe uma resposta de IA em andamento.")
 
@@ -239,12 +379,17 @@ class WorkerManager:
             fn_chunk=on_chunk,
             fn_suggestion=on_suggestion,
             fn_notice=on_notice,
+            output_store_factory=output_store_factory,
         )
         worker.signals.finished.connect(on_finished)
         if on_error:
             worker.signals.error.connect(on_error)
         if on_cancelled:
             worker.signals.cancelled.connect(on_cancelled)
+        if on_access:
+            worker.signals.access.connect(on_access)
+        if on_outputs:
+            worker.signals.outputs.connect(on_outputs)
         worker.signals.finished.connect(lambda _: self._cleanup_worker(worker))
         worker.signals.error.connect(lambda _: self._cleanup_worker(worker))
         worker.signals.cancelled.connect(lambda _: self._cleanup_worker(worker))
@@ -255,7 +400,7 @@ class WorkerManager:
         return worker
 
     def cancel_current(self) -> bool:
-        """Ask the running worker to stop after the current token."""
+        """Pede ao worker em execução para parar após o token atual."""
         worker = self._current_worker
         if worker is None:
             return False

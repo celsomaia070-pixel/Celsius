@@ -1,12 +1,12 @@
-"""Contracts for the agentic modes and the task state vocabulary.
+"""Contratos dos modos de agente e do vocabulário de estados da tarefa.
 
-Modes are the product's main safety boundary for autonomy, so these tests pin:
+Os modos são a principal barreira de segurança da autonomia, então estes testes fixam:
 
-* the six required modes exist and are selectable by id, label and alias;
-* every tool a mode allows actually exists in the tool catalog;
-* a mode that can write still keeps ``confirm_before_write`` on;
-* limits are clamped by the global ceilings;
-* the task state vocabulary is closed, and legacy checkpoints are normalized.
+* os seis modos exigidos existem e podem ser escolhidos por id, rótulo e apelido;
+* toda ferramenta que um modo libera existe de verdade no catálogo de ferramentas;
+* um modo que pode escrever mantém o `confirm_before_write` ligado;
+* os limites são cortados pelos tetos globais;
+* o vocabulário de estados da tarefa é fechado, e checkpoints antigos são normalizados.
 """
 
 from __future__ import annotations
@@ -144,8 +144,8 @@ class TestModes:
         }
 
     def test_a_document_mode_budgets_turns_apart_from_tool_calls(self) -> None:
-        # A document batch writes prose in most of its turns, so a shared budget
-        # would stop it before it reached the end of the work.
+        # Um lote de documentos escreve texto na maioria dos turnos, então um orçamento
+        # único pararia tudo antes do fim do trabalho.
         mode = MODES_BY_ID["documentos"]
         assert mode.max_iterations > mode.max_steps
 
@@ -168,7 +168,7 @@ class TestModes:
 
 
 class TestModeCommands:
-    """Voice/phone orders must switch the mode without reaching the model."""
+    """Pedidos por voz/telefone precisam trocar o modo sem chamar o modelo."""
 
     def test_explicit_prefixes_resolve_to_a_mode(self) -> None:
         assert parse_mode_command("modo estoque") == "estoque"
@@ -199,12 +199,12 @@ class TestTaskStateVocabulary:
         }
 
     def test_terminal_and_resumable_do_not_overlap(self) -> None:
-        # ``cancelled`` is both: terminal for the scheduler (it is not running)
-        # and resumable for the user (an explicit RETOMAR may continue it).
+        # `cancelled` é os dois: final para o agendador (não está rodando)
+        # e retomável para o usuário (um RETOMAR explícito pode continuar).
         assert {"cancelled"} == TERMINAL_STATES & RESUMABLE_STATES
 
     def test_a_spent_budget_is_not_resumable(self) -> None:
-        """RETOMAR on a failed task only reports it; it must never replay."""
+        """RETOMAR numa tarefa com falha só informa; nunca repete a execução."""
         assert is_terminal("failed") is True
         assert is_resumable("failed") is False
 
@@ -215,7 +215,7 @@ class TestTaskStateVocabulary:
         assert normalize_state("Awaiting_Approval") == "waiting_confirmation"
 
     def test_unknown_state_falls_back_to_paused_not_running(self) -> None:
-        """An unrecognized state must never be interpreted as 'keep going'."""
+        """Um estado desconhecido nunca pode ser lido como 'continue'."""
         assert normalize_state("lixo") == "paused"
         assert normalize_state("") == "paused"
         assert is_terminal("lixo") is False
@@ -238,7 +238,7 @@ class TestTaskStateVocabulary:
         assert task["mode"] == DEFAULT_MODE_ID
 
     def test_store_normalizes_a_legacy_row_on_read(self, tmp_path) -> None:
-        """A checkpoint written by an older build is readable, not confusing."""
+        """Um checkpoint de versão antiga abre sem confundir, só é convertido."""
         import json
         import time
 
@@ -273,7 +273,7 @@ class TestTaskStateVocabulary:
         task = store.get("legacy123", "conversa")
         assert task is not None
         assert task["status"] == "waiting_confirmation"
-        # A pending approval must still be findable under the new vocabulary.
+        # Uma aprovação pendente continua achável no vocabulário novo.
         assert store.find_approval("ABC123", "conversa") is not None
 
     def test_save_normalizes_the_status(self, tmp_path) -> None:

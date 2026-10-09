@@ -51,6 +51,61 @@ def _coordinator(chat_settings, tmp_path, responder) -> ChatCoordinator:
     )
 
 
+@pytest.mark.parametrize("text", ["quem é voce?", "TAREFA: olá me diga as suas capacidades"])
+def test_quick_other_conversation_during_inference_preserves_cancel(chat_settings, tmp_path, text):
+    started = threading.Event()
+
+    def slow(_prompt, *, fn_status, **kwargs):
+        started.set()
+        while True:
+            fn_status("Elaborando...")
+            time.sleep(0.01)
+
+    coordinator = _coordinator(chat_settings, tmp_path, slow)
+    try:
+        heavy = coordinator.submit(message="Explique a relação entre energia e entropia.")
+        assert started.wait(2)
+        coordinator._ensure_model_ready_callback = lambda *_: pytest.fail("quick loaded model")
+        quick = coordinator.submit(message=text, work_mode=True)
+        assert quick["status"] == "completed"
+        assert quick["conversation_id"] != heavy["conversation_id"]
+        assert quick["timings"]["model_state"] == "not_used"
+        assert quick["access_modules"] == []
+        queued = coordinator.submit(message="Explique o teorema de Bayes.")
+        assert queued["status"] == "queued"
+        with pytest.raises(ChatBusyError):
+            coordinator.submit(message="Explique a lógica proposicional.")
+        assert coordinator.cancel(queued["id"])["status"] == "cancelled"
+        assert coordinator.get_job(heavy["id"])["status"] == "running"
+        coordinator.cancel(heavy["id"])
+        assert _wait_for_terminal(coordinator, heavy["id"])["status"] == "cancelled"
+    finally:
+        coordinator.shutdown()
+
+
+def test_quick_same_conversation_does_not_reorder_history(chat_settings, tmp_path):
+    started = threading.Event()
+
+    def slow(_prompt, *, fn_status, **kwargs):
+        started.set()
+        while True:
+            fn_status("Elaborando...")
+            time.sleep(0.01)
+
+    coordinator = _coordinator(chat_settings, tmp_path, slow)
+    try:
+        heavy = coordinator.submit(message="Explique a relação entre energia e entropia.")
+        assert started.wait(2)
+        before = coordinator.get_conversation(heavy["conversation_id"])["messages"]
+        with pytest.raises(ChatBusyError):
+            coordinator.submit(message="quem é voce?", conversation_id=heavy["conversation_id"])
+        assert coordinator.get_conversation(heavy["conversation_id"])["messages"] == before
+        coordinator.cancel(heavy["id"])
+        _wait_for_terminal(coordinator, heavy["id"])
+    finally:
+        coordinator.shutdown()
+
+
 def test_explicit_memory_read_skips_team_orchestration_and_old_topics(
     chat_settings, tmp_path, monkeypatch
 ):
@@ -413,7 +468,9 @@ class TestChatCoordinator:
         assert "faturamento 2500" in captured["documento"]
         assert not attachment.path.exists()
 
-    def test_rejects_second_inference_and_cancels_first(self, chat_settings, tmp_path):
+    def test_queues_second_without_concurrent_inference_and_cancels_both(
+        self, chat_settings, tmp_path
+    ):
         started = threading.Event()
 
         def responder(_prompt, *, fn_status, **_kwargs):
@@ -426,8 +483,9 @@ class TestChatCoordinator:
         try:
             first = coordinator.submit(message="Primeira pergunta")
             assert started.wait(timeout=1)
-            with pytest.raises(ChatBusyError):
-                coordinator.submit(message="Segunda pergunta")
+            second = coordinator.submit(message="Segunda pergunta")
+            assert second["status"] == "queued"
+            assert coordinator.cancel(second["id"])["status"] == "cancelled"
             coordinator.cancel(first["id"])
             cancelled = _wait_for_terminal(coordinator, first["id"])
         finally:

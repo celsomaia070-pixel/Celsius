@@ -1,6 +1,6 @@
-"""Automatic model selection based on hardware profile.
+"""Escolha automática de modelo a partir do perfil do hardware.
 
-Maps detected hardware to optimal model configuration for the Celsius application.
+Mapeia o hardware detectado para a melhor configuração de modelo do Celsius.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ModelRecommendation:
-    """Recommended model configuration for detected hardware."""
+    """Configuração de modelo recomendada para o hardware detectado."""
 
     main_model_id: str
     fast_model_id: str
@@ -70,7 +70,7 @@ class ModelRecommendation:
 
 @dataclass(frozen=True)
 class HardwareTier:
-    """Hardware tier thresholds for model selection."""
+    """Limites de hardware para escolher o modelo."""
 
     name: str
     min_ram_gb: float
@@ -147,7 +147,7 @@ TIERS = [TIER_COMPLETO, TIER_COMPLETO_GPU, TIER_LEVE_RAM, TIER_LEVE, TIER_MINIMO
 
 
 def select_tier(profile: HardwareProfile) -> HardwareTier:
-    """Select the best hardware tier for the detected profile."""
+    """Escolhe a melhor faixa de hardware para o perfil detectado."""
     for tier in TIERS:
         if (
             profile.ram_gb >= tier.min_ram_gb
@@ -163,12 +163,12 @@ def select_optimal_model(
     prefer_multimodal: bool = True,
     force_model: str | None = None,
 ) -> ModelRecommendation:
-    """Select optimal model configuration based on hardware profile.
+    """Escolhe a melhor configuração de modelo para o hardware.
 
     Args:
-        profile: Detected hardware profile
-        prefer_multimodal: Prefer multimodal (vision) models when possible
-        force_model: Override automatic selection with specific model ID
+        profile: Perfil de hardware detectado
+        prefer_multimodal: Prefere modelos com visão quando possível
+        force_model: Força um modelo específico em vez do automático
     """
     if force_model and get_model_by_id(force_model):
         tier = select_tier(profile)
@@ -185,8 +185,8 @@ def select_optimal_model(
 
     tier = select_tier(profile)
 
-    # Keep the main chat model balanced; the router sends document/image tasks
-    # to the vision model only when the request actually needs it.
+    # Mantém o chat principal equilibrado; o roteador manda tarefas com imagem
+    # para o modelo de visão só quando o pedido realmente precisa.
     main_model_id = tier.main_model_id
     if not prefer_multimodal:
         fast_models = [m for m in GGUF_MODELS if m.category == "fast"]
@@ -218,9 +218,9 @@ def auto_configure(
     prefer_multimodal: bool = True,
     force_model: str | None = None,
 ) -> ModelRecommendation:
-    """Detect hardware and return optimal model configuration.
+    """Detecta o hardware e retorna a melhor configuração de modelo.
 
-    This is the main entry point for automatic hardware-based configuration.
+    Esta é a entrada principal da configuração automática por hardware.
     """
     profile = detect_hardware()
     recommendation = select_optimal_model(

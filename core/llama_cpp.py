@@ -1,4 +1,9 @@
-"""Llama.cpp Python bindings for embedded local LLM inference with Vulkan/GPU support."""
+"""Ponte única para inferência GGUF local com Vulkan/GPU e fallback controlado.
+
+O restante do projeto conversa com este módulo em vez de instanciar Llama
+diretamente. Aqui ficam carga, streaming, cancelamento, locks e métricas do
+backend efetivo.
+"""
 
 import atexit
 import gc
@@ -23,7 +28,7 @@ from core.metrics import MetricNames, get_metrics
 from core.network_security import validate_public_http_url
 from core.operation_control import acquire_cancellable, check_control
 from core.settings import get_settings
-from core.turn_metrics import current_metrics
+from core.turn_metrics import current_metrics, phase
 
 logger = logging.getLogger(__name__)
 
@@ -197,16 +202,17 @@ class LlamaManager:
             phase_name="model_wait",
         )
         try:
-            started = self._start_unlocked(
-                model_id=model_id,
-                n_gpu_layers=n_gpu_layers,
-                n_ctx=n_ctx,
-                n_batch=n_batch,
-                n_threads=n_threads,
-                use_mmap=use_mmap,
-                use_mlock=use_mlock,
-                verbose=verbose,
-            )
+            with phase("model_load"):
+                started = self._start_unlocked(
+                    model_id=model_id,
+                    n_gpu_layers=n_gpu_layers,
+                    n_ctx=n_ctx,
+                    n_batch=n_batch,
+                    n_threads=n_threads,
+                    use_mmap=use_mmap,
+                    use_mlock=use_mlock,
+                    verbose=verbose,
+                )
             check_control(should_cancel, deadline)
             return started
         finally:
@@ -433,6 +439,18 @@ class LlamaManager:
         finally:
             self._inference_lock.release()
 
+    def supports_brief_template(self) -> bool:
+        native = self._llm
+        metadata = getattr(native, "metadata", {})
+        template = metadata.get("tokenizer.chat_template", "") if isinstance(metadata, dict) else ""
+        return bool(
+            isinstance(template, str)
+            and "enable_thinking" in template
+            and getattr(native, "chat_handler", None) is None
+            and getattr(native, "chat_format", None) == "chat_template.default"
+            and callable(getattr(native, "_chat_handlers", {}).get("chat_template.default"))
+        )
+
     def create_chat_completion(
         self,
         messages: list[dict[str, Any]],
@@ -446,6 +464,10 @@ class LlamaManager:
         """Create chat completion (OpenAI-compatible API)."""
         should_cancel = kwargs.pop("should_cancel", None)
         deadline = kwargs.pop("deadline", None)
+        allow_reasoning = kwargs.pop("allow_reasoning", True)
+        from core.model_messages import normalize_model_messages
+
+        messages = normalize_model_messages(messages)
         metrics = get_metrics()
         call_kwargs = dict(
             messages=messages,
@@ -474,14 +496,46 @@ class LlamaManager:
         try:
             if not self._llm:
                 raise RuntimeError("Model not initialized. Call start() first.")
-            with metrics.timer(
-                MetricNames.LLM_INFERENCE_SECONDS,
-                model=self._current_model_id or "unknown",
+            from core.model_messages import template_requires_argument_mapping
+
+            metadata = getattr(self._llm, "metadata", {})
+            template = (
+                metadata.get("tokenizer.chat_template", "") if isinstance(metadata, dict) else ""
+            )
+            if (
+                isinstance(template, str)
+                and getattr(self._llm, "chat_handler", None) is None
+                and getattr(self._llm, "chat_format", None) == "chat_template.default"
+                and template_requires_argument_mapping(template)
             ):
-                result = self._llm.create_chat_completion(**call_kwargs)
+                # HF templates iterate objects; OpenAI checkpoints store arguments as JSON strings.
+                call_kwargs["messages"] = normalize_model_messages(
+                    messages, tool_arguments_as_mapping=True
+                )
+            with (
+                phase("model_inference"),
+                metrics.timer(
+                    MetricNames.LLM_INFERENCE_SECONDS,
+                    model=self._current_model_id or "unknown",
+                ),
+            ):
+                handler = None
+                if allow_reasoning is False and self.supports_brief_template():
+                    handler = getattr(self._llm, "_chat_handlers", {}).get("chat_template.default")
+                # This llama-cpp version forwards template options at its handler boundary.
+                # Invoke that boundary under the same lock; never mutate the native handler.
+                result = (
+                    handler(llama=self._llm, enable_thinking=False, **call_kwargs)
+                    if handler is not None
+                    else self._llm.create_chat_completion(**call_kwargs)
+                )
             if stream:
                 guarded = LockedIterator(
-                    result, self._inference_lock, should_cancel=should_cancel, deadline=deadline
+                    result,
+                    self._inference_lock,
+                    should_cancel=should_cancel,
+                    deadline=deadline,
+                    phase_name="model_inference",
                 )
                 lock_transferred = True
                 return guarded
@@ -526,16 +580,21 @@ class LlamaManager:
         try:
             if not self._llm:
                 raise RuntimeError("Model not initialized. Call start() first.")
-            result = self._llm.create_completion(
-                prompt=prompt,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                stream=stream,
-                **kwargs,
-            )
+            with phase("model_inference"):
+                result = self._llm.create_completion(
+                    prompt=prompt,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    stream=stream,
+                    **kwargs,
+                )
             if stream:
                 guarded = LockedIterator(
-                    result, self._inference_lock, should_cancel=should_cancel, deadline=deadline
+                    result,
+                    self._inference_lock,
+                    should_cancel=should_cancel,
+                    deadline=deadline,
+                    phase_name="model_inference",
                 )
                 lock_transferred = True
                 return guarded

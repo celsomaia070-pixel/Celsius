@@ -12,8 +12,24 @@ from pathlib import Path
 from typing import Any
 
 from core.json_persistence import atomic_write_json, read_json
+from core.resource_access import current_principal, require_module
 
 logger = logging.getLogger(__name__)
+
+
+def _visible_source(source: str) -> bool:
+    from core.module_access import MODULE_ACCESS_NAMES
+
+    principal = current_principal()
+    source = {"cases": "cases_deadlines"}.get(source, source)
+    if (
+        source
+        and source not in MODULE_ACCESS_NAMES
+        and principal.id != "local"
+        and not principal.system
+    ):
+        return False
+    return principal.allows("notifications") and (not source or principal.allows(source))
 
 
 class NotificationPriority(str, Enum):
@@ -127,6 +143,9 @@ class ProactiveNotificationService:
         action_url: str = "",
         metadata: dict[str, Any] | None = None,
     ) -> ProactiveNotification:
+        require_module("notifications", "write")
+        if not _visible_source(source_module):
+            raise PermissionError("Notificação contém uma fonte não permitida à conta.")
         notification = ProactiveNotification(
             id=self._generate_id(),
             type=notification_type,
@@ -151,7 +170,7 @@ class ProactiveNotificationService:
         limit: int = 50,
     ) -> list[ProactiveNotification]:
         with self._lock:
-            result = list(self._notifications)
+            result = [n for n in self._notifications if _visible_source(n.source_module)]
             if unread_only:
                 result = [n for n in result if not n.read]
             if notification_type:
@@ -160,28 +179,31 @@ class ProactiveNotificationService:
             return result[:limit]
 
     def mark_read(self, notification_id: str) -> bool:
+        require_module("notifications", "write")
         with self._lock:
             for n in self._notifications:
-                if n.id == notification_id:
+                if n.id == notification_id and _visible_source(n.source_module):
                     n.read = True
                     self._save_notification(n)
                     return True
         return False
 
     def mark_all_read(self) -> int:
+        require_module("notifications", "write")
         count = 0
         with self._lock:
             for n in self._notifications:
-                if not n.read:
+                if not n.read and _visible_source(n.source_module):
                     n.read = True
                     self._save_notification(n)
                     count += 1
         return count
 
     def delete_notification(self, notification_id: str) -> bool:
+        require_module("notifications", "write")
         with self._lock:
             for i, n in enumerate(self._notifications):
-                if n.id == notification_id:
+                if n.id == notification_id and _visible_source(n.source_module):
                     self._notifications.pop(i)
                     path = self._notifications_dir / f"{notification_id}.json"
                     if path.exists():
@@ -191,9 +213,14 @@ class ProactiveNotificationService:
 
     def unread_count(self) -> int:
         with self._lock:
-            return sum(1 for n in self._notifications if not n.read)
+            return sum(
+                1 for n in self._notifications if not n.read and _visible_source(n.source_module)
+            )
 
     def add_rule(self, rule: NotificationRule) -> NotificationRule:
+        require_module("notifications", "write")
+        if not _visible_source(rule.source_module):
+            raise PermissionError("Fonte da regra não permitida à conta.")
         with self._lock:
             rule.id = rule.id or self._generate_id()
             self._rules.append(rule)
@@ -202,12 +229,15 @@ class ProactiveNotificationService:
 
     def list_rules(self) -> list[NotificationRule]:
         with self._lock:
-            return list(self._rules)
+            return [rule for rule in self._rules if _visible_source(rule.source_module)]
 
     def update_rule(self, rule_id: str, **kwargs: Any) -> NotificationRule | None:
+        require_module("notifications", "write")
         with self._lock:
             for rule in self._rules:
-                if rule.id == rule_id:
+                if rule.id == rule_id and _visible_source(rule.source_module):
+                    if "source_module" in kwargs and not _visible_source(kwargs["source_module"]):
+                        raise PermissionError("Fonte da regra não permitida à conta.")
                     for key, value in kwargs.items():
                         if hasattr(rule, key):
                             setattr(rule, key, value)
@@ -216,9 +246,10 @@ class ProactiveNotificationService:
         return None
 
     def delete_rule(self, rule_id: str) -> bool:
+        require_module("notifications", "write")
         with self._lock:
             for i, rule in enumerate(self._rules):
-                if rule.id == rule_id:
+                if rule.id == rule_id and _visible_source(rule.source_module):
                     self._rules.pop(i)
                     self._save_rules()
                     return True
@@ -228,11 +259,14 @@ class ProactiveNotificationService:
         self._watchers.append(watcher)
 
     def run_watchers(self) -> list[ProactiveNotification]:
+        require_module("notifications", "write")
         new_notifications: list[ProactiveNotification] = []
         for watcher in self._watchers:
             try:
                 results = watcher()
                 for n in results:
+                    if not _visible_source(n.source_module):
+                        continue
                     with self._lock:
                         self._notifications.append(n)
                         self._save_notification(n)

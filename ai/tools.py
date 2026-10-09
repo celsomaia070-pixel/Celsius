@@ -6,6 +6,8 @@ import time
 import urllib.parse
 import uuid
 from datetime import datetime
+from functools import wraps
+from inspect import signature
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,7 @@ from core.circuit_breaker import (
     get_circuit_breaker,
 )
 from core.metrics import MetricNames, get_metrics
+from core.operation_control import OperationTimeoutError, check_control
 from core.settings import get_settings
 from core.tool_approval import approval_message, get_tool_approval_store
 from core.tool_policy import assess_tool
@@ -46,7 +49,17 @@ class Ferramenta:
         self.nome = nome
         self.descricao = descricao
         self.schema = schema
-        self.funcao = funcao
+        call_signature = signature(funcao)
+
+        @wraps(funcao)
+        def checked(*args, **kwargs):
+            from core.module_tool_access import enforce_tool_access
+
+            arguments = call_signature.bind(*args, **kwargs).arguments
+            enforce_tool_access(nome, dict(arguments), settings=get_settings())
+            return funcao(*args, **kwargs)
+
+        self.funcao = checked
 
     def para_openai(self) -> dict[str, Any]:
         return {
@@ -67,6 +80,10 @@ def _allowed_file_roots() -> tuple[Path, ...]:
     """
     settings = get_settings()
     roots = [settings.base_dir]
+    from core.module_access_context import current_access
+
+    if current_access() is not None:
+        roots.append(settings.data_dir)
     roots.extend(Path(root) for root in settings.security.allowed_file_roots)
     return tuple(root.expanduser().resolve() for root in roots)
 
@@ -81,6 +98,15 @@ def _is_relative_to(path: Path, root: Path) -> bool:
 
 def _validate_path(path: str) -> Path:
     """Validate path exists and stays inside an authorized file root."""
+    from core.file_security import validate_agent_path
+    from core.module_access_context import current_access
+
+    checked = validate_agent_path(path, settings=get_settings())
+    decision = current_access()
+    if decision is not None and str(checked) in decision.grant.attached_paths:
+        if not checked.is_file():
+            raise FileNotFoundError("Anexo não encontrado.")
+        return checked
     raw_path = Path(path).expanduser()
     if not raw_path.is_absolute():
         raw_path = get_settings().base_dir / raw_path
@@ -139,6 +165,9 @@ def _anexar_resultado(
     if not caminho:
         return ""
     from core.chat_outputs import output_delivery_active, register_output
+    from core.module_access_context import remember_output
+
+    remember_output(caminho)
 
     nome = resultado.get("output_name") or ""
     stored = register_output(caminho, nome)
@@ -149,6 +178,7 @@ def _anexar_resultado(
                 "Verifique o tamanho e o formato do arquivo e tente novamente."
             )
         return ""
+    remember_output(stored.path)
     if cleanup_working_copy:
         working = Path(caminho).resolve()
         cache_root = (Path(get_settings().data_dir) / "cache" / "document_outputs").resolve()
@@ -370,12 +400,18 @@ def _tool_buscar_memoria(query: str) -> str:
     return "Memorias encontradas:\n" + "\n".join(f"- {r}" for r in resultados)
 
 
-def _tool_listar_arquivos(diretorio: str = ".") -> str:
-    path = _validate_path(diretorio)
+def _tool_listar_arquivos(diretorio: str = ".", caminho: str | None = None) -> str:
+    path = _validate_path(caminho or diretorio)
     if not path.is_dir():
         return f"Diretorio nao encontrado: {path}"
     itens = []
     for item in sorted(path.iterdir()):
+        from core.file_security import validate_agent_path
+
+        try:
+            validate_agent_path(item, settings=get_settings())
+        except PermissionError:
+            continue
         tipo = "DIR" if item.is_dir() else "FILE"
         tamanho = item.stat().st_size if tipo == "FILE" else 0
         itens.append(f"[{tipo}] {item.name}" + (f" ({tamanho} bytes)" if tipo == "FILE" else ""))
@@ -459,6 +495,11 @@ _MODOS_ESCRITA = frozenset({"criar", "anexar", "sobrescrever"})
 
 
 def _resolver_caminho_escrita(path: str) -> Path:
+    from core.file_security import validate_agent_path
+
+    # O mesmo settings do módulo usado por _allowed_file_roots: o validador
+    # central herdaria outro settings global e recusaria o workspace da tarefa.
+    validate_agent_path(path, settings=get_settings(), write=True)
     raw_path = Path(path).expanduser()
     if not raw_path.is_absolute():
         raw_path = get_settings().base_dir / raw_path
@@ -497,6 +538,9 @@ def _tool_criar_editar_arquivo(caminho: str, conteudo: str, modo: str = "criar")
             path.rename(backup)
         with open(path, mode="a" if modo == "anexar" and existe else "w", encoding="utf-8") as f:
             f.write(conteudo)
+        from core.module_access_context import remember_output
+
+        remember_output(path)
     except OSError as exc:
         return f"Erro ao gravar o arquivo: {exc}"
     acao = {"criar": "criado", "anexar": "atualizado", "sobrescrever": "sobrescrito"}[modo]
@@ -560,7 +604,7 @@ def _tool_remover_documento(nome_doc: str) -> str:
     )
 
 
-def _tool_abrir_no_navegador(url: str) -> str:
+def _tool_abrir_no_navegador(url: str) -> str | ToolResult:
     import re
 
     # If it's not a full URL, try to convert site name to URL
@@ -625,13 +669,28 @@ def _tool_abrir_no_navegador(url: str) -> str:
     return _abrir_url(target_url)
 
 
-def _abrir_url(target_url: str) -> str:
+def _abrir_url(target_url: str) -> str | ToolResult:
     """Abre URL no navegador padrao do sistema."""
     import webbrowser
 
+    from core.module_access_context import current_access
+
+    if current_access() is not None:
+        from core.network_security import UnsafeNetworkTargetError, validate_public_http_url
+
+        try:
+            target_url = validate_public_http_url(target_url)
+        except UnsafeNetworkTargetError as exc:
+            raise PermissionError(str(exc)) from exc
     try:
         if not webbrowser.open(target_url):
-            raise RuntimeError("O navegador não aceitou a solicitação de abertura.")
+            # A recusa precisa chegar ao executor como falha, sem rodapé de tarefa concluída.
+            return ToolResult.failure(
+                "abrir_no_navegador",
+                ToolErrorCode.EXECUTION,
+                "O navegador não aceitou a abertura solicitada. Verifique se há um navegador "
+                "instalado e configurado como padrão.",
+            )
         return f"Abertura solicitada ao navegador do computador: {target_url}"
     except Exception as e:
         raise RuntimeError(f"Erro ao abrir navegador: {e}") from e
@@ -842,13 +901,16 @@ def _tool_gerar_relatorio_local(
                 "observacoes": observacoes,
             }
         )
-        path = service.report_file(item["id"])
+        path = Path(item["file_path"])
     except WorkflowError as exc:
         return f"Nao foi possivel gerar o relatorio: {exc}"
     from core.chat_outputs import register_output
 
     stored = register_output(path, path.name)
+    from core.module_access_context import remember_output
+
     if stored is not None:
+        remember_output(stored.path)
         return (
             f"Relatorio gerado e anexado para download: {stored.name} "
             f"(ID: {item['id']})\nArquivo: {path}"
@@ -859,29 +921,45 @@ def _tool_gerar_relatorio_local(
     )
 
 
-def _tool_listar_agenda(dias: int = 14) -> str:
+def _tool_listar_agenda(dias: int = 14, todos: bool = False) -> ToolResult:
     from core.agenda import get_agenda_service
 
     service = get_agenda_service()
     dias = max(1, min(int(dias or 14), 365))
-    events = service.upcoming(days=dias)
+    events = service.list_events(include_done=True) if todos else service.upcoming(days=dias)
     if not events:
-        return "Nenhum compromisso futuro cadastrado na agenda local."
+        text = (
+            "Nenhum compromisso cadastrado na agenda local."
+            if todos
+            else f"Nenhum compromisso nos próximos {dias} dias na agenda local."
+        )
+        return ToolResult.success("listar_agenda", text)
 
-    resultado = f"Agenda local - proximos {dias} dias ({len(events)} compromissos):\n\n"
+    period = "Todos os compromissos cadastrados" if todos else f"Agenda — próximos {dias} dias"
+    count = "1 compromisso" if len(events) == 1 else f"{len(events)} compromissos"
+    lines = [f"**{period} ({count})**", ""]
+    references = []
     for event in events:
-        details = [
-            event.starts_at.strftime("%d/%m/%Y %H:%M"),
-            event.status or "Agendado",
-        ]
+        check_control()
+        lines.extend(
+            [
+                f"**{event.title}**",
+                f"- Data e hora: {event.starts_at:%d/%m/%Y às %H:%M}",
+                f"- Situação: {event.status or 'Agendado'}",
+            ]
+        )
         if event.customer:
-            details.append(f"cliente: {event.customer}")
+            lines.append(f"- Cliente: {event.customer}")
         if event.responsible:
-            details.append(f"responsavel: {event.responsible}")
+            lines.append(f"- Responsável: {event.responsible}")
         if event.location:
-            details.append(f"local: {event.location}")
-        resultado += f"[{event.id}] {event.title} | {' | '.join(details)}\n"
-    return resultado.strip()
+            lines.append(f"- Local: {event.location}")
+        lines.append("")
+        references.append(f"{event.id}: {event.title} ({event.starts_at.isoformat()})")
+    display = "\n".join(lines).strip()
+    internal = display + "\n\nReferências internas para operações posteriores (não exibir):\n"
+    internal += "\n".join(references)
+    return ToolResult.success("listar_agenda", internal, display_text=display)
 
 
 def _tool_criar_compromisso_agenda(
@@ -1325,9 +1403,12 @@ def _tool_gerar_grafico(
         return f"Erro ao gerar grafico: {exc}"
 
     from core.chat_outputs import register_output
+    from core.module_access_context import remember_output
 
+    remember_output(filepath)
     stored = register_output(filepath)
     if stored is not None:
+        remember_output(stored.path)
         return (
             f"Grafico '{tipo}' gerado e anexado para download: {stored.name} "
             f"({Path(filepath).name})."
@@ -1896,14 +1977,18 @@ REGISTRO_FERRAMENTAS = [
     ),
     Ferramenta(
         nome="listar_agenda",
-        descricao="Lista compromissos futuros da agenda local do usuario. Use para perguntas sobre agenda, consultas, visitas, prazos, lembretes e proximos compromissos.",
+        descricao="Lista compromissos da agenda local. Use todos=true quando o usuário solicitar TODOS os compromissos, sem limitar o período. Referências internas servem para outras ferramentas e não devem aparecer na resposta.",
         schema={
             "type": "object",
             "properties": {
                 "dias": {
                     "type": "integer",
                     "description": "Quantidade de dias futuros para consultar. Padrao: 14.",
-                }
+                },
+                "todos": {
+                    "type": "boolean",
+                    "description": "Consulta todos os registros, incluindo passados, concluídos e cancelados, sem limite de dias. Padrão: false.",
+                },
             },
         },
         funcao=_tool_listar_agenda,
@@ -2240,6 +2325,7 @@ def executar_ferramenta(
     require_approval: bool = False,
     approval_scope: str = "",
     force_approval: bool = False,
+    defer_post_control: bool = False,
 ) -> ToolResult:
     """Execute a tool with validation, retry, circuit breaker, metrics, and graceful degradation.
 
@@ -2255,7 +2341,15 @@ def executar_ferramenta(
             nome, ToolErrorCode.NOT_FOUND, f"Ferramenta '{nome}' nao encontrada."
         )
 
-    if require_approval and (force_approval or assess_tool(nome, argumentos).requires_confirmation):
+    from core.module_tool_access import enforce_tool_access, is_authorized_local_consultation
+
+    try:
+        enforce_tool_access(nome, argumentos, settings=get_settings())
+    except PermissionError as exc:
+        return ToolResult.failure(nome, ToolErrorCode.PERMISSION, str(exc))
+
+    extra_approval = force_approval and not is_authorized_local_consultation(nome, argumentos)
+    if require_approval and (extra_approval or assess_tool(nome, argumentos).requires_confirmation):
         request = get_tool_approval_store().request(
             nome,
             argumentos,
@@ -2305,7 +2399,13 @@ def executar_ferramenta(
                 resultado = _retry_with_backoff(ferramenta.funcao, **argumentos)
             else:
                 resultado = ferramenta.funcao(**argumentos)
-        return ToolResult.success(nome, resultado)
+        if not defer_post_control:
+            check_control()
+        return (
+            resultado if isinstance(resultado, ToolResult) else ToolResult.success(nome, resultado)
+        )
+    except OperationTimeoutError:
+        raise
     except CircuitBreakerOpenError as e:
         logger.warning("Circuit breaker open for %s: %s", nome, e)
         return ToolResult.failure(
@@ -2313,6 +2413,8 @@ def executar_ferramenta(
             ToolErrorCode.CIRCUIT_OPENED,
             f"Servico '{nome}' indisponivel temporariamente. Tente novamente em alguns segundos.",
         )
+    except PermissionError as exc:
+        return ToolResult.failure(nome, ToolErrorCode.PERMISSION, str(exc))
     except Exception as e:
         metrics.inc(MetricNames.TOOL_ERRORS_TOTAL, tool=nome)
         logger.error("Erro ao executar '%s': %s", nome, e, exc_info=True)

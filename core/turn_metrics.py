@@ -1,4 +1,4 @@
-"""Content-free timings shared through a turn's worker context."""
+"""Tempos sem conteúdo, compartilhados no contexto de trabalho do turno."""
 
 import logging
 from contextlib import contextmanager
@@ -10,12 +10,22 @@ from time import perf_counter
 _current = ContextVar("celsius_turn_metrics", default=None)
 _PHASES = {
     "lock_wait",
+    "queue_wait",
     "routing",
+    "module_access",
+    "conversation_context",
+    "agenda_read",
+    "document_catalog",
     "classification",
     "memory",
     "rag",
     "model_wait",
     "model_prepare",
+    "model_readiness",
+    "model_routing",
+    "local_decision",
+    "model_load",
+    "model_inference",
     "tool_selection",
     "web",
     "browser_open",

@@ -236,10 +236,10 @@ class TestModelRouterSimpleQueries:
         monkeypatch.setattr("core.model_router._model_file_exists", lambda *_: True)
         router = ModelRouter()
         decision = router.route("hello")
-        # Celsius runs with a SINGLE LLM (qwen2.5-vl-7b) — SIMPLE queries
+        # Celsius runs with a SINGLE LLM (qwen3-8b) — SIMPLE queries
         # no longer escalate to gemma3-4b; everything uses the main model.
         assert decision.complexity == Complexity.SIMPLE
-        assert decision.model_id == "qwen2.5-vl-7b-q4km"
+        assert decision.model_id == "qwen3-8b-q4km"
 
     def test_short_question_simple(self):
         router = ModelRouter()
@@ -253,14 +253,14 @@ class TestModelRouterSimpleQueries:
 
     def test_missing_fast_model_falls_back_to_installed_default(self, monkeypatch):
         def model_exists(_settings, model_id):
-            return model_id == "qwen2.5-vl-7b-q4km"
+            return model_id == "qwen3-8b-q4km"
 
         monkeypatch.setattr("core.model_router._model_file_exists", model_exists)
         router = ModelRouter()
         decision = router.route("hello")
 
         assert decision.complexity == Complexity.SIMPLE
-        assert decision.model_id == "qwen2.5-vl-7b-q4km"
+        assert decision.model_id == "qwen3-8b-q4km"
 
 
 class TestModelRouterComplexQueries:
@@ -290,7 +290,7 @@ class TestModelRouterComplexQueries:
         router = ModelRouter()
         decision = router.route("analise este documento", has_document=True)
 
-        assert decision.model_id == "qwen2.5-vl-7b-q4km"
+        assert decision.model_id == "qwen3-8b-q4km"
         assert decision.complexity == Complexity.COMPLEX
 
     def test_image_routes_to_vision_model(self, monkeypatch):
@@ -302,23 +302,23 @@ class TestModelRouterComplexQueries:
             has_image=True,
         )
 
-        assert decision.model_id == "qwen2.5-vl-7b-q4km"
+        assert decision.model_id == "qwen3-8b-q4km"
 
     def test_deep_analysis_routes_to_single_model(self, monkeypatch):
         monkeypatch.setattr("core.model_router._model_file_exists", lambda *_: True)
         router = ModelRouter()
         decision = router.route("faca uma analise profunda de viabilidade financeira")
 
-        # Celsius runs with a SINGLE LLM (qwen2.5-vl-7b): reasoning escalation
+        # Celsius runs with a SINGLE LLM (qwen3-8b): reasoning escalation
         # is intentionally disabled, so every query — regardless of complexity —
         # routes to the same model.
-        assert decision.model_id == "qwen2.5-vl-7b-q4km"
+        assert decision.model_id == "qwen3-8b-q4km"
 
     def test_balanced_general_query_routes_to_qwen25_vl(self):
         router = ModelRouter()
         decision = router.route("explique como organizar o estoque da empresa")
 
-        assert decision.model_id == "qwen2.5-vl-7b-q4km"
+        assert decision.model_id == "qwen3-8b-q4km"
 
 
 class TestModelRouterMediumQueries:
@@ -351,15 +351,15 @@ class TestModelRouterDecisionDetails:
         router = ModelRouter()
         simple = router.route("hi")
         # A single LLM means EVERY query (simple or complex) maps to
-        # qwen2.5-vl-7b — no gemma3 fast model, no qwen3-14b quality model.
-        assert simple.model_id == "qwen2.5-vl-7b-q4km"
+        # qwen3-8b — no gemma3 fast model, no qwen3-14b quality model.
+        assert simple.model_id == "qwen3-8b-q4km"
 
         complex_q = router.route(
             "criar codigo python detalhado com analise, relatorio completo, "
             "debug, testes, performance, estatistica e dashboard"
         )
         assert complex_q.complexity == Complexity.COMPLEX
-        assert complex_q.model_id == "qwen2.5-vl-7b-q4km"
+        assert complex_q.model_id == "qwen3-8b-q4km"
 
 
 class TestModelRouterClassifyComplexity:
@@ -403,8 +403,8 @@ class TestModelRouterGetModelForQuery:
         router = ModelRouter()
         model = router.get_model_for_query("oi")
         # Celsius runs with a SINGLE LLM — simple queries use the same
-        # qwen2.5-vl-7b as everything else (no gemma3 fast escalation).
-        assert model == "qwen2.5-vl-7b-q4km"
+        # qwen3-8b as everything else (no gemma3 fast escalation).
+        assert model == "qwen3-8b-q4km"
 
 
 class TestModelRouterCascade:

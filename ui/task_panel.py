@@ -47,11 +47,11 @@ class StepWidget(QWidget):
         )
         layout.setSpacing(SPACING.space_1)
 
-        # Header
+        # Cabeçalho
         header = QHBoxLayout()
         header.setSpacing(SPACING.space_2)
 
-        # Step number
+        # Número do passo
         num_label = QLabel(f"Passo {self.index + 1}")
         num_label.setStyleSheet(f"""
             font-weight: 700;
@@ -60,7 +60,7 @@ class StepWidget(QWidget):
         """)
         header.addWidget(num_label)
 
-        # Tool name
+        # Nome da ferramenta
         tool = self.step.get("tool", "")
         tool_label = QLabel(f"🔧 {tool}")
         tool_label.setStyleSheet(f"""
@@ -70,7 +70,7 @@ class StepWidget(QWidget):
         """)
         header.addWidget(tool_label)
 
-        # Status badge
+        # Selo de status
         status = normalize_state(self.step.get("status", "planned"))
         self.status_label = QLabel(status.replace("_", " ").title())
         self.status_label.setStyleSheet(self._status_style(status))
@@ -79,7 +79,7 @@ class StepWidget(QWidget):
         header.addStretch()
         layout.addLayout(header)
 
-        # Arguments
+        # Argumentos
         args = self.step.get("arguments", {})
         if args:
             args_text = json.dumps(args, ensure_ascii=False, indent=2)
@@ -97,7 +97,7 @@ class StepWidget(QWidget):
             """)
             layout.addWidget(args_label)
 
-        # Result/Error
+        # Resultado/Erro
         result = self.step.get("result", "")
         if result:
             is_error = result.startswith(("Erro", "Servico'"))
@@ -145,7 +145,7 @@ class StepWidget(QWidget):
         status = normalize_state(step.get("status", "planned"))
         self.status_label.setText(status.replace("_", " ").title())
         self.status_label.setStyleSheet(self._status_style(status))
-        # Rebuild would be better but for simplicity just update status
+        # Reconstruir seria melhor, mas por simplicidade só atualiza o status
 
 
 class TaskPlanWidget(QWidget):
@@ -316,7 +316,7 @@ class TaskPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Header with mode selector and JEV status
+        # Cabeçalho com seletor de modo e status JEV
         header = QWidget()
         header.setObjectName("taskPanelHeader")
         header_layout = QHBoxLayout(header)
@@ -325,7 +325,7 @@ class TaskPanel(QWidget):
         )
         header_layout.setSpacing(SPACING.space_2)
 
-        # Mode selector
+        # Seletor de modo
         self.mode_combo = QComboBox()
         self.mode_combo.setFixedWidth(180)
         self.mode_combo.setCursor(Qt.PointingHandCursor)
@@ -347,7 +347,7 @@ class TaskPanel(QWidget):
         header_layout.addWidget(QLabel("Modo:"))
         header_layout.addWidget(self.mode_combo)
 
-        # JEV Status indicator
+        # Indicador de status JEV
         self.jev_status = QLabel("JEV: verificando...")
         self.jev_status.setStyleSheet(f"""
             QLabel {{
@@ -364,34 +364,34 @@ class TaskPanel(QWidget):
 
         layout.addWidget(header)
 
-        # Separator
+        # Separador
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
         sep.setStyleSheet(f"background: {s.border_default}; max-height: 1px;")
         layout.addWidget(sep)
 
-        # Main content splitter
+        # Divisor do conteúdo principal
         splitter = QSplitter(Qt.Vertical)
         splitter.setChildrenCollapsible(False)
 
-        # Top: Current task info
+        # Topo: info da tarefa atual
         self.current_task_widget = self._create_current_task_widget()
         splitter.addWidget(self.current_task_widget)
 
-        # Middle: Steps
+        # Meio: passos
         self.steps_widget = self._create_steps_widget()
         splitter.addWidget(self.steps_widget)
 
-        # Bottom: History
+        # Fundo: histórico
         self.history_widget = TaskHistoryWidget(scheme=self._scheme)
         self.history_widget.task_selected.connect(self._on_history_task_selected)
         splitter.addWidget(self.history_widget)
 
-        # Set initial sizes
+        # Define os tamanhos iniciais
         splitter.setSizes([200, 300, 200])
         layout.addWidget(splitter, 1)
 
-        # Action buttons
+        # Botões de ação
         self._add_action_buttons(layout)
 
     def _create_current_task_widget(self) -> QWidget:
@@ -404,7 +404,7 @@ class TaskPanel(QWidget):
         )
         layout.setSpacing(SPACING.space_2)
 
-        # Task header
+        # Cabeçalho da tarefa
         header = QHBoxLayout()
         header.setSpacing(SPACING.space_2)
 
@@ -429,7 +429,7 @@ class TaskPanel(QWidget):
 
         layout.addLayout(header)
 
-        # Objective
+        # Objetivo
         self.task_objective = QLabel("")
         self.task_objective.setWordWrap(True)
         self.task_objective.setStyleSheet(
@@ -437,7 +437,7 @@ class TaskPanel(QWidget):
         )
         layout.addWidget(self.task_objective)
 
-        # Plan
+        # Plano
         self.plan_widget = TaskPlanWidget(scheme=self._scheme)
         layout.addWidget(self.plan_widget, 1)
 
@@ -651,25 +651,25 @@ class TaskPanel(QWidget):
         self.task_state.setText(status.replace("_", " ").title())
         self.task_state.setStyleSheet(self._state_style(status))
 
-        # Plan
+        # Plano
         plan = task.get("plan", [])
         self.plan_widget.set_plan(plan)
 
-        # Steps
+        # Passos
         self._update_steps(task.get("steps", []))
 
-        # Update buttons based on state
+        # Atualiza botões conforme o estado
         self._update_buttons(status)
 
-        # Refresh history
+        # Atualiza o histórico
         self.history_widget.refresh()
 
     def _update_steps(self, steps: list):
-        # Clear existing step widgets
+        # Limpa os widgets de passo atuais
         for i in reversed(range(self.steps_layout.count() - 1)):  # -1 to keep stretch
             item = self.steps_layout.itemAt(i)
-            if item and item.widget():
-                item.widget().deleteLater()
+            if item and item.widget() and item.widget() is not self.steps_empty:
+                self.steps_layout.takeAt(i).widget().deleteLater()
 
         if not steps:
             self.steps_empty.show()
@@ -677,7 +677,7 @@ class TaskPanel(QWidget):
 
         self.steps_empty.hide()
         for i, step in enumerate(steps):
-            step_widget = StepWidget(step, i)
+            step_widget = StepWidget(step, i, scheme=self._scheme)
             self.steps_layout.insertWidget(self.steps_layout.count() - 1, step_widget)
 
     def _clear_task_display(self):
@@ -772,9 +772,23 @@ class TaskPanel(QWidget):
 
     def set_scheme(self, scheme):
         """Atualiza o esquema de cores."""
-        # Would need to rebuild styles - simplified for now
-        pass
+        self._scheme = scheme
+        self.setObjectName("taskPanel")
+        for widget in self.findChildren(QWidget):
+            widget.setStyleSheet("")
+        self.setStyleSheet(f"""
+            #taskPanel {{ background: {scheme.bg_secondary}; color: {scheme.text_primary}; }}
+            #taskPanel QWidget {{ background: {scheme.bg_secondary}; color: {scheme.text_primary}; }}
+            #taskPanel QLabel {{ border: none; background: transparent; }}
+            #taskPanel QComboBox, #taskPanel QListWidget, #taskPanel QScrollArea {{ background: {scheme.bg_secondary}; border: 1px solid {scheme.border_default}; border-radius: 6px; }}
+            #taskPanel QPushButton {{ background: {scheme.bg_tertiary}; color: {scheme.text_primary}; border: 1px solid {scheme.border_default}; padding: 6px 10px; border-radius: 6px; }}
+            #taskPanel QPushButton:hover {{ background: {scheme.accent_subtle}; }}
+            #taskPanel QPushButton:disabled {{ color: {scheme.text_muted}; }}
+        """)
+        if self.current_task:
+            self.task_state.setStyleSheet(self._state_style(self.current_task.get("status", "")))
+            self._update_steps(self.current_task.get("steps", []))
 
 
-# Export
+# Exportação
 __all__ = ["TaskPanel", "TaskPlanWidget", "TaskHistoryWidget", "StepWidget"]

@@ -1,4 +1,4 @@
-"""Tests for admin dashboard endpoints."""
+"""Testes dos endpoints do painel de administração."""
 
 from __future__ import annotations
 

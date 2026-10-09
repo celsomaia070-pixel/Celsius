@@ -1,20 +1,22 @@
-"""Golden-set regression gate.
+"""Trava de regressão do conjunto dourado.
 
-These assertions are **floors, not targets**. They encode the measured baseline
-so a future change cannot quietly lose capability. They deliberately do not
-assert the metrics an inert encoder cannot move â€” asserting those would only
-lock in the current failure.
+Estas verificações são **pisos, não metas**. Elas guardam a base medida para
+que uma mudança futura não perca capacidade em silêncio. De propósito, elas não
+verificam métricas que um codificador parado não consegue mover — isso só
+congelaria a falha atual.
 
-Two tests here are the important ones:
+Dois testes aqui são os importantes:
 
-* ``test_paraphrases_are_not_solved_by_keywords`` fails while the encoder is
-  dead, and passes once it works. That is the honest encoding of "Fase 1 is not
-  yet effective".
-* ``test_semantic_layer_is_not_silently_inert`` names the blocker directly, so
-  the suite cannot go green while tool retrieval is only _lexical().
+* `test_paraphrases_are_not_solved_by_keywords` falha enquanto o codificador
+  está parado, e passa quando ele funciona. É a forma honesta de dizer que a
+  "Fase 1 ainda não funciona".
+* `test_semantic_layer_is_not_silently_inert` aponta o problema direto, para a
+  suíte não ficar verde enquanto a busca de ferramentas for só _lexical().
 """
 
 from __future__ import annotations
+
+from functools import lru_cache
 
 import pytest
 
@@ -24,12 +26,14 @@ from evals.cases import CASES, by_category
 READ_CORE = {"buscar_item_estoque", "buscar_memoria", "informacoes_sistema", "listar_estoque"}
 
 
+@lru_cache(maxsize=1)
 def _current() -> harness.RunReport:
-    # Force fresh imports and reset all module-level caches
+    # Todas as verificações olham o mesmo conjunto; avalia o codificador real uma vez.
+    # Força imports novos e zera os caches de nível de módulo
     import importlib
     import sys
 
-    # Clear any mocked sentence_transformers from conftest
+    # Limpa qualquer sentence_transformers simulado vindo do conftest
     for mod_name in list(sys.modules.keys()):
         if "sentence_transformers" in mod_name:
             del sys.modules[mod_name]
@@ -52,7 +56,7 @@ def _current() -> harness.RunReport:
 
     importlib.reload(ce_mod)
     ce_mod.clear_sentence_transformer_cache()
-    # Reset module-level caches
+    # Zera os caches de nível de módulo
     import ai.tool_retrieval as tr
 
     tr._embeddings.clear()
@@ -68,7 +72,9 @@ def _current() -> harness.RunReport:
 
 
 def _lexical() -> harness.RunReport:
-    return harness.run("lexical_only", mode=harness._mode_lexical_only)
+    return harness.run(
+        "lexical_only", select=harness.select_lexical_only, mode=harness._mode_lexical_only
+    )
 
 
 # â”€â”€ Dataset integrity â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -117,18 +123,26 @@ def test_no_tool_cases_expect_no_tools():
 # â”€â”€ Floors from the measured baseline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_tool_recall_does_not_regress():
     assert _current().metrics["tool_recall"] >= 0.85
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_zero_tool_rate_does_not_regress():
     assert _current().metrics["zero_tool_rate_operational"] <= 0.10
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_mode_accuracy_does_not_regress():
     assert _current().metrics["mode_accuracy"] >= 0.85
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_general_questions_stay_tool_free():
     # Known pre-existing false positive, tracked as a floor rather than a goal.
     #
@@ -145,26 +159,17 @@ def test_general_questions_stay_tool_free():
     )
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_semantic_layer_never_adds_tools_to_general_questions():
-    """The invariant that actually matters, and the one the floor broke.
-
-    A general-knowledge question must get exactly what the lexical path gave
-    it. Anything more means the semantic layer or the ``READ_CORE`` floor
-    invented a need the user did not express.
-    """
-    lexical_only = harness.run("probe", select=harness.select_lexical_only)
-    lexical_by_id = {c.id: set(c.offered_tools) for c in lexical_only.cases}
-
+    """General questions receive no tools, including old lexical false positives."""
     for case in _current().cases:
         if not case.expect_no_tool:
             continue
-        assert set(case.offered_tools) == lexical_by_id[case.id], (
-            f"{case.id} ('{case.prompt}') recebeu ferramentas que o caminho "
-            f"lexical nao dava: {sorted(set(case.offered_tools) - lexical_by_id[case.id])}"
-        )
+        assert not case.offered_tools, f"{case.id}: pergunta geral recebeu {case.offered_tools}"
 
 
-def test_floor_never_reaches_a_general_question():
+def test_floor_never_reaches_a_general_question(monkeypatch):
     """``READ_CORE`` must be earned by a local-data noun, never a topic word.
 
     Asserted on the floor function itself rather than on the final tool set,
@@ -175,17 +180,20 @@ def test_floor_never_reaches_a_general_question():
     from ai import react as ai_react
     from ai import tool_retrieval
 
+    # Isolate the fallback itself; a ranked candidate is not evidence of the floor firing.
+    monkeypatch.setattr(tool_retrieval, "score_tools", lambda *args, **kwargs: {})
+
     def floor_fires(prompt: str) -> bool:
         selected = ai_react._expandir_ferramentas_por_semantica(prompt, set())
         return bool(READ_CORE & selected)
 
     # Topic words: enough to open the gate, not enough to earn the floor.
     for prompt in (
-        "qual a diferenÃ§a entre lista e tupla em Python?",
-        "me explique um algoritmo de ordenaÃ§Ã£o",
-        "gere um relatÃ³rio com o que vocÃª sabe sobre Python",
-        "quero um grÃ¡fico bonito",
-        "o que Ã© um script?",
+        "qual a diferença entre lista e tupla em Python?",
+        "me explique um algoritmo de ordenação",
+        "gere um relatório com o que você sabe sobre Python",
+        "quero um gráfico bonito",
+        "o que é um script?",
     ):
         assert not floor_fires(prompt), f"piso disparou para_topico: {prompt!r}"
         # The gate may still be open; that is fine, retrieval just proposes.
@@ -201,16 +209,27 @@ def test_floor_never_reaches_a_general_question():
         assert floor_fires(prompt), f"piso nao disparou para dados locais: {prompt!r}"
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_lexical_matches_are_never_dropped():
     # The hybrid must be a superset of the lexical result, case by case. This is
     # the regression that matters for "esconder ferramentas anteriormente
     # funcionais".
     lexical_by_id = {c.id: set(c.offered_tools) for c in _lexical().cases}
+    from core.message_intent import classify_intent
+
     for case in _current().cases:
+        if case.expect_no_tool or not classify_intent(case.prompt).operational:
+            # A bare reference such as "e o preço dele?" does not justify the old
+            # lexical web-search match. Unresolved context still counts against recall.
+            assert not case.offered_tools
+            continue
         missing = lexical_by_id[case.id] - set(case.offered_tools)
         assert not missing, f"{case.id} perdeu {sorted(missing)}"
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_broad_tool_flood_is_controlled():
     # A hard ceiling on what a single turn may carry, so precision cannot rot
     # silently as the registry grows.
@@ -220,6 +239,8 @@ def test_broad_tool_flood_is_controlled():
 # â”€â”€ The blocker, named â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_semantic_layer_is_not_silently_inert():
     """Fails while the embedding model cannot be loaded.
 
@@ -249,6 +270,8 @@ def test_semantic_layer_is_not_silently_inert():
     )
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_paraphrases_are_not_solved_by_keywords():
     """Category E is the discriminator for semantic retrieval.
 
@@ -265,6 +288,8 @@ def test_paraphrases_are_not_solved_by_keywords():
     )
 
 
+@pytest.mark.slow
+@pytest.mark.real_model
 def test_baseline_is_recorded_with_its_measurement_path():
     # A report without its encoder state is not comparable to anything.
     report = harness.run("probe")

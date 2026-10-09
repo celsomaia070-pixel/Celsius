@@ -1,8 +1,8 @@
-"""Product-oriented model catalog and routing presets for Celsius.
+"""Catálogo de modelos e modos prontos do Celsius, focado no produto.
 
-This module keeps the user-facing choices simple while preserving stable model
-ids for the local runtime.  The UI can expose presets such as "Rapido" or
-"Documentos e imagens"; the router can still resolve the actual GGUF model.
+Este módulo mantém as escolhas simples para o usuário e preserva os códigos
+estáveis dos modelos locais. A tela pode mostrar modos como "Rápido" ou
+"Documentos e imagens"; o roteador resolve qual modelo GGUF usar.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from enum import Enum
 
 
 class ModelCapability(str, Enum):
-    """Capabilities used by the model router and setup screens."""
+    """Capacidades usadas pelo roteador de modelos e telas de configuração."""
 
     CHAT = "chat"
     FAST = "fast"
@@ -25,7 +25,7 @@ class ModelCapability(str, Enum):
 
 
 class ModelPreset(str, Enum):
-    """User-facing model modes."""
+    """Modos de modelo mostrados ao usuário."""
 
     FAST = "rapido"
     BALANCED = "equilibrado"
@@ -36,7 +36,7 @@ class ModelPreset(str, Enum):
 
 @dataclass(frozen=True)
 class CelsiusModelSpec:
-    """Stable metadata for an LLM or auxiliary model used by Celsius."""
+    """Dados estáveis de um modelo usado pelo Celsius."""
 
     id: str
     name: str
@@ -185,7 +185,7 @@ CELSIUS_MODEL_CATALOG: dict[str, CelsiusModelSpec] = {
         recommended_vram_mb=0,
         notes="Opcao de qualidade para bases de conhecimento maiores.",
     ),
-    # Legacy models kept for compatibility with existing installations.
+    # Modelos antigos mantidos por compatibilidade com instalações existentes.
     "llama3.2-3b-q5km": CelsiusModelSpec(
         id="llama3.2-3b-q5km",
         name="Llama 3.2 3B",
@@ -237,7 +237,7 @@ CELSIUS_MODEL_CATALOG: dict[str, CelsiusModelSpec] = {
 
 MODEL_PRESETS: dict[ModelPreset, str] = {
     ModelPreset.FAST: "gemma3-4b-q4km",
-    ModelPreset.BALANCED: "qwen2.5-vl-7b-q4km",
+    ModelPreset.BALANCED: "qwen3-8b-q4km",
     ModelPreset.QUALITY: "qwen3-14b-q4km",
     ModelPreset.DEEP_ANALYSIS: "deepseek-r1-distill-qwen-7b-q4km",
     ModelPreset.DOCUMENTS: "qwen2.5-vl-7b-q4km",

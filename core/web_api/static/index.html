@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#f4f7f6">
     <title>Celsius Project AI</title>
     <link rel="icon" href="/app/assets/brand.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/app/assets/app.css?v=20261002.research-whatsapp1">
+    <link rel="stylesheet" href="/app/assets/app.css?v=20261005.access-by-command">
   </head>
   <body data-theme="light">
     <!-- LOGIN SCREEN -->
@@ -190,12 +190,13 @@
             <span class="notification-badge" id="notification-badge" hidden>0</span>
           </button>
           <button class="icon-button" id="settings-btn" type="button" aria-label="Configurações" title="Configurações">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2l3.5 3.5L3 18l6 6 6-6-1.5-1.5z"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </button>
           <div class="user-menu" id="user-menu">
             <button class="icon-button user-avatar" id="user-avatar-btn" type="button" aria-label="Menu do usuario">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               <span id="user-display-name"></span>
+              <span id="user-role-badge" class="user-role-badge" hidden></span>
             </button>
             <div class="user-dropdown" id="user-dropdown" hidden>
               <button id="user-profile-btn" type="button">Meu perfil</button>
@@ -825,6 +826,7 @@
     </dialog>
 
     <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
+      <form id="settings-form">
       <div class="dialog-header">
         <div>
           <h2 id="settings-title">Configurações do Celsius</h2>
@@ -1049,6 +1051,7 @@
         <button class="secondary-command" id="settings-cancel" type="button">Cancelar</button>
         <button class="primary-command" id="settings-save" type="submit">Salvar alteracoes</button>
       </div>
+      </form>
     </dialog>
 
     <dialog class="agenda-dialog" id="agenda-dialog" aria-labelledby="agenda-dialog-title">
@@ -1419,7 +1422,7 @@
       </div>
     </dialog>
     <div class="toast-region" id="toast-region" aria-live="assertive"></div>
-    <script src="/app/assets/app.js?v=20261002.research-whatsapp1" defer></script>
+    <script src="/app/assets/app.js?v=20261005.access-by-command" defer></script>
   </body>
 </html>
 

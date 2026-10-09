@@ -30,12 +30,18 @@ class RelationshipService:
             if self.settings is get_settings()
             else BusinessRecordService(settings=self.settings)
         )
-        self.supplier_service = supplier_service or (
-            get_supplier_service()
-            if self.settings is get_settings()
-            else SupplierService(settings=self.settings)
-        )
+        self._supplier_service = supplier_service
         self.event_hub = event_hub
+
+    @property
+    def supplier_service(self):
+        if self._supplier_service is None:
+            self._supplier_service = (
+                get_supplier_service()
+                if self.settings is get_settings()
+                else SupplierService(settings=self.settings)
+            )
+        return self._supplier_service
 
     def list_customers(self, search: str = "") -> list[dict[str, Any]]:
         records = self.record_service.search(MODULE_CUSTOMERS, search)

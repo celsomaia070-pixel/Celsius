@@ -1,7 +1,7 @@
-"""Measure real local reports and public news retrieval without sending WhatsApp messages.
+"""Mede relatórios locais reais e busca de notícias públicas sem enviar WhatsApp.
 
-Uses a read-only inventory snapshot, isolated output storage and the real tools.
-Only counts, flags and timings are persisted, never inventory contents or messages.
+Usa cópia só de leitura do estoque, saída isolada e as ferramentas reais.
+Só contagens, sinalizadores e tempos são salvos, nunca estoque ou mensagens.
 """
 
 from __future__ import annotations

@@ -3,6 +3,8 @@
 O Celsius e uma aplicacao desktop local, orientada a modulos. A interface fica em
 PySide6, enquanto tarefas pesadas rodam em workers para nao travar a janela.
 
+Para uma leitura didatica em portugues, consulte [Guia de codigo](GUIA_CODIGO_PT.md).
+
 ## Visao Geral
 
 ```text
@@ -40,6 +42,16 @@ Camada de servicos compartilhados:
 - `json_persistence.py`: escrita atomica para arquivos JSON duravels.
 - `sandbox.py`: execucao controlada de codigo (subprocesso local ou backend opcional via Docker).
 - `file_security.py`: validacao de caminhos, roots permitidas, travessia, confirmacao de escrita.
+- `turn_routing.py`: plano barato e unico (`TurnPlan`) compartilhado entre web, desktop e WhatsApp; planeja sem executar nada.
+- `message_intent.py`: classifica a intenção do texto (conversa, pergunta, consulta, tarefa).
+- `module_access.py`: interpreta `acesse <modulo>` na mensagem do usuario.
+- `module_access_context.py`: ingress confiavel da vez (ContextVar), preflight e guardas de entrada.
+- `module_access_checkpoint.py`: captura/restaura a autorizacao de uma tarefa pausada junto com os arquivos (sha256).
+- `module_tool_access.py`: exige as fontes autorizadas antes de cada ferramenta (`enforce_tool_access`).
+- `capabilities.py`: relatorio das funcionalidades do produto, sem ler dados de estoque/clientes.
+- `conversation_context.py`: selecao barata de registros para continuidade de conversa.
+- `model_messages.py`: normaliza mensagens para o template do modelo local.
+- `chat_service.py`: coordenador de conversa usado pela API web e pelo WhatsApp.
 - `audit_log.py`: JSONL `logs/audit.jsonl` (task_id, modo, user, step, tool, args, jev/policy decision, confirmation, result, error, cancelled).
 - `decision_calibration.py`: carregar/medir/calibrar outcomes Jev (`logs/decision_outcomes.jsonl`).
 - `extras.py`: deteccao de extras opcionais (documentos, voz, web, docker).
@@ -79,11 +91,14 @@ Utilitarios e testes de integracao:
 2. `ui/window.py` coleta texto e anexos.
 3. `WorkerController` envia a tarefa para `AIWorker`.
 4. `AIWorker` processa anexos com `processors/`.
-5. `ai/engine.py` monta contexto, memoria, RAG e ferramentas.
-6. **Se modo agêntico ativo e `TAREFA:`**: `ai/task_runtime.py` cria `AgentTaskStore`, planeja passos, executa com guard Jev + politica deterministica, aguarda confirmacoes.
-7. Modelo local gera resposta.
-8. Worker emite sinais para atualizar a UI.
-9. Conversa e memoria sao persistidas.
+5. `core/module_access.py` lê se o pedido libera algum módulo; `core/message_intent.py`
+   classifica a intenção; `core/turn_routing.py` produz um `TurnPlan` único.
+6. Consultas diretas resolvem sem modelo; o restante vai para `ai/engine.py`
+   montar contexto, memoria, RAG e ferramentas.
+7. **Se modo agêntico ativo e `TAREFA:`**: `ai/task_runtime.py` cria `AgentTaskStore`, planeja passos, executa com guard Jev + politica deterministica, aguarda confirmacoes.
+8. Modelo local gera resposta.
+9. Worker emite sinais para atualizar a UI.
+10. Conversa e memoria sao persistidas.
 
 ## Modos Agênticos e Painel de Tarefas
 
@@ -106,6 +121,11 @@ Voz: `_apply_task_voice_command` em `ui/window.py` processa "consulte andamento"
 - File security: `core/file_security.py` (validate_path, allowed_roots, traversal block, write confirmation).
 - Audit log: `core/audit_log.py` JSONL `logs/audit.jsonl` (task, mode, user, step, tool, args, jev/policy decision, confirmation, result, error, cancelled).
 - Tool policy: `core/tool_policy.py` (allowlist por modo, risk READ/DERIVED/WRITE/DESTRUCTIVE/EXTERNAL/IRREVERSIBLE, Jev so adiciona confirmacao, fail-closed).
+- Acesso a modulos: `core/module_access*.py` e `core/module_tool_access.py`.
+  O modelo nunca concede acesso: a liberacao vem do texto do usuario no ingresso
+  (`acesse ...`), fica em `ContextVar`, e cada ferramenta revalida as fontes e os
+  caminhos antes de rodar. Sem contexto de autorizacao a ferramenta e recusada
+  (`Ferramenta sem contexto de autorizacao deste pedido`).
 
 ## Memoria de Longo Prazo nas Conversas
 

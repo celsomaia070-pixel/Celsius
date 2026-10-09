@@ -473,6 +473,7 @@ const elements = {
   userMenu: document.querySelector("#user-menu"),
   userAvatarBtn: document.querySelector("#user-avatar-btn"),
   userDisplayName: document.querySelector("#user-display-name"),
+  userRoleBadge: document.querySelector("#user-role-badge"),
   userDropdown: document.querySelector("#user-dropdown"),
   userProfileBtn: document.querySelector("#user-profile-btn"),
   userLogoutBtn: document.querySelector("#user-logout-btn"),
@@ -507,6 +508,11 @@ const elements = {
   settingsTimezone: document.querySelector("#settings-timezone"),
   settingsBusinessContext: document.querySelector("#settings-business-context"),
   settingsMainNeeds: document.querySelector("#settings-main-needs"),
+  settingsOffline: document.querySelector("#settings-offline"),
+  settingsResponseMode: document.querySelector("#settings-response-mode"),
+  settingsResponseDetail: document.querySelector("#settings-response-detail"),
+  settingsResponseTemperature: document.querySelector("#settings-response-temperature"),
+  settingsResponseTopP: document.querySelector("#settings-response-top-p"),
   settingsVoiceEnabled: document.querySelector("#settings-voice-enabled"),
   settingsVoiceProfile: document.querySelector("#settings-voice-profile"),
   settingsVoice: document.querySelector("#settings-voice"),
@@ -1055,6 +1061,21 @@ async function refreshWhatsAppConnection() {
   try {
     const data = await api("/whatsapp/status");
     if (!document.querySelector("#whatsapp-dialog").open) return;
+    const examples = data.explicit_module_access === true ? [
+      "“acesse ESTOQUE e gere um relatório do estoque”",
+      "“acesse ESTOQUE e dê entrada de 10 peças do item X”",
+      "“acesse CANAIS E NOTIFICAÇÕES e mande mensagem para João: o relatório está pronto”",
+    ] : [
+      "“Celsius, gere um relatório do estoque”",
+      "“Celsius, dê entrada de 10 peças do item X”",
+      "“Mande mensagem para João: o relatório está pronto”",
+    ];
+    document.querySelectorAll(".whatsapp-examples p").forEach((item, index) => {
+      item.textContent = examples[index] || "";
+    });
+    document.querySelector(".whatsapp-examples small").textContent = data.explicit_module_access === true
+      ? "Libere os dados na mesma mensagem do pedido. A liberação vale só para aquele pedido e exige o módulo habilitado. AJUDA mostra as fontes disponíveis. Use STATUS, CANCELAR ou NOVA CONVERSA. Envios a contatos exigem uma confirmação separada."
+      : "Também pode usar AJUDA, STATUS, CANCELAR e NOVA CONVERSA. Antes de enviar a um contato, você verá o texto e confirmará no próprio WhatsApp.";
     const labels = {disconnected:"Conexão pausada. Clique em Conectar para começar.",
       connecting:"Preparando a conexão…", pairing:"Escaneie o QR Code com seu WhatsApp.",
       connected:data.welcome_sent ? "Conectado. A mensagem inicial foi enviada à conversa com seu próprio número (Você)." : "Conectado. Preparando sua conversa com o Celsius…",
@@ -3651,6 +3672,10 @@ function finishStream(text, status = "completed", attachments = []) {
 }
 
 function resetConversation() {
+  if (state.busy) {
+    showToast("Conclua ou interrompa a resposta atual.");
+    return;
+  }
   stopSpeech();
   state.conversationId = "";
   state.streamingText = "";
@@ -4051,6 +4076,7 @@ async function sendMessage() {
   const submittedMessage = message;
   stopSpeech();
   const selectedFiles = [...state.files];
+  let accepted = false;
   createMessage(
     "user",
     message,
@@ -4103,6 +4129,7 @@ async function sendMessage() {
         work_agents: undefined,
       },
     });
+    accepted = true;
     state.activeJobId = data.job.id;
     if (state.workMode) {
       state.workAgents = data.job.work_agents?.length ? data.job.work_agents : [data.job.agent_mode];
@@ -4113,6 +4140,11 @@ async function sendMessage() {
     startPolling(state.activeJobId);
     loadConversations();
   } catch (error) {
+    if (!accepted) {
+      elements.input.value = typedMessage;
+      state.files = selectedFiles;
+      renderSelectedFiles();
+    }
     finishStream(`Erro: ${error.message}`, "failed");
     showToast(error.message, "error");
   }
@@ -4326,7 +4358,29 @@ function bindEvents() {
   elements.jarvisStatus.addEventListener("dblclick", resetJarvisPosition);
   window.addEventListener("resize", restoreJarvisPosition);
   elements.menuButton.addEventListener("click", handleMenuButton);
-  elements.settingsBtn.addEventListener("click", openSettingsDialog);
+  if (elements.settingsBtn) {
+    elements.settingsBtn.addEventListener("click", openSettingsDialog);
+  }
+  if (elements.settingsClose) {
+    elements.settingsClose.addEventListener("click", closeSettingsDialog);
+  }
+  if (elements.settingsCancel) {
+    elements.settingsCancel.addEventListener("click", closeSettingsDialog);
+  }
+  if (elements.settingsSave) {
+    elements.settingsSave.addEventListener("click", saveSettings);
+  }
+  if (elements.settingsForm) {
+    elements.settingsForm.addEventListener("submit", saveSettings);
+  }
+  if (elements.settingsSuggestModules) {
+    elements.settingsSuggestModules.addEventListener("click", suggestModulesBySegment);
+  }
+  if (elements.settingsDialog) {
+    elements.settingsDialog.addEventListener("click", (event) => {
+      if (event.target === elements.settingsDialog) closeSettingsDialog();
+    });
+  }
   elements.sidebarCollapse.addEventListener("click", toggleSidebarCollapsed);
   elements.sidebarClose.addEventListener("click", closeSidebar);
   elements.backdrop.addEventListener("click", closeSidebar);
@@ -4555,80 +4609,136 @@ function bindEvents() {
    SETTINGS DIALOG
    ============================================ */
 
-function openSettingsDialog() {
-  const user = state.currentUser || {};
-  // Load current settings from backend
-  loadSettingsFromBackend().then(settings => {
+function setFieldValue(el, value) {
+  if (!el) return;
+  el.value = value ?? "";
+}
+
+function setChecked(el, value, defaultValue = false) {
+  if (!el) return;
+  el.checked = value === undefined || value === null ? defaultValue : Boolean(value);
+}
+
+function textValue(el) {
+  return ((el && el.value) || "").trim();
+}
+
+async function openSettingsDialog() {
+  if (!elements.settingsDialog) return;
+  let settings;
+  try {
+    settings = await loadSettingsFromBackend();
+  } catch (error) {
+    showToast("Nao foi possivel carregar configuracoes: " + (error.message || error), "error");
+    return;
+  }
+  try {
+    const customer = settings.customer || {};
+    const responseStyle = settings.response || {};
+    const voice = settings.voice || {};
+    const mobile = settings.mobile || {};
+    const notifications = settings.notifications || {};
+    const security = settings.security || {};
+
     // Perfil do cliente/empresa
-    elements.settingsUserName.value = settings.customer.user_name || "";
-    elements.settingsCompanyName.value = settings.customer.company_name || "";
-    elements.settingsCompanySector.value = settings.customer.company_sector || "";
-    elements.settingsCompanySize.value = settings.customer.company_size || "";
-    elements.settingsCompanyDescription.value = settings.customer.company_description || "";
-    elements.settingsUserRole.value = settings.customer.user_role || "";
-    elements.settingsPreferredTone.value = settings.customer.preferred_tone || "";
-    elements.settingsTimezone.value = settings.customer.timezone || "America/Sao_Paulo";
-    elements.settingsBusinessContext.value = settings.customer.business_context || "";
-    elements.settingsMainNeeds.value = settings.customer.main_needs || "";
-    elements.settingsOffline.checked = settings.customer.local_offline_required;
+    setFieldValue(elements.settingsUserName, customer.user_name || "");
+    setFieldValue(elements.settingsCompanyName, customer.company_name || "");
+    setFieldValue(elements.settingsCompanySector, customer.company_sector || "");
+    setFieldValue(elements.settingsCompanySize, customer.company_size || "");
+    setFieldValue(elements.settingsCompanyDescription, customer.company_description || "");
+    setFieldValue(elements.settingsUserRole, customer.user_role || "");
+    setFieldValue(elements.settingsPreferredTone, customer.preferred_tone || "");
+    setFieldValue(elements.settingsTimezone, customer.timezone || "America/Sao_Paulo");
+    setFieldValue(elements.settingsBusinessContext, customer.business_context || "");
+    setFieldValue(elements.settingsMainNeeds, customer.main_needs || "");
+    setChecked(elements.settingsOffline, customer.local_offline_required, true);
 
     // Modo resposta
-    elements.settingsResponseMode.value = settings.response.mode || "natural";
-    elements.settingsResponseDetail.value = settings.response.detail_level || "detalhado";
-    elements.settingsResponseTemperature.value = settings.response.temperature || 0.45;
-    elements.settingsResponseTopP.value = settings.response.top_p || 0.9;
+    setFieldValue(elements.settingsResponseMode, responseStyle.mode || "natural");
+    setFieldValue(elements.settingsResponseDetail, responseStyle.detail_level || "equilibrado");
+    setFieldValue(
+      elements.settingsResponseTemperature,
+      responseStyle.temperature ?? 0.45
+    );
+    setFieldValue(elements.settingsResponseTopP, responseStyle.top_p ?? 0.9);
 
     // Voz
-    elements.settingsVoiceEnabled.checked = settings.voice.enabled !== false;
-    // Populate voice profiles
-    loadVoiceProfiles().then(profiles => {
-      const profileMap = profiles.reduce((acc, p) => {
-        acc[p.id] = p;
-        return acc;
-      }, {});
-      // Set default based on current voice
-      const currentVoice = settings.voice.voice || "pt-BR-AntonioNeural";
-      const defaultOption = Array.from(elements.settingsVoiceProfile.options).find(o => o.value === currentVoice);
-      if (defaultOption) defaultOption.selected = true;
-      // Also set the voice select
-      elements.settingsVoice.value = currentVoice || "pt-BR-AntonioNeural";
-      elements.settingsVoiceRate.value = settings.voice.rate || "+5%";
-      elements.settingsVoicePitch.value = settings.voice.pitch || "-2Hz";
-      elements.settingsVoiceVolume.value = settings.voice.volume || "+0%";
-    });
+    setChecked(elements.settingsVoiceEnabled, voice.enabled, true);
+    setFieldValue(elements.settingsVoice, voice.voice || "pt-BR-AntonioNeural");
+    setFieldValue(elements.settingsVoiceRate, voice.rate || "+5%");
+    setFieldValue(elements.settingsVoicePitch, voice.pitch || "-2Hz");
+    setFieldValue(elements.settingsVoiceVolume, voice.volume || "+0%");
+    try {
+      const profiles = (await loadVoiceProfiles()) || [];
+      const embedded = Array.isArray(settings.voice_profiles) ? settings.voice_profiles : [];
+      const combined = profiles.length ? profiles : embedded;
+      populateVoiceProfiles(combined, voice);
+    } catch (_voiceError) {
+      // Mantem os valores padrao ja preenchidos acima.
+    }
 
     // Acesso pelo celular
-    elements.settingsMobileEnabled.checked = settings.mobile.enabled !== false;
-    elements.settingsMobileLAN.checked = settings.mobile.allow_lan !== false;
-    elements.settingsMobileVoice.checked = settings.mobile.voice_commands_enabled !== false;
-    elements.settingsMobileHTTPS.checked = settings.mobile.use_https !== false;
-    elements.settingsMobilePort.value = settings.mobile.port || 8787;
-    elements.settingsMobileToken.value = settings.mobile.pairing_token || "";
+    setChecked(elements.settingsMobileEnabled, mobile.enabled, false);
+    setChecked(elements.settingsMobileLAN, mobile.allow_lan, false);
+    setChecked(elements.settingsMobileVoice, mobile.voice_commands_enabled, true);
+    setChecked(elements.settingsMobileHTTPS, mobile.use_https, true);
+    setFieldValue(elements.settingsMobilePort, mobile.port ?? 8787);
+    setFieldValue(elements.settingsMobileToken, mobile.pairing_token || "");
 
     // Notificacoes
-    elements.settingsNotificationsEnabled.checked = settings.notifications.enabled !== false;
-    elements.settingsNotificationsExternal.checked = settings.notifications.external_services_allowed !== false;
-    elements.settingsNotificationsConfirmation.checked = settings.notifications.require_confirmation !== false;
-    elements.settingsNotificationChannel.value = settings.notifications.default_channel || "whatsapp";
-    elements.settingsWhatsAppProvider.value = settings.notifications.whatsapp_provider || "meta_cloud_api";
-    elements.settingsWhatsAppPhoneId.value = settings.notifications.whatsapp_phone_number_id || "";
-    elements.settingsWhatsAppTokenEnv.value = settings.notifications.whatsapp_token_env_var || "";
-    settingsEmailProvider.value = settings.notifications.email_provider || "";
-    settingsEmailFrom.value = settings.notifications.email_from || "";
-    elements.settingsSmsProvider.value = settings.notifications.sms_provider || "";
-    settingsSmsSender.value = settings.notifications.sms_sender_id || "";
+    setChecked(elements.settingsNotificationsEnabled, notifications.enabled, false);
+    setChecked(elements.settingsNotificationsExternal, notifications.external_services_allowed, false);
+    setChecked(elements.settingsNotificationsConfirmation, notifications.require_confirmation, true);
+    setFieldValue(elements.settingsNotificationChannel, notifications.default_channel || "whatsapp");
+    setFieldValue(elements.settingsWhatsAppProvider, notifications.whatsapp_provider || "meta_cloud_api");
+    setFieldValue(elements.settingsWhatsAppPhoneId, notifications.whatsapp_phone_number_id || "");
+    setFieldValue(elements.settingsWhatsAppTokenEnv, notifications.whatsapp_token_env_var || "");
+    setFieldValue(elements.settingsEmailProvider, notifications.email_provider || "");
+    setFieldValue(elements.settingsEmailFrom, notifications.email_from || "");
+    setFieldValue(elements.settingsSmsProvider, notifications.sms_provider || "");
+    setFieldValue(elements.settingsSmsSender, notifications.sms_sender_id || "");
 
     // Pastas autorizadas
-    elements.settingsAllowedRoots.value = settings.security.allowed_file_roots.join("\n") || "";
+    const roots = Array.isArray(security.allowed_file_roots) ? security.allowed_file_roots : [];
+    setFieldValue(elements.settingsAllowedRoots, roots.join("\n"));
 
-    // Módulos da empresa
-    renderModulesGrid(settings.modules || []);
+    // Modulos da empresa
+    renderModulesGrid(settings.modules || {});
 
     // Informacao de armazenamento
-    elements.settingsStorageInfo.textContent = "Dados salvos em: data/customer_profile.json e data/celsius_settings.json";
+    if (elements.settingsStorageInfo) {
+      elements.settingsStorageInfo.textContent =
+        "Dados salvos em: data/customer_profile.json e data/celsius_settings.json";
+    }
 
-    elements.settingsDialog.showModal();
+    if (typeof elements.settingsDialog.showModal === "function") {
+      if (!elements.settingsDialog.open) elements.settingsDialog.showModal();
+    } else {
+      elements.settingsDialog.setAttribute("open", "");
+    }
+  } catch (error) {
+    showToast("Falha ao abrir configuracoes: " + (error.message || error), "error");
+  }
+}
+
+function populateVoiceProfiles(profiles, voice) {
+  const select = elements.settingsVoiceProfile;
+  if (!select) return;
+  const list = Array.isArray(profiles) ? profiles : [];
+  if (!list.length) return;
+  select.innerHTML = "";
+  list.forEach((profile) => {
+    const option = document.createElement("option");
+    option.value = profile.id || profile.voice || "";
+    option.textContent = profile.name || profile.id || profile.voice || option.value;
+    select.appendChild(option);
   });
+  const currentId = voice.profile || voice.voice || "";
+  const currentVoice = voice.voice || "";
+  const match =
+    Array.from(select.options).find((o) => o.value === currentId) ||
+    Array.from(select.options).find((o) => o.value === currentVoice);
+  if (match) match.selected = true;
 }
 
 function loadSettingsFromBackend() {
@@ -4636,7 +4746,14 @@ function loadSettingsFromBackend() {
     method: "GET",
     headers: authHeaders()
   }).then(async res => {
-    if (!res.ok) throw new Error("Nao foi possivel carregar configuracoes");
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        const data = await res.json();
+        detail = data.error || data.detail || detail;
+      } catch (_parseError) { /* mantem statusText */ }
+      throw new Error(detail);
+    }
     return res.json();
   });
 }
@@ -4647,92 +4764,118 @@ function loadVoiceProfiles() {
     headers: authHeaders()
   }).then(async res => {
     if (!res.ok) return [];
-    return res.json();
-  });
+    const data = await res.json();
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data.profiles)) return data.profiles;
+    if (Array.isArray(data.items)) return data.items;
+    if (Array.isArray(data.voice_profiles)) return data.voice_profiles;
+    return [];
+  }).catch(() => []);
 }
 
 function renderModulesGrid(modules) {
   const grid = elements.settingsModulesGrid;
+  if (!grid) return;
   grid.innerHTML = "";
-  const catalog = Object.values(modules || {});
-  // Build a map id -> definition from server payload if available
-  const serverModules = modules || {};
+  const source = modules || {};
+  const catalog = Array.isArray(source) ? source : Object.values(source);
+  if (!catalog.length) {
+    const empty = document.createElement("p");
+    empty.className = "settings-hint";
+    empty.textContent = "Nenhum modulo disponivel.";
+    grid.appendChild(empty);
+    return;
+  }
   catalog.forEach(module => {
-    const enabled = serverModules[module.id] ? serverModules[module.id].enabled !== false : module.show_in_sidebar;
+    if (!module || !module.id) return;
+    const enabled = module.enabled !== undefined ? module.enabled !== false : module.show_in_sidebar !== false;
     const div = document.createElement("div");
     div.className = "settings-grid";
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "checkbox";
-    input.checked = enabled;
-    input.disabled = !!module.mandatory;
+    input.checked = module.mandatory ? true : enabled;
+    input.disabled = Boolean(module.mandatory);
     input.dataset.moduleId = module.id;
-    input.dataset.moduleName = module.name;
+    input.dataset.moduleName = module.name || module.id;
     const name = document.createElement("span");
-    name.textContent = module.name;
+    name.textContent = module.name || module.id;
     label.append(input, name);
     div.append(label);
     grid.appendChild(div);
   });
 }
 
-function saveSettings(event) {
-  event.preventDefault();
+function closeSettingsDialog() {
+  if (elements.settingsDialog && elements.settingsDialog.open) {
+    elements.settingsDialog.close();
+  }
+}
+
+async function saveSettings(event) {
+  if (event) event.preventDefault();
+  const saveButton = elements.settingsSave;
+  const previousLabel = saveButton ? saveButton.textContent : "";
+  if (saveButton) {
+    saveButton.disabled = true;
+    saveButton.textContent = "Salvando...";
+  }
 
   const settingsPayload = {
     customer: {
-      user_name: elements.settingsUserName.value.trim(),
-      company_name: elements.settingsCompanyName.value.trim(),
-      company_sector: elements.settingsCompanySector.value.trim(),
-      company_size: elements.settingsCompanySize.value.trim(),
-      company_description: elements.settingsCompanyDescription.value.trim(),
-      user_role: elements.settingsUserRole.value.trim(),
-      preferred_tone: elements.settingsPreferredTone.value.trim(),
-      business_context: elements.settingsBusinessContext.value.trim(),
-      main_needs: elements.settingsMainNeeds.value.trim(),
-      local_offline_required: elements.settingsOffline.checked,
+      user_name: textValue(elements.settingsUserName),
+      company_name: textValue(elements.settingsCompanyName),
+      company_sector: textValue(elements.settingsCompanySector),
+      company_size: textValue(elements.settingsCompanySize),
+      company_description: textValue(elements.settingsCompanyDescription),
+      user_role: textValue(elements.settingsUserRole),
+      preferred_tone: textValue(elements.settingsPreferredTone),
+      timezone: textValue(elements.settingsTimezone) || "America/Sao_Paulo",
+      business_context: textValue(elements.settingsBusinessContext),
+      main_needs: textValue(elements.settingsMainNeeds),
+      local_offline_required: Boolean(elements.settingsOffline && elements.settingsOffline.checked),
     },
     response: {
-      mode: elements.settingsResponseMode.value,
-      detail_level: elements.settingsResponseDetail.value,
-      temperature: parseFloat(elements.settingsResponseTemperature.value) || 0.45,
-      top_p: parseFloat(elements.settingsResponseTopP.value) || 0.9,
+      mode: (elements.settingsResponseMode && elements.settingsResponseMode.value) || "natural",
+      detail_level: (elements.settingsResponseDetail && elements.settingsResponseDetail.value) || "equilibrado",
+      temperature: parseFloat(elements.settingsResponseTemperature && elements.settingsResponseTemperature.value) || 0.45,
+      top_p: parseFloat(elements.settingsResponseTopP && elements.settingsResponseTopP.value) || 0.9,
     },
     voice: {
-      enabled: elements.settingsVoiceEnabled.checked,
+      enabled: Boolean(elements.settingsVoiceEnabled && elements.settingsVoiceEnabled.checked),
       provider: "edge-tts",
-      profile: elements.settingsVoiceProfile.value || "natural_male_br",
-      voice: elements.settingsVoice.value || "pt-BR-AntonioNeural",
-      rate: elements.settingsVoiceRate.value || "+5%",
-      pitch: elements.settingsVoicePitch.value || "-2Hz",
-      volume: elements.settingsVoiceVolume.value || "+0%",
+      profile: (elements.settingsVoiceProfile && elements.settingsVoiceProfile.value) || "natural_male_br",
+      voice: (elements.settingsVoice && elements.settingsVoice.value) || "pt-BR-AntonioNeural",
+      rate: textValue(elements.settingsVoiceRate) || "+5%",
+      pitch: textValue(elements.settingsVoicePitch) || "-2Hz",
+      volume: textValue(elements.settingsVoiceVolume) || "+0%",
     },
     mobile: {
-      enabled: elements.settingsMobileEnabled.checked,
+      enabled: Boolean(elements.settingsMobileEnabled && elements.settingsMobileEnabled.checked),
       host: "0.0.0.0",
-      port: parseInt(elements.settingsMobilePort.value) || 8787,
-      pairing_token: elements.settingsMobileToken.value.trim(),
-      allow_lan: elements.settingsMobileLAN.checked,
-      voice_commands_enabled: elements.settingsMobileVoice.checked,
-      use_https: elements.settingsMobileHTTPS.checked,
+      port: parseInt((elements.settingsMobilePort && elements.settingsMobilePort.value) || "8787", 10) || 8787,
+      pairing_token: textValue(elements.settingsMobileToken),
+      allow_lan: Boolean(elements.settingsMobileLAN && elements.settingsMobileLAN.checked),
+      voice_commands_enabled: Boolean(elements.settingsMobileVoice && elements.settingsMobileVoice.checked),
+      use_https: Boolean(elements.settingsMobileHTTPS && elements.settingsMobileHTTPS.checked),
     },
     notifications: {
-      enabled: elements.settingsNotificationsEnabled.checked,
-      external_services_allowed: elements.settingsNotificationsExternal.checked,
-      require_confirmation: elements.settingsNotificationsConfirmation.checked,
-      default_channel: elements.settingsNotificationChannel.value,
-      whatsapp_provider: elements.settingsWhatsAppProvider.value.trim(),
-      whatsapp_phone_number_id: elements.settingsWhatsAppPhoneId.value.trim(),
-      whatsapp_token_env_var: elements.settingsWhatsAppTokenEnv.value.trim(),
-      email_provider: elements.settingsEmailProvider.value.trim(),
-      email_from: elements.settingsEmailFrom.value.trim(),
-      sms_provider: elements.settingsSmsProvider.value.trim(),
-      sms_sender_id: elements.settingsSmsSender.value.trim(),
+      enabled: Boolean(elements.settingsNotificationsEnabled && elements.settingsNotificationsEnabled.checked),
+      external_services_allowed: Boolean(elements.settingsNotificationsExternal && elements.settingsNotificationsExternal.checked),
+      require_confirmation: elements.settingsNotificationsConfirmation ? Boolean(elements.settingsNotificationsConfirmation.checked) : true,
+      default_channel: (elements.settingsNotificationChannel && elements.settingsNotificationChannel.value) || "whatsapp",
+      whatsapp_provider: textValue(elements.settingsWhatsAppProvider) || "meta_cloud_api",
+      whatsapp_phone_number_id: textValue(elements.settingsWhatsAppPhoneId),
+      whatsapp_token_env_var: textValue(elements.settingsWhatsAppTokenEnv),
+      email_provider: textValue(elements.settingsEmailProvider),
+      email_from: textValue(elements.settingsEmailFrom),
+      sms_provider: textValue(elements.settingsSmsProvider),
+      sms_sender_id: textValue(elements.settingsSmsSender),
     },
     security: {
-      allowed_file_roots: elements.settingsAllowedRoots.value.split("\n")
-        .filter(s => s.trim())
-        .map(s => s.trim()),
+      allowed_file_roots: elements.settingsAllowedRoots
+        ? textValue(elements.settingsAllowedRoots).split("\n").filter(s => s.trim()).map(s => s.trim())
+        : [],
     },
     modules: {}
   };
@@ -4741,44 +4884,59 @@ function saveSettings(event) {
   const moduleCheckboxes = document.querySelectorAll("#settings-modules-grid input[type=checkbox]");
   moduleCheckboxes.forEach(cb => {
     const id = cb.getAttribute("data-module-id");
+    if (!id) return;
     if (settingsPayload.modules[id] === undefined) settingsPayload.modules[id] = {};
     settingsPayload.modules[id].id = id;
-    settingsPayload.modules[id].name = cb.dataset.moduleName;
-    settingsPayload.modules[id].enabled = cb.checked;
+    settingsPayload.modules[id].name = cb.dataset.moduleName || id;
+    settingsPayload.modules[id].enabled = cb.disabled ? true : cb.checked;
   });
 
-  fetch("/api/v1/settings", {
-    method: "PUT",
-    headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(settingsPayload)
-  }).then(async res => {
+  try {
+    const res = await fetch("/api/v1/settings", {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(settingsPayload)
+    });
     if (!res.ok) {
-      const err = await res.json();
-      showToast("Erro ao salvar configuracoes: " + (err.error || res.statusText), "error");
+      let detail = res.statusText;
+      try {
+        const err = await res.json();
+        detail = err.error || err.detail || detail;
+      } catch (_parseError) { /* mantem statusText */ }
+      showToast("Erro ao salvar configuracoes: " + detail, "error");
       return;
     }
     showToast("Configuracoes salvas com sucesso.", "success");
-    elements.settingsDialog.close();
-    // Refresh the page to reflect changes (or just reload navigation)
-    // For now, just reload the app shell
+    closeSettingsDialog();
     window.location.reload();
-  }).catch(err => {
-    showToast("Erro ao salvar configuracoes: " + err.message, "error");
-  });
+  } catch (err) {
+    showToast("Erro ao salvar configuracoes: " + (err.message || err), "error");
+  } finally {
+    if (saveButton) {
+      saveButton.disabled = false;
+      saveButton.textContent = previousLabel || "Salvar alteracoes";
+    }
+  }
 }
 
 function suggestModulesBySegment() {
   const segment = prompt("Digite o segmento da empresa (ex: comercio, industria, servicos):");
-  const needs = prompt("Digite as necessidades (separadas por virgula, opcional):");
   if (segment === null) return;
+  const needsRaw = prompt("Digite as necessidades (separadas por virgula, opcional):");
+  if (needsRaw === null && segment.trim() === "") return;
+  const needs = needsRaw ? needsRaw.split(",").map(s => s.trim()).filter(Boolean) : [];
   fetch("/api/v1/modules/suggest", {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ segment: segment, needs: needs ? needs.split(",").map(s => s.trim()) : [] })
+    body: JSON.stringify({ segment: (segment || "").trim(), needs })
   }).then(async res => {
     if (!res.ok) {
-      const err = await res.json();
-      showToast("Erro ao sugerir modulos: " + (err.error || res.statusText), "error");
+      let detail = res.statusText;
+      try {
+        const err = await res.json();
+        detail = err.error || err.detail || detail;
+      } catch (_parseError) { /* mantem statusText */ }
+      showToast("Erro ao sugerir modulos: " + detail, "error");
       return;
     }
     const data = await res.json();
@@ -4790,7 +4948,7 @@ function suggestModulesBySegment() {
     });
     showToast("Sugestao de modulos aplicada.", "info");
   }).catch(err => {
-    showToast("Erro ao sugerir modulos: " + err.message, "error");
+    showToast("Erro ao sugerir modulos: " + (err.message || err), "error");
   });
 }
 
@@ -4824,6 +4982,45 @@ function profileRoleLabel(role) {
   }
 }
 
+function roleBadgeLabel(role) {
+  switch (role) {
+    case "admin":
+      return "ADMIN";
+    case "manager":
+      return "GERENTE";
+    case "viewer":
+      return "LEITURA";
+    case "user":
+      return "USUARIO";
+    default:
+      return "";
+  }
+}
+
+function renderUserIdentity(user) {
+  const displayName = (user && (user.display_name || (user.email || "").split("@")[0])) || "";
+  if (elements.userDisplayName) {
+    elements.userDisplayName.textContent = displayName;
+  }
+  const badge = elements.userRoleBadge;
+  if (badge) {
+    const label = user && user.role ? roleBadgeLabel(user.role) : "";
+    badge.textContent = label;
+    badge.hidden = !label;
+    badge.classList.toggle("is-admin", user && user.role === "admin");
+    badge.classList.toggle("is-manager", user && user.role === "manager");
+    if (elements.userAvatarBtn) {
+      const roleText = user && user.role ? profileRoleLabel(user.role) : "";
+      const title = roleText && displayName ? `${displayName} — ${roleText}` : displayName;
+      if (title) {
+        elements.userAvatarBtn.title = title;
+      } else {
+        elements.userAvatarBtn.removeAttribute("title");
+      }
+    }
+  }
+}
+
 function setProfileSaving(saving) {
   elements.profileSave.disabled = saving;
   elements.profileSave.textContent = saving ? "Salvando..." : "Salvar alteracoes";
@@ -4845,7 +5042,7 @@ async function saveProfile(event) {
       json: { display_name: displayName },
     });
     state.currentUser = user;
-    elements.userDisplayName.textContent = user.display_name || user.email.split("@")[0];
+    renderUserIdentity(user);
     elements.profileDisplayLabel.textContent = user.display_name;
     setProfileSaving(false);
     showToast("Dados do perfil atualizados.");
@@ -4900,6 +5097,7 @@ async function saveProfilePassword(event) {
 function showLoginScreen() {
   state.authToken = "";
   state.currentUser = null;
+  renderUserIdentity(null);
   if (state.websocket) {
     state.websocket.close();
     state.websocket = null;
@@ -5001,7 +5199,7 @@ async function enterApp() {
   try {
     const user = await api("/auth/me");
     state.currentUser = user;
-    elements.userDisplayName.textContent = user.display_name || user.email.split("@")[0];
+    renderUserIdentity(user);
     if (user.role === "admin") {
       elements.adminButton.hidden = false;
       state.adminVisible = true;
@@ -5270,7 +5468,7 @@ async function initialize() {
   try {
     const user = await api("/auth/me");
     state.currentUser = user;
-    elements.userDisplayName.textContent = user.display_name || user.email.split("@")[0];
+    renderUserIdentity(user);
     elements.adminButton.hidden = user.role !== "admin";
     state.adminVisible = user.role === "admin";
     showAppScreen();

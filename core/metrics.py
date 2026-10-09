@@ -1,7 +1,7 @@
-"""Structured metrics collection for Celsius.
+"""Coleta organizada de métricas do Celsius.
 
-Provides lightweight in-process metrics without requiring Prometheus server.
-All metrics are stored in memory and can be queried via API or exported.
+Oferece métricas leves no próprio processo, sem exigir servidor Prometheus.
+Todas as métricas ficam na memória e podem ser consultadas via API ou exportadas.
 """
 
 import logging
@@ -14,9 +14,9 @@ logger = logging.getLogger(__name__)
 
 
 class MetricsCollector:
-    """Thread-safe in-process metrics collector.
+    """Coletor de métricas no processo, seguro para várias threads.
 
-    Supports counters, gauges, and histograms.
+    Suporta contadores, medidores e histogramas.
     """
 
     def __init__(self):
@@ -30,13 +30,13 @@ class MetricsCollector:
     # --- Counters ---
 
     def inc(self, name: str, value: float = 1.0, **labels: str) -> None:
-        """Increment a counter."""
+        """Soma um valor ao contador."""
         key = self._make_key(name, labels)
         with self._lock:
             self._counters[key] += value
 
     def dec(self, name: str, value: float = 1.0, **labels: str) -> None:
-        """Decrement a counter."""
+        """Subtrai um valor do contador."""
         key = self._make_key(name, labels)
         with self._lock:
             self._counters[key] -= value
@@ -48,7 +48,7 @@ class MetricsCollector:
     # --- Gauges ---
 
     def set(self, name: str, value: float, **labels: str) -> None:
-        """Set a gauge value."""
+        """Define o valor de um medidor."""
         key = self._make_key(name, labels)
         with self._lock:
             self._gauges[key] = value
@@ -60,16 +60,16 @@ class MetricsCollector:
     # --- Histograms / Timers ---
 
     def observe(self, name: str, value: float, **labels: str) -> None:
-        """Record a histogram observation."""
+        """Registra uma observação no histograma."""
         key = self._make_key(name, labels)
         with self._lock:
             self._histograms[key].append(value)
-            # Keep last 1000 observations
+            # Guarda só as últimas 1000 observações
             if len(self._histograms[key]) > 1000:
                 self._histograms[key] = self._histograms[key][-1000:]
 
     def timer(self, name: str, **labels: str):
-        """Context manager that records elapsed time."""
+        """Gerenciador de contexto que mede o tempo decorrido."""
         return _TimerContext(self, name, labels)
 
     def _record_elapsed(self, name: str, elapsed: float, labels: dict[str, str]) -> None:
@@ -82,7 +82,7 @@ class MetricsCollector:
     # --- Query ---
 
     def get_histogram_stats(self, name: str, **labels: str) -> dict[str, float]:
-        """Get p50/p95/p99 stats for a histogram."""
+        """Retorna estatísticas p50/p95/p99 de um histograma."""
         key = self._make_key(name, labels)
         values = self._histograms.get(key, []) + self._timers.get(key, [])
         if not values:
@@ -100,7 +100,7 @@ class MetricsCollector:
         }
 
     def snapshot(self) -> dict[str, Any]:
-        """Export all metrics as a dict."""
+        """Exporta todas as métricas como dicionário."""
         with self._lock:
             return {
                 "uptime_seconds": time.time() - self._start_time,
@@ -133,7 +133,7 @@ class MetricsCollector:
 
 
 class _TimerContext:
-    """Context manager for timing code blocks."""
+    """Gerenciador de contexto para medir trechos de código."""
 
     def __init__(self, collector: MetricsCollector, name: str, labels: dict[str, str]):
         self._collector = collector
@@ -151,18 +151,18 @@ class _TimerContext:
         self._collector._record_elapsed(self._name, self.elapsed, self._labels)
 
 
-# --- Predefined metric names ---
+# --- Nomes de métricas prontos ---
 
 
 class MetricNames:
-    """Centralized metric names for consistency."""
+    """Nomes de métricas centralizados para manter o padrão."""
 
-    # Tool execution
+    # Execução de ferramentas
     TOOL_CALLS_TOTAL = "celsius_tool_calls_total"
     TOOL_ERRORS_TOTAL = "celsius_tool_errors_total"
     TOOL_DURATION_SECONDS = "celsius_tool_duration_seconds"
 
-    # LLM inference
+    # Inferência do modelo
     LLM_REQUESTS_TOTAL = "celsius_llm_requests_total"
     LLM_TOKENS_TOTAL = "celsius_llm_tokens_total"
     LLM_INFERENCE_SECONDS = "celsius_llm_inference_seconds"
@@ -172,25 +172,25 @@ class MetricNames:
     RAG_INDEX_TOTAL = "celsius_rag_index_total"
     RAG_CHUNKS_TOTAL = "celsius_rag_chunks_total"
 
-    # Decision layer
+    # Camada de decisão
     DECISION_REQUESTS_TOTAL = "celsius_decision_requests_total"
     DECISION_LATENCY_SECONDS = "celsius_decision_latency_seconds"
 
-    # Circuit breaker
+    # Disjuntor
     CB_STATE = "celsius_circuit_breaker_state"
 
-    # Workers / sandboxed code execution
+    # Trabalhadores / execução isolada de código
     WORKER_JOBS_TOTAL = "celsius_worker_jobs_total"
     WORKER_ERRORS_TOTAL = "celsius_worker_errors_total"
     WORKER_JOB_DURATION_SECONDS = "celsius_worker_job_duration_seconds"
 
-    # System
+    # Sistema
     MEMORY_USAGE_BYTES = "celsius_memory_usage_bytes"
     ACTIVE_SESSIONS = "celsius_active_sessions"
     HEALTH_CHECK_TOTAL = "celsius_health_check_total"
 
 
-# Global singleton
+# Instância única global
 _collector: MetricsCollector | None = None
 _collector_lock = threading.Lock()
 

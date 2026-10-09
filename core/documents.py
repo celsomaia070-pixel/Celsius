@@ -9,6 +9,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,7 +18,9 @@ from typing import Any
 from core.business_records import BusinessRecord, BusinessRecordService, get_business_record_service
 from core.file_security import restrict_private_file
 from core.file_validation import UnsafeFileContentError, validate_file_content
+from core.module_tool_access import protect_service, protect_source
 from core.modules import MODULE_KNOWLEDGE
+from core.resource_access import current_principal, owns
 from core.settings import get_settings
 
 
@@ -31,11 +34,13 @@ class DocumentJob:
     document_id: str
     status: str = "queued"
     error: str = ""
+    owner_id: str = "local"
 
     def public_dict(self) -> dict[str, str]:
         return asdict(self)
 
 
+@protect_service("knowledge")
 class DocumentLibraryService:
     """Persist source files and coordinate extraction plus local RAG indexing."""
 
@@ -163,11 +168,13 @@ class DocumentLibraryService:
     def submit_upload(self, filename: str, content: bytes, **metadata) -> tuple[dict, dict]:
         record = self._create_pending_record(filename, content, **metadata)
         pending = self._item(record)
-        job = DocumentJob(id=uuid.uuid4().hex, document_id=record.id)
+        job = DocumentJob(
+            id=uuid.uuid4().hex, document_id=record.id, owner_id=current_principal().id
+        )
         with self._lock:
             self._jobs[job.id] = job
         self._publish("documents.changed", {"action": "created", "document": pending})
-        self._executor.submit(self._run_job, job.id)
+        self._executor.submit(copy_context().run, self._run_job, job.id)
         return job.public_dict(), pending
 
     def import_path(self, path: Path, **metadata) -> dict:
@@ -195,10 +202,12 @@ class DocumentLibraryService:
             fields,
             record_id=record.id,
         )
-        job = DocumentJob(id=uuid.uuid4().hex, document_id=record.id)
+        job = DocumentJob(
+            id=uuid.uuid4().hex, document_id=record.id, owner_id=current_principal().id
+        )
         with self._lock:
             self._jobs[job.id] = job
-        self._executor.submit(self._run_job, job.id)
+        self._executor.submit(copy_context().run, self._run_job, job.id)
         self._publish("documents.changed", {"action": "reindexing", "document_id": record.id})
         return job.public_dict()
 
@@ -285,7 +294,7 @@ class DocumentLibraryService:
     def get_job(self, job_id: str) -> dict:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            if job is None or not owns(job.owner_id):
                 raise DocumentLibraryError("Processamento de documento nao encontrado.")
             return job.public_dict()
 
@@ -399,6 +408,27 @@ class DocumentLibraryService:
             lines.append(line)
         return "\n".join(lines)
 
+    def resolve_filename(self, filename: str) -> Path | None:
+        """Resolve an exact catalog filename, never a guessed filesystem location."""
+        import unicodedata
+
+        def key(value: str) -> str:
+            return unicodedata.normalize("NFKC", value).casefold()
+
+        name = key(filename)
+        matches = set()
+        for record in self.record_service.list_by_module(MODULE_KNOWLEDGE):
+            path = self._record_path(record)
+            if path is None or not path.is_file():
+                continue
+            if name in {key(path.name), key(record.fields.get("nome_arquivo", ""))}:
+                matches.add(path)
+        if len(matches) > 1:
+            raise DocumentLibraryError(
+                "Há mais de um documento com esse nome. Informe qual documento deseja usar."
+            )
+        return next(iter(matches), None)
+
     def referenced_files(self, question: str) -> list[Path]:
         """Resolve explicit title/name references using stored records, not guessed paths."""
         from core.document_forms import _normalized
@@ -448,6 +478,7 @@ _document_library_service: DocumentLibraryService | None = None
 _document_library_lock = threading.Lock()
 
 
+@protect_source("knowledge")
 def get_document_library_service() -> DocumentLibraryService:
     global _document_library_service
     if _document_library_service is None:

@@ -1,8 +1,8 @@
-"""Regression tests proving the document pipeline and privacy-critical paths
-stay strictly local: no socket, http or network call is allowed.
+"""Testes de regressão que provam que o pipeline de documentos e os caminhos
+críticos de privacidade ficam 100% locais: nenhum socket, http ou rede é permitido.
 
-These tests block every known network entry point and verify the core flows
-still complete successfully.
+Estes testes bloqueiam todas as portas de rede conhecidas e verificam que os fluxos
+principais ainda terminam com sucesso.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import pytest
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Funções auxiliares
 # ---------------------------------------------------------------------------
 
 _NETWORK_MODULES = {
@@ -38,21 +38,21 @@ _BLOCKED_NAMES = {
 
 @contextlib.contextmanager
 def _block_all_network():
-    """Context manager that replaces network entry points with stubs that raise
-    ``RuntimeError`` immediately.
+    """Gerenciador de contexto que troca as portas de rede por falsos que lançam
+    ``RuntimeError`` na hora.
 
-    Any unexpected network use inside the ``with`` block is a test failure.
+    Qualquer uso inesperado de rede dentro do bloco `with` é falha de teste.
 
-    The optional HTTP clients are loaded *before* ``http.client`` is patched so
-    their own subclassing happens against the real classes.
+    Os clientes HTTP opcionais são carregados *antes* de remendar o `http.client`
+    para que a herança deles use as classes reais.
     """
     originals: dict[tuple[str, str], Any] = {}
 
     def fake(*_args, **_kwargs):
         raise RuntimeError("RED FLAG: network call attempted in document pipeline / offline path")
 
-    # Load optional HTTP clients first so their module-level subclassing uses
-    # the real socket/http classes.
+    # Carrega primeiro os clientes HTTP opcionais para o uso de
+    # socket/http reais nas subclasses no nível do módulo.
     for mod_name in _NETWORK_MODULES:
         with contextlib.suppress(ImportError):
             importlib.import_module(mod_name)
@@ -65,7 +65,7 @@ def _block_all_network():
                     originals[(mod_name, attr)] = getattr(mod, attr)
                     setattr(mod, attr, fake)
 
-        # requests / urllib3 / httpx module-level conveniences
+        # Atalhos de módulo (request/get/post/put/delete/head/patch) do requests/urllib3/httpx
         for mod_name in _NETWORK_MODULES:
             try:
                 mod = importlib.import_module(mod_name)
@@ -83,7 +83,7 @@ def _block_all_network():
 
 
 class _FakeEmbedder:
-    """Lightweight stand-in for SentenceTransformer used only in tests."""
+    """Substituto leve do SentenceTransformer usado só nos testes."""
 
     def __init__(self, dim: int = 8):
         self.dim = dim
@@ -106,7 +106,7 @@ class _FakeEmbedder:
 
 
 # ---------------------------------------------------------------------------
-# Text processor
+# Processador de texto
 # ---------------------------------------------------------------------------
 
 
@@ -146,14 +146,14 @@ class TestDocxProcessorOffline:
 
 
 # ---------------------------------------------------------------------------
-# RAG indexing and search
+# Indexação e busca do RAG
 # ---------------------------------------------------------------------------
 
 
 class TestRAGOffline:
     @pytest.fixture
     def rag_service(self, tmp_path: Path, monkeypatch):
-        """Create a RAGService with mocked embeddings and reranking disabled."""
+        """Cria um RAGService com vetores falsos e sem reordenação."""
         import ai.rag as rag_mod
         from core.circuit_breaker import get_circuit_breaker
         from core.settings import Settings
@@ -202,13 +202,13 @@ class TestRAGOffline:
 
 
 # ---------------------------------------------------------------------------
-# App context telemetry suppression
+# Sem telemetria no contexto do app
 # ---------------------------------------------------------------------------
 
 
 class TestAppContextOfflineMode:
     def test_bootstrap_logging_skips_telemetry_when_offline(self, tmp_path: Path, monkeypatch):
-        """Telemetry must NOT be initialised when local_offline_required=True."""
+        """A telemetria NÃO pode iniciar quando local_offline_required=True."""
         import core.app_context as ac_mod
         from core.settings import Settings
 
@@ -235,7 +235,7 @@ class TestAppContextOfflineMode:
         )
 
     def test_start_emits_offline_notice(self, tmp_path: Path, monkeypatch):
-        """A clear offline-mode message must be logged when local_offline_required=True."""
+        """Mostra aviso de modo offline quando local_offline_required=True."""
         import core.app_context as ac_mod
         from core.app_context import CelsiusAppContext
         from core.settings import Settings
@@ -283,13 +283,13 @@ class TestAppContextOfflineMode:
 
 
 # ---------------------------------------------------------------------------
-# Security: base_dir always remains authorized
+# Segurança: base_dir segue sempre autorizado
 # ---------------------------------------------------------------------------
 
 
 class TestSecurityBaseDirAlwaysAuthorized:
     def test_base_dir_still_readable_when_extra_roots_configured(self, tmp_path: Path, monkeypatch):
-        """base_dir must never become inaccessible even when explicit roots are added."""
+        """O base_dir nunca pode ficar inacessível mesmo com raízes extras."""
         import ai.tools
         from ai.tools import _validate_path
         from core.settings import SecuritySettings, Settings
@@ -308,7 +308,7 @@ class TestSecurityBaseDirAlwaysAuthorized:
         assert _validate_path(str(file_in_base)) == file_in_base.resolve()
 
     def test_explicit_root_file_accessible(self, tmp_path: Path, monkeypatch):
-        """Files under an explicitly configured root must be readable."""
+        """Arquivos numa raiz configurada precisam poder ser lidos."""
         import ai.tools
         from ai.tools import _validate_path
         from core.settings import SecuritySettings, Settings
@@ -327,7 +327,7 @@ class TestSecurityBaseDirAlwaysAuthorized:
         assert _validate_path(str(file_in_extra)) == file_in_extra.resolve()
 
     def test_outside_roots_still_rejected(self, tmp_path: Path, monkeypatch):
-        """Files outside both base_dir and configured roots remain denied."""
+        """Arquivos fora do base_dir e das raízes seguem bloqueados."""
         import ai.tools
         from ai.tools import _validate_path
         from core.settings import SecuritySettings, Settings

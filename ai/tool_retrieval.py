@@ -35,7 +35,12 @@ import re
 import threading
 from typing import Any
 
-from core.embeddings import try_get_sentence_transformer
+from core.embeddings import (
+    encode_retrieval_query,
+    encode_static_descriptions,
+    try_get_sentence_transformer,
+)
+from core.operation_control import OperationTimeoutError
 from core.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -245,22 +250,25 @@ def tool_semantic_text(ferramenta: Any) -> str:
 _model_lock = threading.Lock()
 _model: Any | None = None
 _model_loaded = False
+_model_name = ""
 _embeddings: dict[str, list[float]] = {}
 _embeddings_model: str = ""
+_embedding_texts: dict[str, str] = {}
 
 
 def get_embedding_model():
     """Shared encoder, loaded lazily. ``None`` when unavailable."""
-    global _model, _model_loaded
-    if _model_loaded:
+    global _model, _model_loaded, _model_name
+    model_name = get_settings().embedding_model
+    if _model_loaded and _model_name == model_name:
         return _model
     from core.operation_control import cancellable_lock
 
     with cancellable_lock(_model_lock):
-        if not _model_loaded:
-            settings = get_settings()
-            _model = try_get_sentence_transformer(settings.embedding_model)
+        if not _model_loaded or _model_name != model_name:
+            _model = try_get_sentence_transformer(model_name)
             _model_loaded = True
+            _model_name = model_name
     return _model
 
 
@@ -293,39 +301,47 @@ def _tool_embeddings(ferramentas: list[Any]) -> dict[str, list[float]]:
 
     settings = get_settings()
     model_name = settings.embedding_model
-    nomes = [getattr(ferramenta, "nome", "") for ferramenta in ferramentas]
-    fingerprint = f"{model_name}:{len(nomes)}:{hash(tuple(nomes))}"
+    texts = {tool.nome: tool_semantic_text(tool) for tool in ferramentas}
 
     from core.operation_control import cancellable_lock
 
     with cancellable_lock(_model_lock):
-        if _embeddings and _embeddings_model == fingerprint:
-            return _embeddings
-
+        if _embeddings_model != model_name:
+            _embeddings = {}
+            _embedding_texts.clear()
+            _embeddings_model = model_name
+        missing = [
+            name
+            for name, text in texts.items()
+            if name not in _embeddings or _embedding_texts.get(name) != text
+        ]
+        if not missing:
+            return {name: _embeddings[name] for name in texts}
         try:
-            textos = [tool_semantic_text(ferramenta) for ferramenta in ferramentas]
-            vectors = model.encode(textos)
-            _embeddings = {
-                nome: vector.tolist() for nome, vector in zip(nomes, vectors, strict=False)
-            }
-            _embeddings_model = fingerprint
+            vectors = encode_static_descriptions(model, [texts[name] for name in missing])
+            updates = {name: vector.tolist() for name, vector in zip(missing, vectors, strict=True)}
+            _embeddings.update(updates)
+            _embedding_texts.update({name: texts[name] for name in missing})
+        except OperationTimeoutError:
+            raise
         except Exception as exc:
             logger.warning("Falha ao calcular embeddings de ferramentas: %s", exc)
-            _embeddings = {}
-            _embeddings_model = ""
-        return _embeddings
+            return {}
+        return {name: _embeddings[name] for name in texts}
 
 
 def reset_tool_embeddings() -> None:
     """Drop cached embeddings and the encoder (isolated tests)."""
-    global _model, _model_loaded, _embeddings, _embeddings_model
+    global _model, _model_loaded, _model_name, _embeddings, _embeddings_model
     from core.operation_control import cancellable_lock
 
     with cancellable_lock(_model_lock):
         _model = None
         _model_loaded = False
+        _model_name = ""
         _embeddings = {}
         _embeddings_model = ""
+        _embedding_texts.clear()
 
 
 # ── Ranking ────────────────────────────────────────────────────
@@ -353,7 +369,7 @@ def score_tools(pergunta: str, ferramentas: list[Any] | None = None) -> dict[str
 
     from core.message_intent import classify_intent
 
-    if not classify_intent(texto).operational:
+    if not get_settings().agent.tool_retrieval_enabled or not classify_intent(texto).operational:
         return {}
 
     if ferramentas is None:
@@ -361,7 +377,9 @@ def score_tools(pergunta: str, ferramentas: list[Any] | None = None) -> dict[str
 
         ferramentas = list(REGISTRO_FERRAMENTAS)
 
-    embeddings = _tool_embeddings(list(ferramentas))
+    from core.module_tool_access import tool_available
+
+    embeddings = _tool_embeddings([tool for tool in ferramentas if tool_available(tool.nome)])
     if not embeddings:
         return {}
 
@@ -372,8 +390,10 @@ def score_tools(pergunta: str, ferramentas: list[Any] | None = None) -> dict[str
     try:
         import numpy as np
 
-        bruto = model.encode([texto])[0]
+        bruto = encode_retrieval_query(model, texto)
         consulta = bruto / np.linalg.norm(bruto)
+    except OperationTimeoutError:
+        raise
     except Exception as exc:
         logger.warning("Falha ao codificar a pergunta para recuperacao: %s", exc)
         return {}
@@ -427,40 +447,10 @@ def _is_conversational(texto: str) -> bool:
 
 
 def is_operational(pergunta: str, scores: dict[str, float] | None = None) -> bool:
-    """Whether the message asks for something to be *done with local data*.
-
-    Two independent reasons open the gate:
-
-    1. a local-data domain noun is present ("documentos", "estoque", "clientes");
-    2. the semantic ranker is confident on its own (``operational_intent_min_score``),
-       which is what lets a paraphrase with no known noun still reach its tool.
-
-    With no encoder available only reason 1 applies, which is exactly the
-    previous behaviour.
-
-    Conversational phrases (greetings, thanks, meta-questions) never open the gate.
-    """
-    texto = _normalize(pergunta)
+    """Use the shared intent decision; similarity ranks tools, never grants intent."""
     from core.message_intent import classify_intent
 
-    if not classify_intent(pergunta).operational:
-        return False
-    if not texto.strip():
-        return False
-
-    # Conversational gate: never treat greetings/meta as operational
-    if _is_conversational(texto):
-        return False
-
-    if _TERM_PATTERN.search(texto):
-        return True
-
-    settings = get_settings()
-    if not settings.agent.tool_retrieval_enabled or scores is None:
-        return False
-
-    limiar = float(settings.agent.operational_intent_min_score)
-    return any(score >= limiar for score in scores.values())
+    return classify_intent(pergunta).operational
 
 
 def asks_about_local_data(pergunta: str) -> bool:

@@ -172,6 +172,7 @@ markers = [
     "slow: marks tests as slow",
     "integration: marks tests as integration tests",
     "unit: marks tests as unit tests",
+    "real_model: loads a real local encoder or LLM; opt-in evaluation, also marked slow",
 ]
 filterwarnings = [
     "ignore:'asyncio.get_event_loop_policy'.*:DeprecationWarning:pytest_asyncio.plugin",

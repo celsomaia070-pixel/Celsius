@@ -92,7 +92,7 @@ def _save_pdf_cache(cache_file: Path, result: str) -> None:
 
 
 def _representative_page_indices(total_pages: int, max_pages: int) -> list[int]:
-    """Return evenly distributed zero-based pages, always including both ends."""
+    """Retorna páginas bem distribuídas (base zero), incluindo as duas pontas."""
     if total_pages <= 0 or max_pages <= 0:
         return []
     if total_pages <= max_pages:
@@ -109,12 +109,12 @@ def _useful_text_length(page_texts: dict[int, str]) -> int:
 
 
 def _minimum_useful_chars(total_pages: int) -> int:
-    # A long book needs more than a title or copyright page to support a report.
+    # Um livro longo precisa de mais que título ou página de direitos para o relatório.
     return min(500, max(80, total_pages * 5))
 
 
 def _prioritize_ocr_page_indices(page_indices: list[int]) -> list[int]:
-    """Read start, end and middle first so early stopping keeps broad coverage."""
+    """Lê início, fim e meio primeiro para manter cobertura ampla se parar cedo."""
     if len(page_indices) <= 2:
         return page_indices.copy()
 
@@ -136,7 +136,7 @@ def _extract_with_pypdf(reader, page_indices: list[int]) -> dict[int, str]:
 
 
 def _extract_with_pdfplumber(path: Path, page_indices: list[int]) -> dict[int, str]:
-    """Use the MIT-licensed pdfplumber as a local fallback for difficult PDFs."""
+    """Usa o pdfplumber (licença MIT) como alternativa local para PDFs difíceis."""
     try:
         import pdfplumber
     except ImportError:
@@ -208,7 +208,7 @@ def _ocr_result_text(result) -> str:
             if str(text).strip() and float(score) >= OCR_MIN_CONFIDENCE
         )
 
-    # Compatibility with the legacy RapidOCR tuple result.
+    # Compatibilidade com o retorno antigo em tupla do RapidOCR.
     rows = result[0] if isinstance(result, tuple) and result else result
     if not isinstance(rows, (list, tuple)):
         return ""
@@ -227,10 +227,10 @@ def _ocr_result_text(result) -> str:
 
 
 def _extract_with_rapidocr(path: Path, page_indices: list[int]) -> dict[int, str]:
-    """Render selected pages and recognize their text with a fully local OCR engine."""
+    """Renderiza as páginas e reconhece o texto com OCR 100% local."""
     try:
         import pypdfium2 as pdfium
-        from rapidocr import RapidOCR  # noqa: F401 - verifies the optional dependency
+        from rapidocr import RapidOCR  # noqa: F401 - verifica a dependência opcional
     except ImportError:
         logger.info("RapidOCR/PDFium nao instalados; OCR local indisponivel")
         return {}

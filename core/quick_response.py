@@ -2,11 +2,13 @@
 
 from datetime import datetime
 
-from core.message_intent import classify_intent
+from core.message_intent import MessageIntent, classify_intent
 
 
-def quick_response(text: str, *, settings=None, has_attachment: bool = False) -> str | None:
-    intent = classify_intent(text, has_attachment=has_attachment)
+def quick_response(
+    text: str, *, settings=None, has_attachment: bool = False, intent: MessageIntent | None = None
+) -> str | None:
+    intent = intent or classify_intent(text, has_attachment=has_attachment)
     if not intent.quick_key:
         return None
     if intent.quick_key == "social":

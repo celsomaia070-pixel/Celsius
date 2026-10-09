@@ -53,24 +53,30 @@ class TestGetBaseDir:
         assert _get_resources_dir() == tmp_path / "Celsius" / "models"
 
 
-def test_dotenv_example_maps_to_real_fields(tmp_path):
+def test_dotenv_example_maps_to_real_fields(tmp_path, monkeypatch):
     from core.settings import Settings
 
+    monkeypatch.delenv("CELSIUS_AGENT__EXPLICIT_MODULE_ACCESS", raising=False)
     env = tmp_path / ".env"
-    env.write_text("CELSIUS_WEB__PORT=8798\nCELSIUS_TELEMETRY__ENABLED=false\n", encoding="utf-8")
+    env.write_text(
+        "CELSIUS_WEB__PORT=8798\nCELSIUS_TELEMETRY__ENABLED=false\n"
+        "CELSIUS_AGENT__EXPLICIT_MODULE_ACCESS=true\n",
+        encoding="utf-8",
+    )
     settings = Settings(_env_file=env)
     assert settings.web.port == 8798
     assert settings.telemetry.enabled is False
+    assert settings.agent.explicit_module_access is True
 
 
 class TestModelSettingsDefaults:
     def test_default_llm_model(self):
         s = ModelSettings()
-        assert s.default_llm_model == "qwen2.5-vl-7b-q4km"
+        assert s.default_llm_model == "qwen3-8b-q4km"
 
     def test_llm_model(self):
         s = ModelSettings()
-        assert s.llm_model == "qwen2.5-vl-7b-q4km"
+        assert s.llm_model == "qwen3-8b-q4km"
 
     def test_fast_llm_model(self):
         s = ModelSettings()
@@ -489,7 +495,7 @@ class TestSettingsMain:
     def test_nested_model_settings(self):
         s = Settings()
         assert isinstance(s.model, ModelSettings)
-        assert s.model.llm_model == "qwen2.5-vl-7b-q4km"
+        assert s.model.llm_model == "qwen3-8b-q4km"
 
     def test_nested_customer_settings(self):
         s = Settings()
@@ -533,7 +539,8 @@ class TestSettingsMain:
         s = Settings()
         assert s.audio_mic_file.name == "temp_audio.wav"
 
-    def test_data_dir_field(self, tmp_path):
+    def test_data_dir_field(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("CELSIUS_DATA_DIR", raising=False)
         with patch("core.settings._get_base_dir", return_value=tmp_path):
             reset_settings()
             s = Settings()

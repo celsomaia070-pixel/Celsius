@@ -27,7 +27,7 @@ class ThemeMode(Enum):
 class ColorScheme:
     """Esquema de cores completo para um tema."""
 
-    # === Backgrounds ===
+    # === Fundos ===
     bg_primary: str
     bg_secondary: str
     bg_tertiary: str
@@ -35,28 +35,28 @@ class ColorScheme:
     bg_active: str
     bg_inverse: str
 
-    # === Text ===
+    # === Textos ===
     text_primary: str
     text_secondary: str
     text_muted: str
     text_inverse: str
     text_on_accent: str
 
-    # === Accent / Brand ===
+    # === Destaque / Marca ===
     accent_primary: str
     accent_hover: str
     accent_pressed: str
     accent_subtle: str
     accent_text: str
 
-    # === Borders ===
+    # === Bordas ===
     border_subtle: str
     border_default: str
     border_strong: str
     border_focus: str
     border_error: str
 
-    # === Semantic ===
+    # === Semânticas ===
     success: str
     success_bg: str
     success_text: str
@@ -73,23 +73,23 @@ class ColorScheme:
     info_bg: str
     info_text: str
 
-    # === Chat Bubbles ===
+    # === Balões de chat ===
     user_bubble_bg: str
     user_bubble_text: str
     assistant_bubble_bg: str
     assistant_bubble_text: str
 
-    # === Code ===
+    # === Código ===
     code_bg: str
     code_text: str
     code_border: str
 
-    # === Scrollbar ===
+    # === Barra de rolagem ===
     scrollbar_bg: str
     scrollbar_handle: str
     scrollbar_handle_hover: str
 
-    # === Shadows ===
+    # === Sombras ===
     shadow_1: str
     shadow_2: str
     shadow_3: str
@@ -105,35 +105,35 @@ class ColorScheme:
 
 
 # ============================================================
-# LIGHT THEME (Celsius Project AI)
+# TEMA CLARO (Celsius Project AI)
 # ============================================================
 LIGHT_SCHEME = ColorScheme(
-    # Backgrounds
+    # Fundos
     bg_primary=COLORS.celsius_page,
     bg_secondary=COLORS.celsius_surface,
     bg_tertiary=COLORS.celsius_surface_soft,
     bg_hover="#E1ECE9",
     bg_active="#D4E8E4",
     bg_inverse=COLORS.celsius_ink,
-    # Text
+    # Textos
     text_primary=COLORS.celsius_ink,
     text_secondary=COLORS.celsius_muted,
     text_muted="#7C8A86",
     text_inverse=COLORS.celsius_surface,
     text_on_accent=COLORS.celsius_surface,
-    # Accent
+    # Destaques
     accent_primary=COLORS.celsius_primary,
     accent_hover=COLORS.celsius_primary_strong,
     accent_pressed="#044E47",
     accent_subtle="#DFF1ED",
     accent_text=COLORS.celsius_surface,
-    # Borders
+    # Bordas
     border_subtle="#DDE6E3",
     border_default=COLORS.celsius_line,
     border_strong="#A9BBB5",
     border_focus="#E59B2D",
     border_error=COLORS.celsius_coral,
-    # Semantic
+    # Semânticas
     success=COLORS.celsius_green,
     success_bg="#E2F1E8",
     success_text="#185E39",
@@ -151,15 +151,15 @@ LIGHT_SCHEME = ColorScheme(
     user_bubble_text=COLORS.celsius_ink,
     assistant_bubble_bg=COLORS.celsius_surface,
     assistant_bubble_text=COLORS.celsius_ink,
-    # Code
+    # Código
     code_bg="#EDF3F1",
     code_text=COLORS.celsius_ink,
     code_border=COLORS.celsius_line,
-    # Scrollbar
+    # Barra de rolagem
     scrollbar_bg=COLORS.celsius_page,
     scrollbar_handle="#B7C8C3",
     scrollbar_handle_hover="#8FA49E",
-    # Shadows
+    # Sombras
     shadow_1=SHADOWS.shadow_sm,
     shadow_2=SHADOWS.shadow_md,
     shadow_3=SHADOWS.shadow_lg,
@@ -167,35 +167,35 @@ LIGHT_SCHEME = ColorScheme(
 
 
 # ============================================================
-# DARK THEME (Celsius Project AI)
+# TEMA ESCURO (Celsius Project AI)
 # ============================================================
 DARK_SCHEME = ColorScheme(
-    # Backgrounds
+    # Fundos
     bg_primary="#101715",
     bg_secondary="#18211F",
     bg_tertiary="#202D2A",
     bg_hover="#283733",
     bg_active="#304A45",
     bg_inverse="#EDF5F2",
-    # Text
+    # Textos
     text_primary="#EDF5F2",
     text_secondary="#AABBB5",
     text_muted="#728780",
     text_inverse="#101715",
     text_on_accent="#FFFFFF",
-    # Accent
+    # Destaques
     accent_primary="#42C6B7",
     accent_hover="#7ED8CE",
     accent_pressed="#2FA899",
     accent_subtle="#1D403B",
     accent_text="#101715",
-    # Borders
+    # Bordas
     border_subtle="#293733",
     border_default="#344440",
     border_strong="#52655F",
     border_focus="#FFC267",
     border_error="#FF8178",
-    # Semantic
+    # Semânticas
     success="#69C58D",
     success_bg="#1D3D2A",
     success_text="#8DDBAA",
@@ -213,15 +213,15 @@ DARK_SCHEME = ColorScheme(
     user_bubble_text="#EDF5F2",
     assistant_bubble_bg="#18211F",
     assistant_bubble_text="#EDF5F2",
-    # Code
+    # Código
     code_bg="#131D1A",
     code_text="#EDF5F2",
     code_border="#344440",
-    # Scrollbar
+    # Barra de rolagem
     scrollbar_bg="#101715",
     scrollbar_handle="#344440",
     scrollbar_handle_hover="#52655F",
-    # Shadows
+    # Sombras
     shadow_1="rgba(0, 0, 0, 0.2)",
     shadow_2="rgba(0, 0, 0, 0.3)",
     shadow_3="rgba(0, 0, 0, 0.4)",

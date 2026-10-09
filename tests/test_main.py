@@ -35,3 +35,35 @@ def test_faulthandler_accepts_windowed_runtime_without_stderr(monkeypatch):
     _enable_faulthandler()
 
     assert calls == []
+
+
+def test_health_timer_leaves_cold_model_unloaded_and_closes(monkeypatch, qtbot):
+    from unittest.mock import Mock
+
+    from PySide6.QtCore import QObject, Signal
+
+    from main import _start_health_check
+
+    class Application(QObject):
+        aboutToQuit = Signal()  # noqa: N815 - nome público do sinal Qt
+
+    manager = Mock()
+    manager.runtime_info.return_value = {"loaded": False}
+    import importlib
+
+    llama = importlib.import_module("core.llama_cpp")
+    monkeypatch.setattr(llama, "get_llama_manager", lambda: manager)
+    application = Application()
+    timer = _start_health_check(application, "unused", object())
+    try:
+        timer.timeout.emit()
+        qtbot.waitUntil(lambda: manager.runtime_info.called, timeout=1000)
+        application.aboutToQuit.emit()
+        timer.monitor._thread.join(timeout=1)
+        assert not timer.monitor._thread.is_alive()
+        assert timer.monitor._closed.is_set()
+        manager.is_healthy.assert_not_called()
+        manager.start.assert_not_called()
+    finally:
+        timer.stop()
+        timer.monitor.close()

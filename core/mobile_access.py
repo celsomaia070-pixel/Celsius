@@ -5,7 +5,9 @@ import hashlib
 import ipaddress
 import json
 import logging
+import re
 import secrets
+import shutil
 import socket
 import ssl
 import threading
@@ -15,12 +17,15 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlparse
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from core.file_security import restrict_private_file
+
+if TYPE_CHECKING:
+    from core.chat_attachments import StoredAttachment
 
 CommandCallback = Callable[[str, str], dict[str, Any] | tuple[bool, str] | bool | None]
 VoiceCommandCallback = Callable[[bytes, str], tuple[bool, str, str] | dict | str]
@@ -29,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    """Keep upstream redirects under the mobile HTTPS origin."""
+    """Mantém redirecionamentos sob a origem HTTPS do celular."""
 
     def redirect_request(
         self,
@@ -51,11 +56,11 @@ def ensure_mobile_token(current: str = "") -> str:
 
 
 def rotate_mobile_token(settings: Any, current: str | None = None) -> str:
-    """Return a pairing token, regenerating it when none or stale.
+    """Retorna um token de pareamento, gerando de novo quando falta ou vence.
 
-    ``settings.mobile.token_rotation_days`` controls the maximum age (0 or a
-    negative value disables rotation). The issue timestamp is stored in
-    ``settings.mobile.pairing_token_issued_at`` so expiry survives restart.
+    ``settings.mobile.token_rotation_days`` controla a idade máxima (0 ou valor
+    negativo desliga a troca). A data de emissão fica em
+    ``settings.mobile.pairing_token_issued_at`` para valer após reiniciar.
     """
     max_age_days = int(getattr(settings.mobile, "token_rotation_days", 30))
     token = (current or settings.mobile.pairing_token or "").strip()
@@ -99,7 +104,7 @@ def ensure_mobile_certificate(
     lan_ip: str | None = None,
     valid_days: int = 365,
 ) -> tuple[Path, Path]:
-    """Create or reuse a local self-signed certificate for mobile pairing."""
+    """Cria ou reutiliza um certificado local autoassinado para o celular."""
 
     cert_path = Path(cert_dir) / "celsius-mobile.crt"
     key_path = Path(cert_dir) / "celsius-mobile.key"
@@ -184,7 +189,7 @@ def _is_loopback_host(host: str) -> bool:
 
 
 def _create_server_ssl_context() -> ssl.SSLContext:
-    """Create a TLS server context unaffected by client-only truststore injection."""
+    """Cria um contexto TLS de servidor sem o truststore só de cliente."""
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     if type(context).__module__.endswith("truststore._api"):
@@ -193,7 +198,7 @@ def _create_server_ssl_context() -> ssl.SSLContext:
 
 
 class MobileAccessServer:
-    """Small local HTTP server for phone-to-PC commands."""
+    """Pequeno servidor HTTP local para comandos do celular para o PC."""
 
     def __init__(
         self,
@@ -209,6 +214,8 @@ class MobileAccessServer:
         key_file: str | Path | None = None,
         web_proxy_url: str = "",
         web_pairing_code_callback: PairingCodeCallback | None = None,
+        attachment_callback: Callable[[str], "StoredAttachment"] | None = None,
+        access_callback: Callable[[], None] | None = None,
     ):
         self.host = host
         self.port = port
@@ -223,6 +230,8 @@ class MobileAccessServer:
         self.key_file = Path(key_file) if key_file else None
         self.web_proxy_url = web_proxy_url.rstrip("/")
         self.web_pairing_code_callback = web_pairing_code_callback
+        self.attachment_callback = attachment_callback
+        self.access_callback = access_callback
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._response_lock = threading.Lock()
@@ -230,6 +239,7 @@ class MobileAccessServer:
         self._last_response_text = ""
         self._live_text = ""
         self._last_response_kind = "assistant"
+        self._last_attachments: list[dict] = []
         self._audio_version = 0
         self._last_audio = b""
         self._last_audio_mime = "audio/mpeg"
@@ -239,7 +249,7 @@ class MobileAccessServer:
         self._auth_lock = threading.RLock()
         self._pairing_codes: dict[str, float] = {}
         self._sessions: dict[str, float] = {}
-        # Stable pairing code for display/QR code - generated once at startup
+        # Código estável de pareamento para tela/QR - gerado ao iniciar
         self._display_pairing_code: str = secrets.token_urlsafe(24)
         self._display_pairing_expires_at = 0.0
 
@@ -249,7 +259,7 @@ class MobileAccessServer:
 
     @property
     def url(self) -> str:
-        """Return the mobile access URL with a stable pairing code for QR display."""
+        """Retorna a URL do celular com código estável para mostrar no QR."""
         self._refresh_display_pairing_code()
         port = self._httpd.server_address[1] if self._httpd else self.port
         return build_mobile_url(
@@ -261,7 +271,7 @@ class MobileAccessServer:
 
     @property
     def pairing_code(self) -> str:
-        """Return the stable pairing code for QR code generation."""
+        """Retorna o código estável de pareamento para gerar o QR."""
         self._refresh_display_pairing_code()
         return self._display_pairing_code
 
@@ -335,23 +345,26 @@ class MobileAccessServer:
         self._httpd = None
         self._thread = None
 
-    def publish_response(self, text: str, *, kind: str = "assistant") -> int:
-        """Publish the latest Celsius response for paired mobile clients."""
+    def publish_response(
+        self, text: str, *, kind: str = "assistant", attachments: list[dict] | None = None
+    ) -> int:
+        """Publica a última resposta do Celsius para celulares pareados."""
 
         clean_text = (text or "").strip()
-        if not clean_text:
+        if not clean_text and not attachments:
             return self._response_version
         with self._response_lock:
             self._response_version += 1
             self._last_response_text = clean_text
             self._last_response_kind = kind or "assistant"
+            self._last_attachments = [dict(item) for item in (attachments or [])[:10]]
             self._response_audio_version = 0
             self._audio_chunks = []
             self._live_text = ""
             return self._response_version
 
     def publish_partial(self, text: str) -> None:
-        """Publish the in-progress response so paired clients see live typing."""
+        """Publica a resposta parcial para o celular ver a digitação ao vivo."""
 
         clean_text = (text or "").strip()
         if not clean_text:
@@ -360,7 +373,7 @@ class MobileAccessServer:
             self._live_text = clean_text
 
     def publish_audio(self, audio: bytes, *, mime_type: str = "audio/mpeg") -> int:
-        """Publish audio generated on the PC for the latest Celsius response."""
+        """Publica o áudio gerado no PC para a última resposta do Celsius."""
 
         if not audio:
             return self._audio_version
@@ -382,12 +395,13 @@ class MobileAccessServer:
             )
             return self._audio_version
 
-    def latest_response(self) -> dict[str, str | int | bool]:
+    def latest_response(self) -> dict[str, Any]:
         with self._response_lock:
             return {
                 "version": self._response_version,
                 "text": self._last_response_text,
                 "kind": self._last_response_kind,
+                "attachments": [dict(item) for item in self._last_attachments],
                 "live_text": self._live_text,
                 "live_active": bool(self._live_text),
                 "audio_version": self._response_audio_version,
@@ -444,6 +458,42 @@ class MobileAccessServer:
                     return
                 if self._is_web_proxy_path(parsed.path):
                     self._proxy_web_request()
+                    return
+                if parsed.path.startswith("/api/attachments/"):
+                    if not self._authorized():
+                        self._send_json(
+                            {"ok": False, "error": "unauthorized"}, HTTPStatus.UNAUTHORIZED
+                        )
+                        return
+                    attachment_id = parsed.path.removeprefix("/api/attachments/")
+                    if (
+                        not re.fullmatch(r"[a-f0-9]{32}", attachment_id)
+                        or server_ref.attachment_callback is None
+                    ):
+                        self._send_json(
+                            {"ok": False, "error": "file_unavailable"}, HTTPStatus.NOT_FOUND
+                        )
+                        return
+                    try:
+                        stored = server_ref.attachment_callback(attachment_id)
+                        source = stored.path.open("rb")
+                    except (OSError, ValueError, PermissionError):
+                        self._send_json(
+                            {"ok": False, "error": "file_unavailable"}, HTTPStatus.NOT_FOUND
+                        )
+                        return
+                    with source:
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/octet-stream")
+                        self.send_header(
+                            "Content-Disposition",
+                            f"attachment; filename*=UTF-8''{quote(stored.name, safe='')}",
+                        )
+                        self.send_header("Cache-Control", "no-store")
+                        self._security_headers()
+                        self.send_header("Content-Length", str(stored.size))
+                        self.end_headers()
+                        shutil.copyfileobj(source, self.wfile)
                     return
                 if parsed.path == "/api/status":
                     if not self._authorized():
@@ -536,6 +586,7 @@ class MobileAccessServer:
                     self._send_json({"ok": False, "error": "empty_message"}, HTTPStatus.BAD_REQUEST)
                     return
 
+                response_version = server_ref.latest_response()["version"]
                 try:
                     result = server_ref.command_callback(message, source)
                 except Exception as exc:
@@ -565,7 +616,7 @@ class MobileAccessServer:
                     {
                         "ok": bool(accepted),
                         "message": detail,
-                        "response_version": server_ref.latest_response()["version"],
+                        "response_version": response_version,
                         **extra,
                     }
                 )
@@ -595,6 +646,7 @@ class MobileAccessServer:
                     self._send_json({"ok": False, "error": "empty_audio"}, HTTPStatus.BAD_REQUEST)
                     return
 
+                response_version = server_ref.latest_response()["version"]
                 try:
                     result = server_ref.voice_command_callback(audio, mime_type)
                 except Exception as exc:
@@ -613,7 +665,7 @@ class MobileAccessServer:
                     response.setdefault("ok", True)
                     response.setdefault("message", "Voz enviada.")
                     response.setdefault("transcript", "")
-                    response.setdefault("response_version", server_ref.latest_response()["version"])
+                    response["response_version"] = response_version
                     self._send_json(response)
                     return
                 if isinstance(result, tuple):
@@ -626,23 +678,29 @@ class MobileAccessServer:
                         "ok": bool(accepted),
                         "message": detail,
                         "transcript": transcript,
-                        "response_version": server_ref.latest_response()["version"],
+                        "response_version": response_version,
                     }
                 )
 
             def _authorized(self) -> bool:
                 auth = self.headers.get("Authorization", "")
                 expected_auth = f"Bearer {server_ref.token}"
-                if secrets.compare_digest(auth, expected_auth):
-                    return True
-                return server_ref._valid_session(self._session_cookie())
+                valid = secrets.compare_digest(auth, expected_auth) or server_ref._valid_session(
+                    self._session_cookie()
+                )
+                if valid and server_ref.access_callback:
+                    try:
+                        server_ref.access_callback()
+                    except PermissionError:
+                        return False
+                return valid
 
             @staticmethod
             def _is_web_proxy_path(path: str) -> bool:
                 return path == "/app" or path.startswith("/app/") or path.startswith("/api/v1/")
 
             def _open_full_web_interface(self, *, session: str) -> None:
-                """Bootstrap a web session, then redirect the phone to the full UI."""
+                """Inicia a sessão web e leva o celular para a interface completa."""
 
                 assert server_ref.web_pairing_code_callback is not None
                 pairing_code = server_ref.web_pairing_code_callback()
@@ -714,7 +772,7 @@ class MobileAccessServer:
             def _upstream_request(
                 self, method: str, path: str, *, body: bytes | None = None
             ) -> tuple[bytes, Any, int]:
-                """Relay only to the local web server; never to an arbitrary URL."""
+                """Encaminha só para o servidor web local, nunca para URL qualquer."""
 
                 if not server_ref.web_proxy_url:
                     raise OSError("Proxy web local nao configurado.")
@@ -731,10 +789,10 @@ class MobileAccessServer:
                 )
                 handlers: list[Any] = [_NoRedirect()]
                 if server_ref.web_proxy_url.lower().startswith("https://"):
-                    # The upstream is the local Celsius API, which uses the
-                    # self-signed LAN certificate generated for phone access.
-                    # TLS is still enforced on the phone-facing listener; this
-                    # hop never leaves the local machine.
+                    # O destino é a API local do Celsius, que usa o
+                    # certificado LAN autoassinado gerado para o celular.
+                    # O TLS continua valendo no lado do celular; este
+                    # trecho nunca sai da máquina local.
                     handlers.append(HTTPSHandler(context=ssl._create_unverified_context()))  # nosec B323
                 opener = build_opener(*handlers)
                 try:
@@ -798,11 +856,11 @@ class MobileAccessServer:
 
 
 class MobileAccessRuntime:
-    """Shared mobile server that can answer the phone before the LLM loads.
+    """Servidor móvel compartilhado que atende o celular antes do modelo carregar.
 
-    The server binds early during startup and forwards commands to the desktop
-    window only after it exists; until then the phone receives a friendly
-    "still starting" notice instead of a connection error.
+    O servidor abre cedo na inicialização e encaminha comandos para a janela
+    do desktop só depois que ela existe; até lá o celular recebe um aviso
+    amigável de "ainda iniciando" em vez de erro de conexão.
     """
 
     def __init__(self) -> None:
@@ -848,12 +906,18 @@ class MobileAccessRuntime:
         self.server = None
         self.sink = None
 
+    def attachment(self, attachment_id: str):
+        handler = getattr(self.sink, "_download_mobile_output", None)
+        if not callable(handler):
+            raise ValueError("Arquivo não disponível nesta sessão.")
+        return handler(attachment_id)
+
 
 _MOBILE_RUNTIME = MobileAccessRuntime()
 
 
 def get_mobile_runtime() -> MobileAccessRuntime:
-    """Return the process-wide mobile access runtime."""
+    """Retorna o runtime de acesso móvel do processo."""
     return _MOBILE_RUNTIME
 
 
@@ -864,8 +928,9 @@ def start_for_settings(
     voice_command_callback: VoiceCommandCallback | None = None,
     web_proxy_url: str = "",
     web_pairing_code_callback: PairingCodeCallback | None = None,
+    attachment_callback: Callable[[str], "StoredAttachment"] | None = None,
 ) -> tuple[MobileAccessServer, str]:
-    """Start the mobile server using app settings; returns (server, notice)."""
+    """Inicia o servidor móvel com as configs; retorna (servidor, aviso)."""
     host = settings.mobile.host if settings.mobile.allow_lan else "127.0.0.1"
     cert_file = None
     key_file = None
@@ -896,6 +961,7 @@ def start_for_settings(
             key_file=key_file if https else None,
             web_proxy_url=web_proxy_url,
             web_pairing_code_callback=web_pairing_code_callback,
+            attachment_callback=attachment_callback,
         )
 
     server = build(use_https)
@@ -1316,6 +1382,21 @@ def _mobile_html(_token: str, voice_enabled: bool = True) -> str:
       return bubble;
     }}
 
+    function showAttachments(bubble, attachments) {{
+      if (!Array.isArray(attachments)) return;
+      for (const item of attachments.slice(0, 10)) {{
+        if (!item || !/^[a-f0-9]{{32}}$/.test(item.id || "")) continue;
+        const link = document.createElement("a");
+        link.textContent = "Baixar " + (item.name || "arquivo");
+        link.href = "/api/attachments/" + item.id;
+        link.download = item.name || "arquivo";
+        link.style.display = "block";
+        link.style.marginTop = "12px";
+        bubble.appendChild(link);
+      }}
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }}
+
     function sleep(ms) {{ return new Promise(resolve => setTimeout(resolve, ms)); }}
 
     async function fetchJson(path, options, timeoutMs) {{
@@ -1481,11 +1562,13 @@ def _mobile_html(_token: str, voice_enabled: bool = True) -> str:
           replaceAiBubble(data.live_text);
           return;
         }}
-        if (data.ok && data.has_new && data.text) {{
+        if (data.ok && data.has_new && (data.text || data.attachments?.length)) {{
           clearInterval(responsePollTimer);
           lastResponseVersion = Number(data.version || lastResponseVersion);
           const isError = data.kind === "error";
           const bubble = replaceAiBubble(data.text);
+          bubble.className = isError ? "msg err" : "msg ai";
+          if (!isError) showAttachments(bubble, data.attachments);
           if (isError) bubble.className = "msg err";
           setStatus(isError ? "Erro no PC" : "Resposta recebida");
           orbState = "idle";

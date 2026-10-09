@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from unicodedata import category, normalize
 
 from core.business_records import BusinessRecord, BusinessRecordService, get_business_record_service
+from core.module_tool_access import protect_service, protect_source
 from core.modules import MODULE_AGENDA
 
 ACTIVE_AGENDA_STATUSES = {"", "Agendado", "Confirmado", "Remarcar"}
@@ -29,8 +30,9 @@ class AgendaEvent:
         return self.starts_at - timedelta(minutes=self.reminder_minutes)
 
 
+@protect_service("agenda")
 class AgendaService:
-    """Agenda view over modular business records."""
+    """Visão de agenda sobre os registros empresariais modulares."""
 
     def __init__(self, record_service: BusinessRecordService | None = None):
         self.record_service = record_service or get_business_record_service()
@@ -167,6 +169,7 @@ def _strip_accents(value: str) -> str:
 _agenda_service: AgendaService | None = None
 
 
+@protect_source("agenda")
 def get_agenda_service() -> AgendaService:
     global _agenda_service
     if _agenda_service is None:

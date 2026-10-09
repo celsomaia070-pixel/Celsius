@@ -10,6 +10,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
+from core.resource_access import bound_principal, current_resolver, principal_for_user
+
 
 class EventHub:
     """Publish Celsius state changes to connected async clients from any thread."""
@@ -19,10 +21,12 @@ class EventHub:
         self.max_subscribers = max(1, max_subscribers)
         self._lock = threading.Lock()
         self._next_subscriber_id = 0
-        self._subscribers: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = {}
+        self._subscribers: dict[int, tuple] = {}
 
     @asynccontextmanager
-    async def subscribe(self) -> AsyncIterator[asyncio.Queue]:
+    async def subscribe(self, *, all_owners: bool = False) -> AsyncIterator[asyncio.Queue]:
+        if all_owners and not bound_principal().system:
+            raise PermissionError("Assinatura global reservada ao encaminhador interno.")
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue(maxsize=self.queue_size)
         with self._lock:
@@ -30,7 +34,13 @@ class EventHub:
                 raise ConnectionError("Limite de clientes em tempo real atingido.")
             subscriber_id = self._next_subscriber_id
             self._next_subscriber_id += 1
-            self._subscribers[subscriber_id] = (loop, queue)
+            self._subscribers[subscriber_id] = (
+                loop,
+                queue,
+                bound_principal(),
+                current_resolver(),
+                all_owners,
+            )
         try:
             yield queue
         finally:
@@ -42,17 +52,29 @@ class EventHub:
         with self._lock:
             return len(self._subscribers)
 
-    def publish(self, event_type: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def publish(
+        self, event_type: str, payload: dict[str, Any] | None = None, *, module: str | None = None
+    ) -> dict[str, Any]:
         event = {
             "id": uuid.uuid4().hex,
             "type": event_type,
             "occurred_at": datetime.now(timezone.utc).isoformat(),
             "payload": payload or {},
+            "owner_id": bound_principal().id,
         }
         with self._lock:
             subscribers = list(self._subscribers.values())
-        for loop, queue in subscribers:
-            if not loop.is_closed():
+        for loop, queue, principal, resolver, all_owners in subscribers:
+            try:
+                current = principal_for_user(resolver(principal.id)) if resolver else principal
+            except PermissionError:
+                continue
+            # Eventos pessoais nunca são difundidos. Avisos empresariais declaram a fonte
+            # explicitamente e respeitam permissões revogadas após a conexão.
+            allowed = all_owners or (
+                current.allows(module, "read") if module else current.id == event["owner_id"]
+            )
+            if allowed and not loop.is_closed():
                 loop.call_soon_threadsafe(self._enqueue_latest, queue, event)
         return event
 

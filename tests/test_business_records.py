@@ -32,3 +32,16 @@ class TestBusinessRecordService:
         assert service.search("agenda", "celso")[0].id == record.id
         assert service.delete(record.id) is True
         assert service.list_by_module("agenda") == []
+
+    def test_missing_legacy_signature_is_backfilled_instead_of_blocking_open(self, tmp_path):
+        from core.sqlite_store import connect
+
+        data_file = tmp_path / "business_records.json"
+        service = BusinessRecordService(data_file=data_file)
+        record = service.save_record("customers", title="Cliente Maia", fields={})
+
+        with connect(data_file) as connection:
+            connection.execute("DELETE FROM business_records_meta WHERE key = 'legacy_signature'")
+
+        reopened = BusinessRecordService(data_file=data_file)
+        assert [item.id for item in reopened.list_by_module("customers")] == [record.id]

@@ -1,4 +1,4 @@
-"""Shared attachment preparation for desktop and web chat requests."""
+"""Preparo de anexos partilhado pelos pedidos de chat da tela e da web."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from threading import RLock
 
 from core.file_security import restrict_private_file
 from core.file_validation import UnsafeFileContentError, validate_file_content
+from core.resource_access import current_principal, owns
 
 StatusCallback = Callable[[str], None]
 
@@ -71,20 +72,29 @@ def prepare_prompt_attachments(
 
 
 class AttachmentError(ValueError):
-    """Raised when a web attachment violates local upload rules."""
+    """Erro quando um anexo da web quebra as regras locais de envio."""
 
 
 def retain_task_document_attachments(prompt: dict, workspace: str | Path) -> dict:
-    """Keep uploaded originals usable after the web job cleans temporary files."""
+    """Mantém os originais enviados usáveis após a limpeza dos temporários."""
     retained = []
     root = Path(workspace).resolve() / "inputs"
     for item in prompt.get("documentos_anexados") or []:
+        from core.file_security import validate_agent_path
+        from core.module_access_context import remember_output
+        from core.operation_control import check_control
+
+        check_control()
         source = Path(item["caminho"]).resolve()
+        validate_agent_path(source)
         validate_file_content(source.name, source.read_bytes())
+        check_control()
         root.mkdir(parents=True, exist_ok=True)
         target = root / f"{uuid.uuid4().hex}{source.suffix.lower()}"
         shutil.copy2(source, target)
         restrict_private_file(target)
+        remember_output(target)
+        check_control()
         retained.append({"nome": item["nome"], "caminho": str(target)})
     if not retained:
         return {}
@@ -100,13 +110,14 @@ class StoredAttachment:
     name: str
     path: Path
     size: int
+    owner_id: str = "local"
 
     def public_dict(self) -> dict[str, str | int]:
         return {"id": self.id, "name": self.name, "size": self.size}
 
 
 class AttachmentStore:
-    """Keep paired uploads inside a dedicated local temporary directory."""
+    """Guarda envios pareados numa pasta temporária local dedicada."""
 
     _VALID_ID = re.compile(r"^[a-f0-9]{32}$")
 
@@ -142,7 +153,9 @@ class AttachmentStore:
             raise AttachmentError("Destino de arquivo invalido.")
         path.write_bytes(content)
         restrict_private_file(path)
-        stored = StoredAttachment(attachment_id, clean_name, path, len(content))
+        stored = StoredAttachment(
+            attachment_id, clean_name, path, len(content), current_principal().id
+        )
         with self._lock:
             self._items[attachment_id] = stored
         return stored
@@ -154,13 +167,18 @@ class AttachmentStore:
                 if not self._VALID_ID.fullmatch(attachment_id or ""):
                     raise AttachmentError("Identificador de anexo invalido.")
                 stored = self._items.get(attachment_id)
-                if stored is None or not stored.path.is_file():
+                if stored is None or not owns(stored.owner_id) or not stored.path.is_file():
                     raise AttachmentError("Anexo nao encontrado ou expirado.")
                 resolved.append(stored)
         return resolved
 
     def discard(self, attachment_ids: list[str]) -> None:
         with self._lock:
+            if any(
+                item is not None and not owns(item.owner_id)
+                for item in (self._items.get(key) for key in attachment_ids)
+            ):
+                raise AttachmentError("Anexo nao encontrado ou expirado.")
             items = [self._items.pop(attachment_id, None) for attachment_id in attachment_ids]
         for stored in items:
             if stored is not None:

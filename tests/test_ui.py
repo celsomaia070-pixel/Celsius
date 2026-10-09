@@ -1003,10 +1003,16 @@ class TestModernChatWindow:
         window._new_conversation()
         assert len(window.chat_view.messages) == 0
 
-    def test_on_user_message_prevents_reentrancy(self, qapp):
+    def test_on_user_message_prevents_reentrancy(self, qtbot):
+        from PySide6.QtWidgets import QMainWindow
+
         from ui.window import ModernChatWindow
 
-        window = ModernChatWindow()
+        # Este teste de flags não deve iniciar serviços, timers ou modelos.
+        window = ModernChatWindow.__new__(ModernChatWindow)
+        QMainWindow.__init__(window)
+        qtbot.addWidget(window)
+        window._ai_busy = False
         window._is_processing_message = True
 
         window._on_user_message("Primeira mensagem")
@@ -1014,13 +1020,21 @@ class TestModernChatWindow:
         assert window._ai_busy is False
         assert window._is_processing_message is True
 
-    def test_on_user_message_restores_flag_on_exception(self, qapp):
+    def test_on_user_message_restores_flag_on_exception(self, qtbot):
         from unittest.mock import MagicMock, patch
 
-        with patch("ui.window.ModernChatWindow.__init__", lambda self: None):
+        from PySide6.QtWidgets import QMainWindow
+
+        # Mesmo a janela parcial precisa de um QObject C++ válido para o event loop.
+        with patch("ui.window.ModernChatWindow.__init__", lambda self: QMainWindow.__init__(self)):
             from ui.window import ModernChatWindow
 
             window = ModernChatWindow()
+            qtbot.addWidget(window)
+            window._manage_service_lifecycle = False
+            window._agenda_timer = None
+            window._agenda_alert_flash_timer = None
+            window._agenda_beep_timer = None
             window._ai_busy = False
             window._is_processing_message = False
             window._strip_transport_prefix = lambda text: text

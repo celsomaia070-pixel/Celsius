@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 from contextlib import suppress
+from functools import wraps
 from pathlib import Path
 
 from core.agent_modes import get_mode
@@ -23,12 +24,28 @@ from core.chat_service import ChatBusyError, ChatNotFoundError
 from core.file_security import restrict_private_directory
 from core.json_persistence import atomic_write_json, read_json
 from core.message_formatting import whatsapp_chunks
+from core.module_access_context import access_policy_enabled, permitted_modules
+from core.resource_access import bind_principal, principal_for_user
 from core.users import UserRole
 from core.whatsapp_outbox import WhatsAppOutbox
 
 
 class DeliveryUnavailableError(RuntimeError):
     """Transport rejected the request before any attempt to send."""
+
+
+def _as_owner(method):
+    """O worker do WhatsApp não herda o contexto da requisição de pareamento."""
+
+    @wraps(method)
+    def run(self, *args, **kwargs):
+        owner = self._owner()
+        if owner is None:
+            return method(self, *args, **kwargs)
+        with bind_principal(principal_for_user(owner), self.users.get_user):
+            return method(self, *args, **kwargs)
+
+    return run
 
 
 def command_text(text: str) -> str:
@@ -56,23 +73,24 @@ def route_whatsapp_message(text: str, previous_mode: str = "assistente") -> tupl
     clean = command_text(text)
     if re.match(r"^(?:AUTORIZAR\s|CANCELAR\s|RETOMAR\s|TAREFAS\s*$)", clean, re.I):
         return clean, get_mode(previous_mode).id
-    from core.agent_modes import detect_mode
-    from core.message_intent import classify_intent, normalize_text, strip_task_prefix
+    from core.message_intent import strip_task_prefix
+    from core.module_access import parse_module_access
+    from core.turn_routing import plan_turn, resolve_turn_mode
 
-    intent = classify_intent(clean)
+    request = parse_module_access(clean)
+    command = request.command
+    plan = plan_turn(command, intent_sources=request.requested_modules)
+    intent = plan.intent
     if intent.quick_key:
+        if command != clean:
+            return clean, "assistente"
         return strip_task_prefix(clean), "assistente"
     if intent.operational:
-        words = normalize_text(clean)
-        mode = detect_mode(words) or ("executor" if intent.kind == "task" else previous_mode)
-        if re.search(r"\b(?:pesquis\w*|noticias?|previsao|meteorolog\w*|cotacao|clima)\b", words):
-            mode = "pesquisador"
-        elif re.search(r"\b(?:pei|paee|pdi)\b", words):
-            mode = "documentos"
+        mode = resolve_turn_mode(plan, work_mode=True)
         if intent.kind == "task" and not intent.explicit_task:
             clean = "TAREFA: " + clean
         return clean, get_mode(mode).id
-    return clean, get_mode(previous_mode).id
+    return clean, "assistente"
 
 
 class WhatsAppService:
@@ -115,6 +133,13 @@ class WhatsAppService:
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(inbox)")}
         if "queued_ack" not in columns:
             self.db.execute("ALTER TABLE inbox ADD COLUMN queued_ack INTEGER NOT NULL DEFAULT 0")
+        confirmation_columns = {
+            row[1] for row in self.db.execute("PRAGMA table_info(confirmations)")
+        }
+        if "authorization" not in confirmation_columns:
+            self.db.execute(
+                "ALTER TABLE confirmations ADD COLUMN authorization TEXT NOT NULL DEFAULT ''"
+            )
         # A crashed in-flight stock operation cannot safely be replayed automatically.
         self.db.execute(
             "UPDATE inbox SET state='interrupted' WHERE state IN ('running','dispatching')"
@@ -134,6 +159,7 @@ class WhatsAppService:
                 ).fetchone()[0],
                 "active_job_id": self._active["job_id"] if self._active else "",
                 "conversation_id": self._conversation_id,
+                "explicit_module_access": access_policy_enabled(self.settings),
                 "self_chat_url": self._self_chat_url() if self._state == "connected" else "",
                 "welcome_sent": self._state == "connected"
                 and self.config.get("welcome_jid") == self._phone_jid(),
@@ -333,6 +359,7 @@ class WhatsAppService:
                 self._qr = ""
                 self._error = "Conexão encerrada. Clique em Conectar para tentar novamente."
 
+    @_as_owner
     def receive(self, event: dict):
         kind = event.get("type")
         with self._lock:
@@ -403,11 +430,42 @@ class WhatsAppService:
         for chunk in whatsapp_chunks(text):
             self._rpc("send", jid=jid, text="Celsius\n" + chunk)
 
+    def _owner(self):
+        owner = self.users.get_user(self.config.get("owner_id", ""))
+        return owner if owner and owner.is_active and owner.role != UserRole.VIEWER else None
+
+    def _delivery_allowed(self, authorization) -> bool:
+        if authorization is None:
+            return not access_policy_enabled(self.settings)
+        owner = self._owner()
+        if not owner or not isinstance(authorization, dict) or authorization.get("version") != 1:
+            return False
+        scope = authorization.get("scope", "")
+        modules = authorization.get("modules")
+        if (
+            authorization.get("owner_id") != owner.id
+            or not isinstance(scope, str)
+            or not re.fullmatch(re.escape(owner.id) + r":[a-f0-9]{12}", scope)
+            or not isinstance(modules, list)
+            or any(not isinstance(module, str) for module in modules)
+        ):
+            return False
+        return set(modules) <= permitted_modules(self.settings)
+
+    @_as_owner
     def _deliver_results(self):
         for item in self.outbox.pending(self._self_ids):
-            if self._state != "connected":
+            if self._state != "connected" or self._owner() is None:
                 return
             payload = json.loads(item["payload"])
+            authorization = payload.pop("authorization", None)
+            if not self._delivery_allowed(authorization):
+                self.outbox.mark(item["id"], "failed", "Autorização da entrega indisponível.")
+                self._error = (
+                    "Um resultado não pôde ser enviado: confira as permissões e solicite "
+                    "um novo pedido com acesso explícito."
+                )
+                continue
             self.outbox.mark(item["id"], "sending")
             try:
                 if item["kind"] == "document":
@@ -447,19 +505,52 @@ class WhatsAppService:
             )
             self.db.commit()
 
+    @_as_owner
     def _control(self, row):
         message_id, jid, raw = row
-        if jid not in self._self_ids:
+        owner = self._owner()
+        if jid not in self._self_ids or owner is None:
             self._set_state(message_id, "interrupted")
             return True
         text = command_text(raw)
-        from core.message_intent import normalize_text
+        from core.message_intent import normalize_text, strip_task_prefix
+        from core.module_access_context import bind_module_access, preflight_access
+
+        access = preflight_access(
+            text,
+            settings=self.settings,
+            scope=f"{owner.id}:{self._conversation_id or 'whatsapp'}",
+        )
+        if access is not None:
+            text = access.request.command
+            if access.denial:
+                return False
+        text = strip_task_prefix(text)
 
         normalized = normalize_text(text)
         if normalized in {"ajuda", "help"}:
+            help_text = (
+                "Escreva aqui seus pedidos. Exemplos: gere um relatório de estoque; dê entrada "
+                "de 10 peças; mande mensagem para João: texto."
+            )
+            if access_policy_enabled(self.settings):
+                from core.module_access import MODULE_ACCESS_NAMES
+                from core.module_access_context import module_access_choices
+
+                choices = module_access_choices(self.settings)
+                names = ", ".join(MODULE_ACCESS_NAMES[item["id"]] for item in choices)
+                help_text = (
+                    "Converse normalmente ou libere os dados na mesma mensagem do pedido. "
+                    "A liberação vale somente para aquele pedido.\n"
+                    f"Fontes disponíveis: {names or 'nenhuma fonte privada habilitada'}.\n"
+                    "Exemplo, com ESTOQUE habilitado: acesse ESTOQUE e gere um relatório.\n"
+                    "Para enviar a um contato, libere CANAIS E NOTIFICAÇÕES e informe o texto. "
+                    "Exemplo: acesse CANAIS E NOTIFICAÇÕES e mande mensagem para João: olá."
+                )
             self._reply(
                 jid,
-                "Escreva aqui seus pedidos. Exemplos: gere um relatório de estoque; dê entrada de 10 peças; mande mensagem para João: texto.\nUse STATUS, CANCELAR, NOVA CONVERSA ou REENVIAR RESULTADO. Envios a contatos pedem confirmação antes de enviar.",
+                help_text + "\nUse STATUS, CANCELAR, NOVA CONVERSA ou REENVIAR RESULTADO. "
+                "Envios a contatos pedem confirmação antes de enviar.",
             )
         elif normalized == "status":
             with self._lock:
@@ -468,9 +559,9 @@ class WhatsAppService:
                 ).fetchone()[0]
             if self._active:
                 job = self.coordinator.get_job(self._active["job_id"])
-                status = (
-                    job.get("status_message") or "Estou trabalhando no seu pedido no computador."
-                )
+                status = "Estou trabalhando no seu pedido no computador."
+                if not access_policy_enabled(self.settings):
+                    status = job.get("status_message") or status
             elif pending:
                 status = f"Há {pending} pedido(s) na fila, aguardando o computador terminar a tarefa atual."
             else:
@@ -509,18 +600,30 @@ class WhatsAppService:
                 )
         elif re.fullmatch(r"confirmar\s+[a-f0-9]{8}", text, re.I):
             code = text.split()[-1].lower()
+            confirmation_error = ""
             with self._lock:
                 pending = self.db.execute(
-                    "SELECT recipient,body FROM confirmations WHERE code=? AND jid=? AND state='pending' AND expires>?",
+                    "SELECT recipient,body,authorization FROM confirmations WHERE code=? AND jid=? AND state='pending' AND expires>?",
                     (code, jid, time.time()),
                 ).fetchone()
+                if pending:
+                    try:
+                        self._validate_contact_confirmation(pending, access)
+                    except (PermissionError, ValueError, TypeError):
+                        confirmation_error = (
+                            "Sem permissão para confirmar este envio. A autorização mudou "
+                            "ou não corresponde à conversa. Solicite um novo envio com acesso explícito."
+                        )
+                        pending = None
                 if pending:
                     self.db.execute(
                         "UPDATE confirmations SET state='sending' WHERE code=?", (code,)
                     )
                     self.db.commit()
             if not pending:
-                self._reply(jid, "Confirmação inválida, já usada ou expirada.")
+                self._reply(
+                    jid, confirmation_error or "Confirmação inválida, já usada ou expirada."
+                )
             else:
                 try:
                     self._rpc("send", jid=pending[0], text=pending[1])
@@ -547,6 +650,17 @@ class WhatsAppService:
                     return True
                 return False
             contact, body = contact_message
+            from core.module_access_checkpoint import capture_access, digest_proposal
+            from core.module_tool_access import require_sources
+
+            try:
+                with bind_module_access(access):
+                    require_sources("notifications")
+                    authorization = capture_access(mode="executor", paths=())
+            except PermissionError as exc:
+                self._reply(jid, str(exc))
+                self._set_state(message_id, "completed")
+                return True
             matches = self._rpc("resolve", contact=contact).get("matches", [])
             if len(matches) != 1:
                 self._reply(
@@ -555,10 +669,21 @@ class WhatsAppService:
                 )
             else:
                 code = secrets.token_hex(4)
+                record = ""
+                if authorization is not None:
+                    arguments = {"jid": matches[0]["jid"], "text": body}
+                    record = json.dumps(
+                        {
+                            "access": authorization,
+                            "digest": digest_proposal("whatsapp_send", arguments, authorization),
+                        },
+                        ensure_ascii=False,
+                    )
                 with self._lock:
                     self.db.execute(
-                        "INSERT INTO confirmations VALUES(?,?,?,?,?,'pending')",
-                        (code, jid, matches[0]["jid"], body, time.time() + 600),
+                        "INSERT INTO confirmations(code,jid,recipient,body,expires,state,authorization) "
+                        "VALUES(?,?,?,?,?,'pending',?)",
+                        (code, jid, matches[0]["jid"], body, time.time() + 600, record),
                     )
                     self.db.commit()
                 self._reply(
@@ -567,6 +692,29 @@ class WhatsAppService:
                 )
         self._set_state(message_id, "completed")
         return True
+
+    def _validate_contact_confirmation(self, pending, access):
+        if not access_policy_enabled(self.settings) and not pending[2]:
+            return
+        from core.module_access_checkpoint import digest_proposal, restore_access
+        from core.module_access_context import bind_module_access
+        from core.module_tool_access import require_sources
+
+        record = json.loads(pending[2])
+        if not isinstance(record, dict):
+            raise PermissionError("Confirmação inválida. Solicite um novo envio.")
+        authorization = record.get("access")
+        arguments = {"jid": pending[0], "text": pending[1]}
+        if (
+            not isinstance(authorization, dict)
+            or authorization.get("mode") != "executor"
+            or record.get("digest") != digest_proposal("whatsapp_send", arguments, authorization)
+        ):
+            raise PermissionError("Confirmação alterada. Solicite um novo envio.")
+        with bind_module_access(access):
+            restored = restore_access(authorization, settings=self.settings)
+            with bind_module_access(restored):
+                require_sources("notifications")
 
     def _work(self):
         while not self._stop.is_set():
@@ -599,25 +747,17 @@ class WhatsAppService:
                 )
                 self._stop.wait(1)
 
+    @_as_owner
     def _tick(self):
-        owner = self.users.get_user(self.config.get("owner_id", ""))
-        if not owner or not owner.is_active or owner.role == UserRole.VIEWER:
+        owner = self._owner()
+        if self._state != "connected" or owner is None:
             return
         self._deliver_results()
         if self._active:
             job = self.coordinator.get_job(self._active["job_id"])
             if job["status"] not in {"completed", "failed", "cancelled"}:
                 return
-            active = self._active
-            # Persist delivery before releasing execution. A transport failure
-            # must never re-run the task or lose its already produced files.
-            if active["jid"] in self._self_ids:
-                self.outbox.enqueue(active["id"], active["jid"], job)
-            self._set_state(active["id"], job["status"], job["id"])
-            self._active = None
-            if active["jid"] not in self._self_ids:
-                return
-            self._deliver_results()
+            self._complete_active(job)
         with self._lock:
             row = self.db.execute(
                 "SELECT id,jid,text FROM inbox WHERE state='queued' ORDER BY created LIMIT 1"
@@ -635,6 +775,7 @@ class WhatsAppService:
                 conversation_id=self._conversation_id,
                 agent_mode=mode,
                 source="whatsapp",
+                access_identity=owner.id,
             )
         except ChatBusyError:
             self._set_state(message_id, "queued")
@@ -653,7 +794,13 @@ class WhatsAppService:
             self._set_state(message_id, "queued")
             self._conversation_id = ""
             return
-        self._active = {"id": message_id, "jid": jid, "job_id": job["id"]}
+        self._active = {
+            "id": message_id,
+            "jid": jid,
+            "job_id": job["id"],
+            "owner_id": owner.id,
+            "restricted": access_policy_enabled(self.settings),
+        }
         self._conversation_id = job["conversation_id"]
         self.config["conversation_id"] = self._conversation_id
         if get_mode(mode).can_plan:
@@ -661,9 +808,29 @@ class WhatsAppService:
             self.config["agent_mode"] = mode
         self._save_config()
         self._set_state(message_id, "running", job["id"])
+        if job["status"] in {"completed", "failed", "cancelled"}:
+            self._complete_active(job)
+            return
         self._reply(
             jid,
             "Pedido recebido. Estou trabalhando no computador; enviarei o resultado por aqui."
             if re.match(r"^TAREFA\s*:", text, re.I)
             else "Mensagem recebida. Estou preparando a resposta no computador.",
         )
+
+    def _complete_active(self, job):
+        active = self._active
+        authorization = None
+        if active.get("restricted"):
+            authorization = {
+                "version": 1,
+                "owner_id": active["owner_id"],
+                "scope": f"{active['owner_id']}:{job['conversation_id']}",
+                "modules": job.get("access_modules", []),
+            }
+        # Delivery is durable and independent of execution; never replay an effect to resend it.
+        if active["jid"] in self._self_ids:
+            self.outbox.enqueue(active["id"], active["jid"], job, authorization=authorization)
+        self._set_state(active["id"], job["status"], job["id"])
+        self._active = None
+        self._deliver_results()

@@ -15,7 +15,7 @@ from core.proactive_notifications import (
     ProactiveNotificationService,
 )
 from core.users import User
-from core.web_api.auth_users import get_current_user
+from core.web_api.auth_users import get_current_user, require_admin
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -167,7 +167,7 @@ async def list_rules(
 
 @router.post("/rules", response_model=RuleResponse, status_code=201)
 async def create_rule(
-    request: Request, body: RuleRequest, user: User = Depends(get_current_user)
+    request: Request, body: RuleRequest, user: User = Depends(require_admin)
 ) -> RuleResponse:
     service = cast(ProactiveNotificationService, request.app.state.notification_service)
     try:
@@ -192,7 +192,7 @@ async def create_rule(
 
 @router.delete("/rules/{rule_id}")
 async def delete_rule(
-    request: Request, rule_id: str, user: User = Depends(get_current_user)
+    request: Request, rule_id: str, user: User = Depends(require_admin)
 ) -> dict[str, bool]:
     service = cast(ProactiveNotificationService, request.app.state.notification_service)
     ok = service.delete_rule(rule_id)

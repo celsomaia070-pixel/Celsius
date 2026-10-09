@@ -32,11 +32,22 @@ class BusinessOperationsService:
         event_hub=None,
     ):
         use_global_services = settings is None
+        self._use_global_services = use_global_services
         self.settings = settings or get_settings()
-        if inventory_service is not None:
-            self.inventory_service = inventory_service
-        elif use_global_services:
-            self.inventory_service = get_inventory_service()
+        self._inventory_service = inventory_service
+        self.record_service = record_service or (
+            get_business_record_service()
+            if use_global_services
+            else BusinessRecordService(settings=self.settings)
+        )
+        self.event_hub = event_hub
+
+    @property
+    def inventory_service(self):
+        if self._inventory_service is not None:
+            return self._inventory_service
+        if self._use_global_services:
+            self._inventory_service = get_inventory_service()
         else:
             explicit_fields: set[str] = getattr(self.settings, "model_fields_set", set())
             inventory_file = (
@@ -44,17 +55,12 @@ class BusinessOperationsService:
                 if "inventory_file" in explicit_fields
                 else self.settings.base_dir / "inventory.json"
             )
-            self.inventory_service = InventoryService(
+            self._inventory_service = InventoryService(
                 settings=self.settings,
                 data_file=inventory_file,
             )
-        self.record_service = record_service or (
-            get_business_record_service()
-            if use_global_services
-            else BusinessRecordService(settings=self.settings)
-        )
-        self.event_hub = event_hub
-        self.inventory_service.add_listener(self._inventory_changed)
+        self._inventory_service.add_listener(self._inventory_changed)
+        return self._inventory_service
 
     def list_inventory(self, search: str = "") -> list[dict[str, Any]]:
         items = (

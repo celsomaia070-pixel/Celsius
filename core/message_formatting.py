@@ -1,4 +1,4 @@
-"""Readable WhatsApp text from chat markdown, without wide pipe tables."""
+"""Texto legível de WhatsApp a partir de markdown do chat, sem tabelas largas."""
 
 import re
 

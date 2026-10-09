@@ -1,4 +1,4 @@
-"""Tests for best-effort protection of local private files."""
+"""Testes da proteção simples de arquivos locais privados."""
 
 from __future__ import annotations
 
@@ -63,8 +63,8 @@ def test_restrict_private_directory_uses_inheritable_windows_acl(tmp_path, monke
 
 
 def test_restrict_private_directory_does_not_recurse_into_children(tmp_path, monkeypatch):
-    # "/T" applies "/inheritance:r" to child files while "(OI)(CI)F" is only valid on
-    # directories, so icacls leaves those files with no ACE and nothing can read them.
+    # "/T" aplica "/inheritance:r" aos arquivos filhos, enquanto "(OI)(CI)F" só vale
+    # para pastas, então o icacls deixa esses arquivos sem ACE e ninguém consegue lê-los.
     path = tmp_path / "data"
     monkeypatch.setattr(file_security.os, "name", "nt")
     calls = []

@@ -6,7 +6,7 @@ logger = logging.getLogger(__name__)
 
 
 def _find_dejavu_font() -> str | None:
-    """Find DejaVuSans.ttf on common system paths for Unicode PDF support."""
+    """Procura o DejaVuSans.ttf nos caminhos comuns para PDFs com Unicode."""
     candidates = [
         r"C:\Windows\Fonts\DejaVuSans.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",

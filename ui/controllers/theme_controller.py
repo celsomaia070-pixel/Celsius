@@ -10,7 +10,7 @@ from ui.theme import ThemeMode, get_stylesheet, scheme_from_name
 class ThemeController(QObject):
     """Controller para gerenciamento de temas."""
 
-    theme_changed = Signal(str)  # ThemeMode value
+    theme_changed = Signal(str)  # valor do ThemeMode
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -53,7 +53,7 @@ class ThemeController(QObject):
         if hasattr(window, "palette_manager"):
             window.palette_manager.set_scheme(scheme)
 
-        # Update theme button icon
+        # Atualiza o ícone do botão de tema
         if hasattr(window, "theme_btn"):
             is_dark = self._mode == ThemeMode.DARK
             from ui.icons import icon

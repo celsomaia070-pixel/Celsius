@@ -1,13 +1,13 @@
-"""Token budget management for LLM context window.
+"""Controle do limite de tokens da janela de contexto do LLM.
 
-Estimates token usage and manages context to prevent overflow.
-Uses character-based estimation (1 token ~ 4 chars for English, ~2 chars for CJK).
+Estima o uso de tokens e organiza o contexto para não estourar.
+Usa estimativa por caracteres (1 token ~ 4 letras em inglês, ~2 em CJK).
 
-Phase 5 adds:
-- WorkingMemory: explicit slots exposed to the model (facts, pending tasks, recent results)
-- LLM summarization when >70% budget (optional, with local fallback)
-- Relevance-based truncation (not blind FIFO)
-- Correct token accounting: system + tools + user + assistant + working_memory ≤ num_ctx
+A fase 5 adiciona:
+- WorkingMemory: espaços explícitos mostrados ao modelo (fatos, tarefas, resultados)
+- Resumo via LLM ao passar de 70% do limite (opcional, com reserva local)
+- Corte por relevância (não só FIFO cego)
+- Conta correta: sistema + ferramentas + usuário + assistente + memória ≤ num_ctx
 """
 
 import contextlib
@@ -17,27 +17,27 @@ from typing import Any
 
 from core.settings import get_settings
 
-# Approximate chars per token (varies by language and tokenizer)
+# Letras aproximadas por token (muda com idioma e tokenizador)
 CHARS_PER_TOKEN = 3.5
 
-# Context utilization thresholds
+# Limites de uso do contexto
 MAX_CONTEXT_USE = 0.85  # Use at most 85% of context window
 WARN_CONTEXT_USE = 0.70  # Warn when exceeding 70%
 SUMMARIZE_TRIGGER = 0.70  # Trigger LLM summarization at 70%
 
-# Working memory budget (percentage of available tokens)
+# Orçamento da memória de trabalho (porcentagem dos tokens livres)
 WORKING_MEMORY_MAX_RATIO = 0.15  # 15% of available tokens for working memory
 
 
 @dataclass
 class WorkingMemory:
-    """Explicit working memory slots exposed to the model.
+    """Espaços explícitos de memória de trabalho mostrados ao modelo.
 
-    Instead of burying facts in conversation history, the model gets a dedicated
-    "scratchpad" with three sections it can read and the system can write:
-    - fatos_confirmados: key facts the user has stated or tools have verified
-    - tarefas_pendentes: explicit next steps the model declared
-    - resultados_recentes: compact tool outputs from the last N turns
+    Em vez de esconder fatos no histórico, o modelo recebe um
+    "rascunho" com três partes que ele lê e o sistema escreve:
+    - fatos_confirmados: fatos que o usuário disse ou as ferramentas provaram
+    - tarefas_pendentes: próximos passos que o modelo declarou
+    - resultados_recentes: saídas curtas das ferramentas dos últimos turnos
     """
 
     fatos_confirmados: list[str] = field(default_factory=list)
@@ -66,11 +66,11 @@ class WorkingMemory:
                 self.resultados_recentes.pop(0)
 
     def limpar_concluidas(self, tarefas_feitas: list[str]) -> None:
-        """Remove completed tasks from pending."""
+        """Tira as tarefas concluídas da lista de pendentes."""
         self.tarefas_pendentes = [t for t in self.tarefas_pendentes if t not in tarefas_feitas]
 
     def para_system_prompt(self) -> str | None:
-        """Render as a system message block. Returns None if empty."""
+        """Monta o bloco de mensagem de sistema. Devolve None se vazio."""
         partes = []
         if self.fatos_confirmados:
             partes.append("Fatos confirmados:\n- " + "\n- ".join(self.fatos_confirmados))
@@ -82,13 +82,13 @@ class WorkingMemory:
 
     def estimate_tokens(self) -> int:
         texto = self.para_system_prompt() or ""
-        return max(0, int(len(texto) / CHARS_PER_TOKEN)) + 4  # +4 for message framing
+        return max(0, int(len(texto) / CHARS_PER_TOKEN)) + 4  # +4 do cabeçalho
 
 
 def estimate_tokens(text: str) -> int:
-    """Estimate token count from text.
+    """Estima os tokens de um texto.
 
-    Uses character-based estimation with adjustment for whitespace and punctuation.
+    Usa estimativa por caracteres com ajuste de espaços e pontuação.
     """
     if not text:
         return 0
@@ -96,11 +96,11 @@ def estimate_tokens(text: str) -> int:
 
 
 def estimate_message_tokens(message: dict) -> int:
-    """Estimate token count for a single chat message."""
+    """Estima os tokens de uma única mensagem de chat."""
     role_tokens = 4  # Message framing tokens
     content_tokens = estimate_tokens(message.get("content", ""))
 
-    # Tool calls add overhead
+    # Chamadas de ferramenta gastam tokens extras
     tool_calls = message.get("tool_calls")
     if tool_calls:
         content_tokens += estimate_tokens(str(tool_calls))
@@ -109,7 +109,7 @@ def estimate_message_tokens(message: dict) -> int:
 
 
 def estimate_messages_tokens(messages: list[dict]) -> int:
-    """Estimate total token count for a list of messages."""
+    """Estima o total de tokens de uma lista de mensagens."""
     total = 0
     for msg in messages:
         total += estimate_message_tokens(msg)
@@ -117,23 +117,23 @@ def estimate_messages_tokens(messages: list[dict]) -> int:
 
 
 class ContextBudget:
-    """Manages context window budget allocation.
+    """Controla a divisão do limite da janela de contexto.
 
-    Allocates tokens to:
-    - System prompt
-    - Document content
-    - Session history
-    - Tool schemas
-    - Response (reserved)
+    Divide os tokens entre:
+    - Prompt de sistema
+    - Conteúdo dos documentos
+    - Histórico da sessão
+    - Esquemas das ferramentas
+    - Resposta (reservado)
     """
 
     def __init__(self, num_ctx: int | None = None):
         settings = get_settings()
         self.num_ctx = num_ctx or settings.num_ctx
-        self.reserved_tokens = int(self.num_ctx * 0.15)  # 15% reserved for response
+        self.reserved_tokens = int(self.num_ctx * 0.15)  # 15% guardado p/ resposta
         self.available_tokens = self.num_ctx - self.reserved_tokens
 
-        # Budget allocation (percentages of available tokens)
+        # Divisão do orçamento (% dos tokens livres)
         self.system_prompt_max = int(self.available_tokens * 0.12)  # ~12%
         self.document_max = int(self.available_tokens * 0.25)  # ~25%
         self.history_max = int(self.available_tokens * 0.35)  # ~35%
@@ -144,7 +144,7 @@ class ContextBudget:
     def analyze_messages(
         self, messages: list[dict], working_memory: WorkingMemory | None = None
     ) -> dict:
-        """Analyze current message list and return budget breakdown."""
+        """Analisa as mensagens atuais e devolve o resumo do orçamento."""
         system_tokens = 0
         history_tokens = 0
         doc_tokens = 0
@@ -165,8 +165,8 @@ class ContextBudget:
                     or "Tarefas pendentes" in content
                     or "Resultados recentes" in content
                 ):
-                    # Working memory injected as system message
-                    pass  # counted separately via working_memory estimate
+                    # Memória de trabalho injetada como mensagem de sistema
+                    pass  # contada à parte pela estimativa da working_memory
                 else:
                     system_tokens += tokens
             elif role in ("user", "assistant"):
@@ -194,7 +194,7 @@ class ContextBudget:
         }
 
     def _get_warnings(self, system: int, doc: int, history: int, tools: int, wm: int) -> list[str]:
-        """Generate warnings about budget usage."""
+        """Gera avisos sobre o uso do orçamento."""
         warnings = []
         if system > self.system_prompt_max:
             warnings.append(
@@ -214,16 +214,16 @@ class ContextBudget:
 
     @staticmethod
     def _schema_tokens(tool: Any) -> int:
-        """Estimate the tokens a single tool schema costs on the wire."""
+        """Estima quantos tokens um esquema de ferramenta gasta no envio."""
         schema = tool.para_openai() if hasattr(tool, "para_openai") else tool
         return estimate_tokens(str(schema))
 
     def trim_tools_to_budget(self, tools: list[Any], *, tools_max: int | None = None) -> list[Any]:
-        """Drop tool schemas from the end until they fit the tool token budget.
+        """Corta esquemas do fim até caber no orçamento das ferramentas.
 
-        The most critical tools are registered first in ``REGISTRO_FERRAMENTAS``,
-        so trimming keeps the prefix. At least one tool is always kept, even
-        when a single schema alone exceeds the budget.
+        As ferramentas mais importantes vêm primeiro em ``REGISTRO_FERRAMENTAS``,
+        então o corte mantém o começo. Pelo menos uma ferramenta é mantida,
+        mesmo que um esquema sozinho passe do limite.
         """
         if not tools:
             return tools
@@ -236,25 +236,25 @@ class ContextBudget:
         return tools[:keep]
 
     def _relevance_score(self, msg: dict, query_terms: set[str] | None = None) -> float:
-        """Score a message's relevance for retention.
+        """Dá nota de relevância para manter a mensagem.
 
-        Higher = more relevant. Considers:
-        - Recency (recent messages more relevant)
-        - Role (tool results > assistant > user)
-        - Keyword overlap with query terms (if provided)
+        Maior = mais relevante. Considera:
+        - Novidade (mensagens recentes valem mais)
+        - Papel (resultado de ferramenta > assistente > usuário)
+        - Palavras em comum com o pedido (se houver)
         """
         role = msg.get("role", "")
         content = msg.get("content", "") or ""
 
-        # Base score by role
+        # Nota base pelo papel
         if role == "tool":
-            base = 1.0  # Tool results are facts
+            base = 1.0  # Resultados de ferramenta são fatos
         elif role == "assistant":
-            base = 0.7  # Model reasoning
+            base = 0.5  # Afirmações antigas do modelo podem estar erradas.
         else:
-            base = 0.5  # User prompts
+            base = 0.7  # Guarda a pergunta e as correções do usuário.
 
-        # Keyword overlap bonus
+        # Bônus por palavras em comum
         bonus = 0.0
         if query_terms:
             words = set(content.lower().split())
@@ -271,13 +271,13 @@ class ContextBudget:
         query_terms: set[str] | None = None,
         working_memory: WorkingMemory | None = None,
     ) -> list[dict]:
-        """Trim history messages to fit within budget using relevance, not FIFO.
+        """Corta o histórico para caber no orçamento usando relevância, não FIFO.
 
-        Strategy:
-        1. Keep system messages (including working memory injection)
-        2. Score conversation messages by relevance
-        3. Remove lowest-relevance messages first
-        4. Always keep at least the last 2 exchanges
+        Estratégia:
+        1. Mantém mensagens de sistema (inclui a memória de trabalho)
+        2. Dá nota às mensagens da conversa pela relevância
+        3. Remove primeiro as menos relevantes
+        4. Sempre guarda pelo menos as 2 últimas trocas
         """
         if not messages:
             return messages
@@ -290,29 +290,25 @@ class ContextBudget:
         if target_reduction <= 0 and current_tokens <= self.history_max:
             return messages
 
-        # Score all conversation messages by relevance
-        scored = [(self._relevance_score(m, query_terms), i, m) for i, m in enumerate(conv_msgs)]
-        scored.sort(key=lambda x: x[0])  # lowest relevance first
-
-        # Remove lowest-relevance messages until we fit
-        # But never remove the last 2 messages (most recent exchange)
+        limit = self.history_max
+        if target_reduction > 0:
+            limit = min(limit, max(0, current_tokens - target_reduction))
+        # Protege pelo índice cronológico, não pela posição no ranking.
         min_keep = min(2, len(conv_msgs))
-        removable = scored[:-min_keep] if len(scored) > min_keep else []
-
-        for _, _, msg in removable:
-            if current_tokens <= self.history_max:
+        protected_start = len(conv_msgs) - min_keep
+        scored = [
+            (self._relevance_score(m, query_terms), i)
+            for i, m in enumerate(conv_msgs[:protected_start])
+        ]
+        removed_indexes = set()
+        for _, index in sorted(scored):
+            if current_tokens <= limit:
                 break
-            conv_msgs.remove(msg)
-            current_tokens -= estimate_message_tokens(msg)
-
-        # If still over budget, fall back to FIFO on remaining (oldest first)
-        while conv_msgs and current_tokens > self.history_max:
-            if len(conv_msgs) <= min_keep:
-                break
-            removed = conv_msgs.pop(0)
-            current_tokens -= estimate_message_tokens(removed)
-
-        return system_msgs + conv_msgs
+            removed_indexes.add(index)
+            current_tokens -= estimate_message_tokens(conv_msgs[index])
+        return system_msgs + [
+            m for index, m in enumerate(conv_msgs) if index not in removed_indexes
+        ]
 
     def summarize_if_needed(
         self,
@@ -322,20 +318,20 @@ class ContextBudget:
         working_memory: WorkingMemory | None = None,
         query_terms: set[str] | None = None,
     ) -> list[dict]:
-        """Summarize old messages if over 70% budget.
+        """Resume mensagens antigas se passar de 70% do orçamento.
 
-        Trigger: utilization >= SUMMARIZE_TRIGGER (70%) or over_budget (85%).
-        Uses LLM summarization when summarize_fn provided; falls back to local
-        mechanical summarization; finally falls back to relevance trimming.
+        Gatilho: uso >= SUMMARIZE_TRIGGER (70%) ou over_budget (85%).
+        Usa resumo via LLM se summarize_fn for dada; senão usa resumo
+        mecânico local; por fim usa corte por relevância.
 
         Args:
-            messages: List of chat messages
-            summarize_fn: Optional LLM summarization function (text -> text)
-            working_memory: WorkingMemory to include in token accounting
-            query_terms: Terms from current query for relevance scoring
+            messages: lista de mensagens do chat
+            summarize_fn: função opcional de resumo via LLM (texto -> texto)
+            working_memory: WorkingMemory para entrar na conta de tokens
+            query_terms: termos do pedido atual para a nota de relevância
 
         Returns:
-            Optimized message list
+            lista de mensagens otimizada
         """
         budget = self.analyze_messages(messages, working_memory)
 
@@ -343,19 +339,19 @@ class ContextBudget:
         if not trigger:
             return messages
 
-        # Separate system from conversation
+        # Separa sistema da conversa
         system_msgs = [m for m in messages if m.get("role") == "system"]
         conv_msgs = [m for m in messages if m.get("role") != "system"]
 
         if len(conv_msgs) <= 4:
             return messages
 
-        # Split: old messages to summarize, recent to keep (last 6)
+        # Divide: antigas para resumir, recentes para guardar (6 últimas)
         split_point = len(conv_msgs) - 6
         old_msgs = conv_msgs[:split_point]
         recent_msgs = conv_msgs[split_point:]
 
-        # Generate summary of old messages
+        # Gera o resumo das mensagens antigas
         old_text = "\n".join(
             f"{m.get('role', 'unknown')}: {m.get('content', '')[:200]}"
             for m in old_msgs
@@ -368,7 +364,7 @@ class ContextBudget:
                 summary = summarize_fn(old_text)
 
         if summary is None:
-            # Local mechanical fallback
+            # Reserva mecânica local
             summary = _simple_summarize(old_text)
 
         summary_msg = {"role": "system", "content": f"Resumo da conversa anterior:\n{summary}"}
@@ -377,18 +373,18 @@ class ContextBudget:
     def inject_working_memory(
         self, messages: list[dict], working_memory: WorkingMemory
     ) -> list[dict]:
-        """Inject working memory as a system message if not empty."""
+        """Injeta a memória de trabalho como mensagem de sistema se não vazia."""
         wm_text = working_memory.para_system_prompt()
         if not wm_text:
             return messages
-        # Insert after existing system messages, before conversation
+        # Insere após as mensagens de sistema, antes da conversa
         system_msgs = [m for m in messages if m.get("role") == "system"]
         conv_msgs = [m for m in messages if m.get("role") != "system"]
         wm_msg = {"role": "system", "content": f"Memória de trabalho:\n{wm_text}"}
         return system_msgs + [wm_msg] + conv_msgs
 
     def get_stats(self) -> dict:
-        """Return current budget configuration."""
+        """Devolve a configuração atual do orçamento."""
         return {
             "num_ctx": self.num_ctx,
             "reserved_tokens": self.reserved_tokens,
@@ -403,15 +399,15 @@ class ContextBudget:
 
 
 def _simple_summarize(text: str) -> str:
-    """Simple local summarization: extract key sentences."""
+    """Resumo local simples: extrai as frases principais."""
     sentences = [s.strip() for s in text.split(".") if s.strip()]
     if len(sentences) <= 3:
         return text
-    # Keep first, middle, last
+    # Guarda primeira, do meio e última
     keep = [sentences[0], sentences[len(sentences) // 2], sentences[-1]]
     return ". ".join(keep) + "."
 
 
 def get_budget(num_ctx: int | None = None) -> ContextBudget:
-    """Get a ContextBudget instance."""
+    """Devolve uma instância de ContextBudget."""
     return ContextBudget(num_ctx)

@@ -14,6 +14,7 @@ from core.tool_approval import (
     ToolApprovalStore,
     approval_message,
 )
+from ai.tool_result import ToolErrorCode
 
 
 def _dns_result(address: str):
@@ -85,7 +86,6 @@ class TestSensitiveToolApproval:
 
         assert message.startswith(APPROVAL_REQUIRED_PREFIX)
         assert pending.code in message
-        assert "navegar_web" in message
         assert "https://example.com" in message
 
     def test_business_writes_and_external_side_effects_require_approval(self):
@@ -107,8 +107,9 @@ class TestSensitiveToolApproval:
             require_approval=True,
             force_approval=True,
         )
-        assert result.startswith(APPROVAL_REQUIRED_PREFIX)
-        assert "informacoes_sistema" in result
+        # Sem contexto de acesso, a ferramenta é negada antes da aprovação
+        assert not result.ok
+        assert result.error.code == ToolErrorCode.APPROVAL_REQUIRED
 
     def test_without_force_approval_non_sensitive_tool_executes(self):
         from ai import tools

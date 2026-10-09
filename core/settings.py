@@ -331,11 +331,16 @@ class ModelSettings(BaseSettings):
     auto_configured: bool = False
     model_client_choice: bool = False
     warm_up_on_load: bool = True
+    enabled_llm_model_ids: list[str] = Field(
+        default_factory=lambda: ["qwen3-8b-q4km"],
+        description="IDs dos modelos LLM instalados e ativos. A ordem determina a prioridade de seleção.",
+    )
 
     def to_storage(self) -> dict[str, object]:
         return {
             "llm_model": self.llm_model,
             "model_client_choice": self.model_client_choice,
+            "enabled_llm_model_ids": self.enabled_llm_model_ids,
         }
 
     def apply_storage(self, data: Mapping[str, object], *, preserve_explicit: bool = True) -> None:
@@ -348,6 +353,10 @@ class ModelSettings(BaseSettings):
             value = data.get("model_client_choice")
             if isinstance(value, bool):
                 self.model_client_choice = value
+        if "enabled_llm_model_ids" not in explicit or not preserve_explicit:
+            value = data.get("enabled_llm_model_ids")
+            if isinstance(value, list):
+                self.enabled_llm_model_ids = value
 
 
 class ResponseStyleSettings(BaseSettings):
@@ -528,6 +537,8 @@ class AgentModeSettings(BaseSettings):
 
     enabled: bool = True
     default_mode: str = "assistente"
+    # Keep rollout off until tool enforcement and task resumption are verified.
+    explicit_module_access: bool = False
     # Per-mode hard limits. A task may never exceed these, whatever the mode
     # declares, so a bad plan cannot loop forever. ``max_iterations`` is budgeted
     # apart from ``max_steps`` because a model turn and a tool call are different

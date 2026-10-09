@@ -1,9 +1,8 @@
-"""Enhanced model router with keyword-based classifier, scoring, and model cascade.
+"""Roteador de modelos com classificador por palavras, notas e cascata.
 
-Provides query complexity classification with confidence scores, supports
-model cascade (try fast model first, escalate on low quality), and logs
-all routing decisions for observability.  Backward-compatible with the
-existing ``get_multi_model_manager()`` API.
+Classifica a dificuldade da pergunta com notas de confiança, tenta o modelo
+rápido primeiro e registra as decisões para análise. Compatível com a API
+antiga ``get_multi_model_manager()``.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ class Complexity(str, Enum):
 
 @dataclass(frozen=True)
 class ModelProfile:
-    """Describes a model's capabilities for routing decisions."""
+    """Descreve o que um modelo sabe fazer para decidir o roteamento."""
 
     name: str
     max_context: int
@@ -51,7 +50,7 @@ class ModelProfile:
 
 @dataclass
 class RoutingDecision:
-    """Output of the router: which model to use, why, and with what confidence."""
+    """Saída do roteador: qual modelo usar, por quê e com que confiança."""
 
     model_id: str
     complexity: Complexity
@@ -217,14 +216,14 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
 
 
 def get_model_profile(model_id: str) -> ModelProfile | None:
-    """Return the profile for *model_id*, or ``None`` if unknown."""
+    """Retorna o perfil de *model_id*, ou ``None`` se desconhecido."""
     return MODEL_PROFILES.get(model_id)
 
 
 def model_runtime_defaults(model_id: str) -> tuple[int | None, int | None]:
-    """Return the per-model recommended ``(n_ctx, n_gpu_layers)``.
+    """Retorna o ``(n_ctx, n_gpu_layers)`` recomendado para o modelo.
 
-    Either value may be ``None``, meaning "use the caller-provided default".
+    Cada valor pode ser ``None``, ou seja: "usa o padrão de quem chamou".
     """
     profile = MODEL_PROFILES.get(model_id)
     if profile is None:
@@ -233,11 +232,11 @@ def model_runtime_defaults(model_id: str) -> tuple[int | None, int | None]:
 
 
 def model_start_kwargs(model_id: str) -> dict[str, Any]:
-    """Resolve the runtime kwargs for *model_id* (``n_ctx`` / ``n_gpu_layers``).
+    """Resolve os ajustes de execução de *model_id* (``n_ctx`` / ``n_gpu_layers``).
 
-    Per-model profile defaults win when defined; otherwise the global
-    ``settings.model`` values are used. Mirrors ``get_manager`` semantics so
-    startup and hot-swap agree on the model's context/layers.
+    O padrão do perfil vence quando existe; senão usam-se os valores globais
+    de ``settings.model``. Segue a lógica de ``get_manager`` para a
+    inicialização e a troca quente concordarem no contexto/camadas.
     """
     n_ctx, n_gpu_layers = model_runtime_defaults(model_id)
     start_kwargs: dict[str, Any] = {}
@@ -257,11 +256,11 @@ def model_start_kwargs(model_id: str) -> dict[str, Any]:
 
 
 def apply_model_tool_policy(tools: list[Any], model_id: str) -> list[Any]:
-    """Trim tool schemas to what *model_id* can handle reliably.
+    """Corta as ferramentas para o que *model_id* aguenta bem.
 
-    Uses the model profile to drop excluded tools and cap the total number
-    of schemas sent to the model (small/reasoning models degrade when forced
-    to choose among many tools). Unknown models are returned unchanged.
+    Usa o perfil para tirar ferramentas proibidas e limitar o total enviado
+    ao modelo (modelos pequenos pioram com opções demais). Modelos
+    desconhecidos voltam sem mudanças.
     """
     profile = MODEL_PROFILES.get(model_id)
     if profile is None:
@@ -279,7 +278,7 @@ def apply_model_tool_policy(tools: list[Any], model_id: str) -> list[Any]:
 
 @dataclass
 class _ScoringWeights:
-    """Tuneable weights for the scoring system."""
+    """Pesos ajustáveis do sistema de notas."""
 
     query_length_short: float = -0.3
     query_length_long: float = 0.4
@@ -298,11 +297,11 @@ def _compute_complexity_score(
     has_document: bool = False,
     weights: _ScoringWeights = _DEFAULT_WEIGHTS,
 ) -> tuple[float, list[str]]:
-    """Return (score, [reasons]) in range roughly [-1, 1].
+    """Retorna (nota, [motivos]) numa faixa perto de [-1, 1].
 
-    score < -0.2  → simple
-    -0.2 ≤ score ≤ 0.3 → medium
-    score > 0.3 → complex
+    nota < -0.2 → simples
+    -0.2 ≤ nota ≤ 0.3 → médio
+    nota > 0.3 → complexo
     """
     reasons: list[str] = []
     score = 0.0
@@ -344,7 +343,7 @@ def _compute_complexity_score(
 
 
 def _keyword_score(lower: str) -> tuple[float, list[str]]:
-    """Keyword-based scoring. Returns (score_increment, reasons)."""
+    """Nota por palavras-chave. Retorna (aumento da nota, motivos)."""
     score = 0.0
     reasons: list[str] = []
 
@@ -426,7 +425,7 @@ def _has_keyword(lower: str, keywords: list[tuple[str, str]]) -> bool:
 
 
 def _needs_vision_model(has_image: bool) -> bool:
-    """Use a vision model only when pixels will actually be sent to it."""
+    """Usa modelo com visão só quando pixels serão enviados a ele."""
     return has_image
 
 
@@ -477,13 +476,13 @@ def _warn_once_fast_model_missing(preferred: str, resolved: str) -> None:
 
 @dataclass
 class ModelRouter:
-    """Routes queries to appropriate model based on complexity.
+    """Direciona perguntas ao modelo certo conforme a dificuldade.
 
-    Features:
-    - Keyword-based classifier (enhanced from original)
-    - Numeric complexity score with confidence
-    - Model cascade support (try fast, escalate if quality low)
-    - Decision logging for observability
+    Recursos:
+    - Classificador por palavras-chave (melhorado)
+    - Nota numérica de dificuldade com confiança
+    - Suporte a cascata (tenta o rápido, sobe se a qualidade cai)
+    - Registro das decisões para análise
     """
 
     simple_threshold: float = -0.2
@@ -496,7 +495,7 @@ class ModelRouter:
         query: str,
         has_document: bool = False,
     ) -> Complexity:
-        """Return ``SIMPLE``, ``MEDIUM``, or ``COMPLEX``."""
+        """Retorna ``SIMPLES``, ``MEDIO`` ou ``COMPLEXO``."""
         decision = self.route(query, has_document)
         return decision.complexity
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release readiness checks that do not load an LLM."""
+"""Verificações de release que não carregam o LLM."""
 
 from __future__ import annotations
 

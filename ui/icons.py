@@ -4,6 +4,14 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 
 _S = {
+    "chevron-right": (
+        '<path d="m9 6 6 6-6 6" fill="none" stroke="{c}" stroke-width="1.8" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "chevron-down": (
+        '<path d="m6 9 6 6 6-6" fill="none" stroke="{c}" stroke-width="1.8" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
     "copy": (
         '<rect x="9" y="9" width="11" height="11" rx="1.5" fill="none" stroke="{c}" stroke-width="1.8"/>'
         '<path d="M5 15H3.5A1.5 1.5 0 0 1 2 13.5v-10A1.5 1.5 0 0 1 3.5 2h10A1.5 1.5 0 0 1 15 3.5V5" '

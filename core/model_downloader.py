@@ -1,4 +1,4 @@
-"""Downloads GGUF models from HuggingFace."""
+"""Baixa modelos GGUF do HuggingFace."""
 
 import hashlib
 import re
@@ -13,7 +13,7 @@ from core.settings import get_settings
 
 
 class ModelIntegrityError(RuntimeError):
-    """Raised when a model artifact does not match its trusted SHA-256."""
+    """Sinaliza quando o arquivo do modelo não confere com o SHA-256 oficial."""
 
 
 def _file_sha256(path: Path, chunk_size: int = 8 * 1024 * 1024) -> str:
@@ -25,7 +25,7 @@ def _file_sha256(path: Path, chunk_size: int = 8 * 1024 * 1024) -> str:
 
 
 def _resolve_revision(repo_id: str) -> str:
-    """Resolve the current repository state to an immutable commit SHA."""
+    """Descobre o estado atual do repositório como um código de commit fixo."""
     from huggingface_hub import model_info
 
     revision = str(model_info(repo_id, revision="main").sha or "").strip()
@@ -45,7 +45,7 @@ def _remote_sha256(repo_id: str, filename: str, *, revision: str = "main") -> st
 
 
 def verify_model_file(path: Path, expected_sha256: str) -> str:
-    """Return the calculated digest or raise when the artifact is corrupted."""
+    """Retorna o resumo calculado ou reclama se o arquivo está corrompido."""
     expected = expected_sha256.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise ModelIntegrityError(f"SHA-256 esperado invalido para {path.name}")
@@ -81,12 +81,12 @@ def _call_with_retry(
     attempts: int = 3,
     base_delay: float = 1.0,
 ) -> Any:
-    """Retry a transient network call with exponential backoff."""
+    """Tenta de novo uma chamada de rede instável com espera crescente."""
     last_error: Exception | None = None
     for attempt in range(max(1, attempts)):
         try:
             return fn()
-        except Exception as error:  # noqa: BLE001 - transient network faults retry
+        except Exception as error:  # noqa: BLE001 - falhas de rede temporárias tentam de novo
             last_error = error
             if attempt + 1 < max(1, attempts):
                 time.sleep(base_delay * (2**attempt))
@@ -96,7 +96,7 @@ def _call_with_retry(
 
 
 def _required_bytes(size_gb: float) -> int:
-    """Disk bytes needed (model + 10% margin); 0 for unknown (no pre-check)."""
+    """Bytes em disco necessários (modelo + 10% de folga); 0 ignora a checagem."""
     return int(max(size_gb, 0.0) * (1024**3) * 1.1)
 
 
@@ -123,12 +123,12 @@ def _download_artifact(
     size_gb: float,
     fn_status: Callable[[str], None] | None,
 ) -> Path | None:
-    """Download a single artifact into ``resources`` with verification.
+    """Baixa um arquivo para ``resources`` com verificação.
 
-    Downloads go to a staging directory and only move to the final name
-    after the SHA-256 check passes (atomic ``Path.replace``). A corrupt
-    local copy is repaired in place, and partial/interrupted downloads
-    never linger under the final filename.
+    O download vai para uma pasta temporária e só passa para o nome final
+    depois que o SHA-256 confere (``Path.replace`` atômico). Uma cópia
+    local com defeito é refeita, e downloads parciais nunca ficam com
+    o nome final.
     """
     resources = get_settings().get_resources_dir()
     resources.mkdir(parents=True, exist_ok=True)
@@ -197,11 +197,11 @@ def _download_artifact(
 
 
 def verify_registered_model(model_id: str, path: Path | None = None) -> bool:
-    """Verify a local model when a trusted catalog hash is registered.
+    """Verifica um modelo local quando o catálogo tem o hash confiável.
 
-    Models not present in the catalog (e.g. a custom local GGUF such as
-    ``qwen-heretic.gguf``) have no trust anchor, so they are accepted without
-    verification; a sidecar ``.sha256`` digest is still enforced when present.
+    Modelos fora do catálogo (por exemplo um GGUF próprio como
+    ``qwen-heretic.gguf``) não têm referência de confiança, então são aceitos
+    sem verificação; um resumo ``.sha256`` ao lado ainda é respeitado.
     """
     model = _find_model(model_id)
     if model is None:
@@ -215,7 +215,7 @@ def verify_registered_model(model_id: str, path: Path | None = None) -> bool:
 
 
 def verify_registered_mmproj(model_id: str, path: Path) -> bool:
-    """Verify a vision projector when a trusted catalog hash is registered."""
+    """Verifica o projetor de visão quando o catálogo tem o hash confiável."""
     model = _find_model(model_id)
     if model is None:
         raise ValueError(f"Model '{model_id}' not found in registry")
@@ -227,7 +227,7 @@ def verify_registered_mmproj(model_id: str, path: Path) -> bool:
 
 
 def get_downloaded_models() -> set[str]:
-    """Return set of model ids that are already downloaded."""
+    """Retorna os códigos dos modelos que já foram baixados."""
     settings = get_settings()
     downloaded = set()
     for model in _get_all_models():
@@ -237,7 +237,7 @@ def get_downloaded_models() -> set[str]:
 
 
 def is_model_downloaded(model_id: str) -> bool:
-    """Check if a specific model is already downloaded."""
+    """Diz se um modelo específico já foi baixado."""
     settings = get_settings()
     model = _find_model(model_id)
     if not model:
@@ -246,7 +246,7 @@ def is_model_downloaded(model_id: str) -> bool:
 
 
 def is_mmproj_downloaded(model_id: str) -> bool:
-    """Check if mmproj file is downloaded for a model."""
+    """Diz se o arquivo mmproj de um modelo já foi baixado."""
     settings = get_settings()
     model = _find_model(model_id)
     if not model or not model.has_mmproj:
@@ -259,7 +259,7 @@ def download_model(
     fn_progress: Callable[[str, int], None] | None = None,
     fn_status: Callable[[str], None] | None = None,
 ) -> Path | None:
-    """Download a GGUF model from HuggingFace. Returns the local path on success."""
+    """Baixa um modelo GGUF do HuggingFace. Retorna o caminho local se der certo."""
     model = _find_model(model_id)
     if not model:
         raise ValueError(f"Model '{model_id}' not found in registry")
@@ -285,7 +285,7 @@ def download_mmproj(
     model_id: str,
     fn_status: Callable[[str], None] | None = None,
 ) -> Path | None:
-    """Download mmproj file for a model (vision support)."""
+    """Baixa o arquivo mmproj de um modelo (suporte a visão)."""
     model = _find_model(model_id)
     if not model or not model.has_mmproj:
         return None
@@ -304,7 +304,7 @@ def download_mmproj(
 
 
 def get_model_size_gb(model_id: str) -> float:
-    """Get model size in GB from registry."""
+    """Retorna o tamanho do modelo em GB segundo o registro."""
     model = _find_model(model_id)
     return model.size_gb if model else 0.0
 

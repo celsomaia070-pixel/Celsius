@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Dependency diagnostic and fix helper for sentence-transformers / huggingface-hub."""
+"""Diagnóstico e ajuda de correção para sentence-transformers / huggingface-hub."""
 
 import subprocess
 import sys
@@ -33,7 +33,7 @@ def main() -> int:
     print("   pip install 'huggingface-hub==0.34.0' 'sentence-transformers==3.4.1'")
     print()
 
-    # Test current encoder
+    # Testa o encoder atual
     print("=== Encoder Test ===")
     try:
         from sentence_transformers import SentenceTransformer

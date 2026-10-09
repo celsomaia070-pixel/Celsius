@@ -34,6 +34,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Any, TypeAlias
 
 from core.decision_calibration import (
@@ -43,12 +44,15 @@ from core.decision_calibration import (
     load_outcomes,
 )
 from core.metrics import MetricNames, get_metrics
+from core.operation_control import check_control
 from core.settings import DecisionLayerSettings, get_settings
 from core.tool_policy import (
     ToolGuardDecision,
     assess_tool,
+    get_policy,
     summarize_arguments,
 )
+from core.turn_metrics import phase
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +323,9 @@ class HttpDecisionProvider(DecisionProvider):
         self._endpoint = f"{self._base_url}/v1/systemone"
         self._last_failure_log = 0.0
         self._consecutive_failures = 0
+        self._retry_after = 0.0
+        self._retry_delay = 0.0
+        self._request_lock = Lock()
 
     @property
     def base_url(self) -> str:
@@ -360,6 +367,21 @@ class HttpDecisionProvider(DecisionProvider):
             )
 
     def decide(self, request: DecisionRequest, *, timeout_ms: int) -> dict[str, Answer] | None:
+        check_control()
+        # Decisões opcionais concorrentes não devem formar outra fila de espera.
+        if not self._request_lock.acquire(blocking=False):
+            return None
+        try:
+            return self._decide_unlocked(request, timeout_ms=timeout_ms)
+        finally:
+            self._request_lock.release()
+
+    def _decide_unlocked(
+        self, request: DecisionRequest, *, timeout_ms: int
+    ) -> dict[str, Answer] | None:
+        check_control()
+        if time.monotonic() < self._retry_after:
+            return None
         payload: dict[str, Any] = {
             "state": request.state,
             "model": self._model,
@@ -382,9 +404,17 @@ class HttpDecisionProvider(DecisionProvider):
             OSError,
             json.JSONDecodeError,
         ) as exc:
+            check_control()
             self._log_failure(exc)
+            # Respostas longas ultrapassavam os 15 s antigos e repetiam a conexão falha.
+            # O teto mantém recuperação automática sem consultar o servidor a cada turno.
+            self._retry_delay = min(300.0, max(60.0, self._retry_delay * 2))
+            self._retry_after = time.monotonic() + self._retry_delay
             return None
+        check_control()
         self._consecutive_failures = 0
+        self._retry_after = 0.0
+        self._retry_delay = 0.0
         return parse_answers(raw)
 
     def list_models(self, *, timeout_ms: int = 1500) -> tuple[tuple[str, ...], str]:
@@ -409,6 +439,14 @@ class HttpDecisionProvider(DecisionProvider):
             for item in (items or [])
             if isinstance(item, dict) and item.get("name")
         )
+        # A verificação de saúde já existente permite recuperação antes do intervalo.
+        if self._model in names and self._request_lock.acquire(blocking=False):
+            try:
+                self._retry_after = 0.0
+                self._retry_delay = 0.0
+                self._consecutive_failures = 0
+            finally:
+                self._request_lock.release()
         return names, ""
 
 
@@ -429,6 +467,19 @@ class DecisionClient:
         self._injected_provider = provider
         self._recorder = recorder
         self._health_cache: tuple[float, DecisionHealth] | None = None
+        self._http_provider: HttpDecisionProvider | None = None
+        self._provider_configuration: tuple[str, str] | None = None
+
+    def _get_provider(self) -> DecisionProvider:
+        if self._injected_provider is not None:
+            return self._injected_provider
+        configuration = (self._settings.base_url, self._settings.model)
+        if self._http_provider is None or self._provider_configuration != configuration:
+            self._http_provider = HttpDecisionProvider(
+                self._settings.base_url, model=self._settings.model
+            )
+            self._provider_configuration = configuration
+        return self._http_provider
 
     @property
     def enabled(self) -> bool:
@@ -471,7 +522,7 @@ class DecisionClient:
 
     def _probe_health(self) -> DecisionHealth:
         base_url = self._settings.normalized_endpoint()
-        provider = self._injected_provider
+        provider = self._get_provider()
         if isinstance(provider, HttpDecisionProvider):
             names, error = provider.list_models()
         else:
@@ -532,18 +583,19 @@ class DecisionClient:
         *,
         timeout_ms: int | None = None,
     ) -> DecisionResult:
+        check_control()
         metrics = get_metrics()
         if not self.enabled:
             return DecisionResult(answers={}, provider="off", outcome="disabled")
 
-        provider = self._injected_provider or HttpDecisionProvider(
-            self._settings.base_url, model=self._settings.model
-        )
+        provider = self._get_provider()
         effective_timeout = timeout_ms if timeout_ms is not None else self._settings.timeout_ms
         started = time.perf_counter()
         try:
-            answers = provider.decide(request, timeout_ms=effective_timeout)
+            with phase("local_decision"):
+                answers = provider.decide(request, timeout_ms=effective_timeout)
         except Exception as exc:  # noqa: BLE001 - provider must never break the caller
+            check_control()
             elapsed = (time.perf_counter() - started) * 1000.0
             logger.warning("decision provider raised: %s", exc)
             metrics.inc(MetricNames.DECISION_REQUESTS_TOTAL, status="error")
@@ -552,6 +604,7 @@ class DecisionClient:
                 answers={}, provider="fallback", elapsed_ms=elapsed, outcome="error"
             )
 
+        check_control()
         elapsed = (time.perf_counter() - started) * 1000.0
         metrics.observe(MetricNames.DECISION_LATENCY_SECONDS, elapsed / 1000.0)
         if answers is None:
@@ -728,7 +781,16 @@ def evaluate_tool_call(
     policy_requires = assessment.requires_confirmation
     summary = summarize_arguments(args)
 
-    if not client.enabled:
+    policy = get_policy(tool)
+    from core.module_tool_access import is_authorized_local_consultation
+
+    deterministic_read = (
+        policy is not None
+        and not policy.semantic_guard
+        and assessment.risk.value == "read"
+        and not policy_requires
+    )
+    if not client.enabled or deterministic_read or is_authorized_local_consultation(tool, args):
         return ToolGuardDecision(
             tool=tool,
             requires_confirmation=policy_requires,
