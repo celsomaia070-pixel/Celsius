@@ -101,6 +101,9 @@ def document_list_arguments(text: str) -> dict | None:
 
 def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
+    filtered = filtered_module_read(text, sources)
+    if filtered is not None:
+        return filtered
     args = agenda_list_arguments(text)
     if args is not None:
         return "listar_agenda", args, "agenda"
@@ -138,6 +141,46 @@ def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
         for candidate, tool, _ in targets:
             if candidate == source:
                 return tool, ({} if source == "inventory" else {"limite": 200}), source
+    return None
+
+
+def filtered_module_read(text: str, sources=()) -> tuple[str, dict, str] | None:
+    """Só reconhece filtros completos e textuais; não interpreta cidade como campo existente."""
+    words = _read_words(text)
+    action = r"(?:liste|listar|mostre|mostrar|exiba|consulte|veja|traga)"
+    stock = r"(?:itens|pecas|componentes|materiais|estoque)"
+    if re.fullmatch(
+        rf"(?:{action} (?:(?:os|as) )?(?:{stock})|quais (?:os |as |sao os )?(?:{stock}))"
+        r"(?: (?:estao|que estao))? (?:com estoque )?abaixo (?:do |de seu )?(?:estoque )?minimo",
+        words,
+    ):
+        return "itens_estoque_baixo", {"estrito": True}, "inventory"
+    if re.fullmatch(rf"{action} (?:(?:os|as) )?(?:{stock}) (?:que )?precisam de reposicao", words):
+        return "itens_estoque_baixo", {}, "inventory"
+    quoted = re.fullmatch(
+        r"(.*?)\s+(['\"])([^'\"\r\n]{1,160})\2[.!?]*", strip_task_prefix(text).strip()
+    )
+    if not quoted or not quoted[3].strip():
+        return None
+    prefix = _read_words(quoted[1])
+    target = re.fullmatch(
+        r"(?:busque|buscar|pesquise|pesquisar|liste|listar|mostre|mostrar|consulte|consultar) "
+        r"(?:os )?(clientes|fornecedores) (?:por|contendo|que contenham|com o texto|com texto)",
+        prefix,
+    )
+    if not target and len(sources) == 1:
+        source = next(iter(sources))
+        if source in {"customers", "suppliers"} and re.fullmatch(
+            r"(?:busque|buscar|pesquise|pesquisar|liste|mostre|consulte) "
+            r"(?:por|contendo|com o texto|com texto)",
+            prefix,
+        ):
+            tool = "listar_clientes" if source == "customers" else "listar_fornecedores"
+            return tool, {"filtro": quoted[3].strip(), "limite": 200}, source
+    if target:
+        source = "customers" if target[1] == "clientes" else "suppliers"
+        tool = "listar_clientes" if source == "customers" else "listar_fornecedores"
+        return tool, {"filtro": quoted[3].strip(), "limite": 200}, source
     return None
 
 

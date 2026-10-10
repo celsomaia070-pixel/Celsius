@@ -38,6 +38,35 @@ def _load_real_llama_cpp():
 _REAL = None
 
 
+def test_context_diagnostics_use_native_microbatch_without_claiming_kv_location(
+    real_llama_cpp, monkeypatch
+):
+    from types import SimpleNamespace
+
+    class Context:
+        pass
+
+    class Parameters:
+        type_k = 1
+        type_v = 8
+
+    backend = SimpleNamespace(
+        llama_context_p_ctypes=Context,
+        llama_context_params=Parameters,
+        llama_n_ubatch=lambda context: 512,
+    )
+    monkeypatch.setitem(sys.modules, "llama_cpp", SimpleNamespace(llama_cpp=backend))
+    native = SimpleNamespace(_ctx=SimpleNamespace(ctx=Context()), context_params=Parameters())
+    assert real_llama_cpp._native_context_diagnostics(native) == {
+        "effective_microbatch": 512,
+        "requested_kv_type_k": 1,
+        "requested_kv_type_v": 8,
+    }
+    assert real_llama_cpp._native_context_diagnostics(object()) == {}
+    native._ctx.ctx = 123
+    assert real_llama_cpp._native_context_diagnostics(native)["effective_microbatch"] == 512
+
+
 def test_load_configuration_reload_and_cpu_override(real_llama_cpp, tmp_path, monkeypatch):
     loads = []
     path = tmp_path / "synthetic.gguf"
@@ -128,6 +157,16 @@ def test_prompt_count_includes_rendered_template_without_completion(real_llama_c
     assert formatter_calls[1]["enable_thinking"] is False
     assert calls == [(b"template rendered", {"add_bos": False, "special": True})]
     assert not manager._inference_lock.locked()
+    tools = [{"type": "function", "function": {"name": "ler_arquivo"}}]
+    assert manager.prompt_token_count([{"role": "user", "content": "outro"}], tools=tools) == 3
+    assert len([call for call in formatter_calls if "template" in call]) == 1
+    assert formatter_calls[-1]["tools"] == tools
+    native.metadata["tokenizer.chat_template"] = "alterado"
+    assert manager.prompt_token_count([]) == 3
+    assert len([call for call in formatter_calls if "template" in call]) == 2
+    manager._stop_unlocked()
+    assert manager._prompt_formatter is None and manager._prompt_formatter_key is None
+    manager._llm = native
     native.chat_handler = object()
     assert manager.prompt_token_count([]) is None
 

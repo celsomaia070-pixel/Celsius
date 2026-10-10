@@ -137,6 +137,39 @@ def measure_local(settings, samples):
                     "verified_file": True,
                     "scope": "real coordinator/tools/persistence; includes file verification; no model",
                 }
+            filtered = {
+                "stock_strict": (
+                    "Acesse estoque e liste itens abaixo do mínimo",
+                    ["inventory"],
+                    "Abaixo do mínimo",
+                ),
+                "customers_text": (
+                    'Acesse clientes e busque clientes por "Marília"',
+                    ["customers"],
+                    "Cliente Marília",
+                ),
+                "suppliers_text": (
+                    'Acesse fornecedores e liste fornecedores contendo "Aço"',
+                    ["suppliers"],
+                    "Fornecedor Aço",
+                ),
+            }
+            for name, (message, modules, expected) in filtered.items():
+                durations = []
+                for _ in range(samples):
+                    started = time.perf_counter()
+                    job = completed(chat, chat.submit(message=message, work_mode=True))
+                    durations.append((time.perf_counter() - started) * 1000)
+                    assert job["status"] == "completed" and expected in job["response"]
+                    assert job["timings"]["model_state"] == "not_used"
+                    assert job["access_modules"] == modules
+                    if name == "stock_strict":
+                        assert "Exatamente no mínimo" not in job["response"]
+                result[name] = {
+                    **distribution(durations),
+                    "last_timings": job["timings"],
+                    "scope": "real coordinator/local services/persistence; no model or live transport",
+                }
         result["attached_form"] = measure_form(settings, chat)
     finally:
         chat.shutdown()
@@ -419,7 +452,9 @@ def main():
         set_allowed_roots([scratch, settings.resources_dir])
         settings.security.allowed_file_roots = [str(scratch)]
         settings.agent.explicit_module_access = True
-        settings.modules.set_enabled(["chat", "settings", "inventory", "knowledge", "reports"])
+        settings.modules.set_enabled(
+            ["chat", "settings", "inventory", "knowledge", "reports", "customers", "suppliers"]
+        )
         settings.memory.auto_extract_facts = False
         settings.decision.enabled = False
         settings.telemetry.enabled = False
@@ -430,6 +465,13 @@ def main():
         from core.inventory import get_inventory_service
 
         get_inventory_service().adicionar_item("Item de teste", "Teste", 7, 2, 20)
+        get_inventory_service().adicionar_item("Abaixo do mínimo", "Teste", 1, 2, 20)
+        get_inventory_service().adicionar_item("Exatamente no mínimo", "Teste", 2, 2, 20)
+        from core.relationships import get_relationship_service
+
+        relationships = get_relationship_service()
+        relationships.save_customer({"nome": "Cliente Marília"})
+        relationships.save_supplier({"nome": "Fornecedor Aço"})
         stack.enter_context(patch.object(memory, "get_memory_service", forbidden))
         stack.enter_context(patch.object(rag, "get_rag_service", forbidden))
         stack.enter_context(patch.object(retrieval, "score_tools", forbidden))

@@ -371,6 +371,63 @@ def test_no_progress_guard_ignores_changing_call_ids(harness):
     assert h.store.get(task["id"], "conversation-a")["status"] == "paused"
 
 
+def test_task_context_uses_reserved_output_without_old_fixed_percentage(harness):
+    from ai.task_runtime import TaskPausedError, TaskSession
+
+    h = harness
+    task = h.store.create("conversation-a", {"pergunta": "Analise os dados"}, mode="executor")
+    session = TaskSession(h.store, task, settings=h.settings)
+    messages = [{"role": "user", "content": "Fonte sintética"}]
+    session.before_model(messages, [], 1024, prompt_tokens=800, output_tokens=128)
+    assert task["iterations"] == 1
+    with pytest.raises(TaskPausedError, match="Contexto"):
+        session.before_model(messages, [], 1024, prompt_tokens=833, output_tokens=128)
+
+
+def test_failed_tool_result_never_becomes_confirmed_working_memory():
+    from ai.context_budget import WorkingMemory
+    from ai.react import _record_tool_evidence
+    from ai.tool_result import ToolErrorCode, ToolResult
+
+    memory = WorkingMemory()
+    _record_tool_evidence(
+        memory,
+        "ler_arquivo",
+        ToolResult.failure(
+            "ler_arquivo", ToolErrorCode.PERMISSION, "Sem permissão: documento de outra conta."
+        ),
+    )
+    assert not memory.fatos_confirmados
+    assert "Sem permissão" in memory.resultados_recentes[0]
+    _record_tool_evidence(
+        memory, "ler_arquivo", ToolResult.success("ler_arquivo", "Fonte conferida")
+    )
+    assert memory.fatos_confirmados == ["ler_arquivo -> Fonte conferida"]
+
+
+def test_long_attachment_declares_partial_context_to_model_and_user(harness):
+    import ai.engine as engine
+
+    h = harness
+    h.settings.file.doc_text_limit = 1000
+    h.replies.append(answer("Analisei o trecho disponível."))
+    statuses = []
+    engine.gerar_resposta(
+        {
+            "pergunta": "Analise este arquivo",
+            "approval_scope": "conversation-a",
+            "agent_mode": "executor",
+            "documento": "Conteúdo sintético. " * 1500,
+            "nome_documento": "sintetico.txt",
+            "memorias_relevantes": [],
+        },
+        fn_status=statuses.append,
+    )
+    content = "\n".join(message.get("content", "") for message in h.requests[-1]["messages"])
+    assert "TRECHO PARCIAL: 1000 de" in content
+    assert any("Documento extenso" in status for status in statuses)
+
+
 def test_truncated_model_output_is_not_task_completion(harness):
     h = harness
     h.replies.extend(

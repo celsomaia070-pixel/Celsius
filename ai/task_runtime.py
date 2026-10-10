@@ -241,7 +241,9 @@ class TaskSession:
             )
         return getattr(self, "_cancelled_checkpoint", False)
 
-    def before_model(self, messages, tools, context_size):
+    def before_model(
+        self, messages, tools, context_size, *, prompt_tokens=None, output_tokens=None
+    ):
         from ai.context_budget import estimate_messages_tokens, estimate_tokens
 
         self.check()
@@ -278,10 +280,15 @@ class TaskSession:
         self.task["messages"] = messages
         if self.task["iterations"] >= self.limits.max_iterations:
             self.pause("Limite total de etapas de raciocinio atingido.", "failed")
-        if (
-            estimate_messages_tokens(messages) + estimate_tokens(json.dumps(tools))
-            > context_size * 0.75
-        ):
+        used = (
+            prompt_tokens
+            if prompt_tokens is not None
+            else estimate_messages_tokens(messages) + estimate_tokens(json.dumps(tools))
+        )
+        limit = (
+            context_size - output_tokens - 64 if output_tokens is not None else context_size * 0.75
+        )
+        if used > limit:
             self.pause(
                 "Contexto da tarefa atingiu o limite; reduza o escopo em uma nova tarefa.",
                 "failed",

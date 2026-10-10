@@ -1143,11 +1143,13 @@ def _tool_adicionar_item_estoque(
     )
 
 
-def _tool_itens_estoque_baixo() -> str:
+def _tool_itens_estoque_baixo(estrito: bool = False) -> str:
     from core.inventory import get_inventory_service
 
     service = get_inventory_service()
     itens = service.itens_estoque_baixo()
+    if estrito:
+        itens = [item for item in itens if item.quantidade < item.estoque_min]
     if not itens:
         return "Nenhum item com estoque abaixo do minimo. Tudo em ordem!"
     resultado = f"**{len(itens)} item(s) com estoque abaixo do minimo:**\n\n"
@@ -2125,7 +2127,15 @@ REGISTRO_FERRAMENTAS = [
     Ferramenta(
         nome="itens_estoque_baixo",
         descricao="Lista itens com estoque abaixo do minimo. Use quando o usuario perguntar quais itens precisam de reposicao ou estao em nivel critico.",
-        schema={"type": "object", "properties": {}},
+        schema={
+            "type": "object",
+            "properties": {
+                "estrito": {
+                    "type": "boolean",
+                    "description": "Se verdadeiro, exclui itens exatamente no mínimo.",
+                }
+            },
+        },
         funcao=_tool_itens_estoque_baixo,
     ),
     Ferramenta(

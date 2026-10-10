@@ -230,8 +230,11 @@ class ContextBudget:
         limit = self.tools_max if tools_max is None else max(0, tools_max)
         if limit <= 0:
             return tools
+        sizes = [self._schema_tokens(tool) for tool in tools]
+        total = sum(sizes)
         keep = len(tools)
-        while keep > 1 and sum(self._schema_tokens(t) for t in tools[:keep]) > limit:
+        while keep > 1 and total > limit:
+            total -= sizes[keep - 1]
             keep -= 1
         return tools[:keep]
 
@@ -293,19 +296,25 @@ class ContextBudget:
         limit = self.history_max
         if target_reduction > 0:
             limit = min(limit, max(0, current_tokens - target_reduction))
-        # Protege pelo índice cronológico, não pela posição no ranking.
-        min_keep = min(2, len(conv_msgs))
-        protected_start = len(conv_msgs) - min_keep
+        # Remove trocas inteiras: um resultado não pode perder a chamada que o originou.
+        groups = conversation_groups(conv_msgs)
+        user_groups = [group for group in groups if conv_msgs[group[0]].get("role") == "user"]
+        protected_start = (
+            user_groups[-min(2, len(user_groups))][0]
+            if user_groups
+            else len(conv_msgs) - min(2, len(conv_msgs))
+        )
         scored = [
-            (self._relevance_score(m, query_terms), i)
-            for i, m in enumerate(conv_msgs[:protected_start])
+            (max(self._relevance_score(conv_msgs[i], query_terms) for i in group), group)
+            for group in groups
+            if group[-1] < protected_start
         ]
         removed_indexes = set()
-        for _, index in sorted(scored):
+        for _, group in sorted(scored):
             if current_tokens <= limit:
                 break
-            removed_indexes.add(index)
-            current_tokens -= estimate_message_tokens(conv_msgs[index])
+            removed_indexes.update(group)
+            current_tokens -= sum(estimate_message_tokens(conv_msgs[i]) for i in group)
         return system_msgs + [
             m for index, m in enumerate(conv_msgs) if index not in removed_indexes
         ]
@@ -347,7 +356,11 @@ class ContextBudget:
             return messages
 
         # Divide: antigas para resumir, recentes para guardar (6 últimas)
-        split_point = len(conv_msgs) - 6
+        split_point = next(
+            group[0] for group in conversation_groups(conv_msgs) if group[-1] >= len(conv_msgs) - 6
+        )
+        if split_point == 0:
+            return messages
         old_msgs = conv_msgs[:split_point]
         recent_msgs = conv_msgs[split_point:]
 
@@ -411,3 +424,78 @@ def _simple_summarize(text: str) -> str:
 def get_budget(num_ctx: int | None = None) -> ContextBudget:
     """Devolve uma instância de ContextBudget."""
     return ContextBudget(num_ctx)
+
+
+def conversation_groups(messages: list[dict]) -> list[list[int]]:
+    """Agrupa uma pergunta com suas chamadas, resultados e resposta, sem mudar a ordem."""
+    groups: list[list[int]] = []
+    for index, message in enumerate(messages):
+        if not groups or message.get("role") == "user":
+            groups.append([])
+        groups[-1].append(index)
+    return groups
+
+
+def prepare_agent_context(
+    messages,
+    tools,
+    model,
+    requested_output,
+    *,
+    num_ctx,
+    working_memory=None,
+    should_cancel=None,
+    deadline=None,
+    query_terms=None,
+):
+    """Reserva saída em cada iteração, contabilizando ferramentas e memória de trabalho."""
+    import json
+
+    from core.model_messages import normalize_model_messages
+    from core.operation_control import check_control
+    from core.response_budget import available_output_tokens
+
+    runtime = getattr(model, "runtime_info", lambda: {})()
+    context = runtime.get("effective_context") if isinstance(runtime, dict) else None
+    if not isinstance(context, int) or isinstance(context, bool) or context <= 0:
+        context = num_ctx
+    budget = get_budget(context)
+    messages = normalize_model_messages(messages)
+    if working_memory is not None:
+        messages = normalize_model_messages(budget.inject_working_memory(messages, working_memory))
+    original_count = len(messages)
+    counter = getattr(model, "prompt_token_count", None)
+    schema_tokens = estimate_tokens(json.dumps(tools, ensure_ascii=False)) if tools else 0
+    while True:
+        check_control(should_cancel, deadline)
+        counted = (
+            counter(messages, tools=tools or None, should_cancel=should_cancel, deadline=deadline)
+            if callable(counter)
+            else None
+        )
+        native = isinstance(counted, int) and not isinstance(counted, bool) and counted >= 0
+        prompt_tokens = counted if native else estimate_messages_tokens(messages) + schema_tokens
+        output = available_output_tokens(context, prompt_tokens, requested_output)
+        if output == requested_output:
+            break
+        reduced = budget.trim_history(
+            messages, target_reduction=requested_output - output, query_terms=query_terms
+        )
+        if len(reduced) == len(messages):
+            break
+        messages = reduced
+    check_control(should_cancel, deadline)
+    return (
+        messages,
+        output,
+        {
+            "kind": "agent",
+            "context_tokens": context,
+            "prompt_tokens": prompt_tokens,
+            "count_source": "native_template" if native else "estimate",
+            "requested_output_tokens": requested_output,
+            "output_tokens": output,
+            "history_messages_removed": original_count - len(messages),
+            "tool_count": len(tools),
+        },
+    )

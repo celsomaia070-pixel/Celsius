@@ -20,6 +20,8 @@ _PHASES = {
     "classification",
     "memory",
     "rag",
+    "rag_embedding",
+    "rag_rerank",
     "model_wait",
     "model_prepare",
     "model_readiness",

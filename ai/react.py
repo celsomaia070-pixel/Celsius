@@ -17,7 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from ai import loop_budget, tool_retrieval
-from ai.context_budget import WorkingMemory, _simple_summarize, estimate_message_tokens, get_budget
+from ai.context_budget import (
+    WorkingMemory,
+    _simple_summarize,
+    estimate_message_tokens,
+    get_budget,
+    prepare_agent_context,
+)
 from ai.interruption import marcar_interrompida
 from ai.reflection import reflect, should_reflect
 from ai.system_prompt import build_general_prompt, build_system_prompt
@@ -1847,6 +1853,22 @@ def _keywords_para_ferramentas(pergunta: str) -> set[str]:
     return relevant_tools
 
 
+def _record_tool_evidence(memory: WorkingMemory, name: str, result) -> None:
+    text = str(result)
+    memory.adicionar_resultado(f"{name}: {text[:200]}")
+    # Uma negativa de permissão não começa necessariamente com "Erro".
+    succeeded = (
+        result.ok if isinstance(result, ToolResult) else bool(text and not text.startswith("Erro"))
+    )
+    if succeeded and name in {
+        "consultar_estoque",
+        "ler_arquivo",
+        "listar_documentos_rag",
+        "buscar_web",
+    }:
+        memory.adicionar_fato(f"{name} -> {text[:150]}")
+
+
 @guard_react_ingress
 def loop_react(
     prompt_dict: dict[str, Any],
@@ -2359,6 +2381,14 @@ def loop_react(
         else:
             doc_info += "Conteudo ja extraido abaixo. NAO chame processar_arquivo novamente.\n"
             doc_info += "Analise o conteudo e responda diretamente ao pedido do usuario.\n"
+        if len(texto_doc) > max_doc_chars:
+            doc_info += (
+                f"TRECHO PARCIAL: {max_doc_chars} de {len(texto_doc)} caracteres. "
+                "Não afirme que verificou o documento inteiro. Se a informação pedida não estiver "
+                "neste trecho, informe a limitação e solicite a seção relevante.\n"
+            )
+            if fn_status:
+                fn_status("Documento extenso: usando um trecho dentro do limite de contexto…")
         doc_info += f"Conteudo:\n{texto_doc[:max_doc_chars]}\n"
         doc_info += "</documento_anexado_nao_confiavel>"
         untrusted_context.append(doc_info)
@@ -2732,28 +2762,6 @@ def loop_react(
 
     logger.info(f"ReAct: routing to {model_id} (complexity: {complexity})")
 
-    # Final context budget guard before LLM call
-    final_budget = get_budget().analyze_messages(mensagens)
-    if final_budget["over_budget"]:
-        logger.error(
-            "Context budget exceeded (%.1f%%) before LLM call, forcing trim",
-            final_budget["utilization"] * 100,
-        )
-        mensagens = get_budget().trim_history(
-            mensagens,
-            target_reduction=final_budget["total_used"] - final_budget["available"],
-        )
-        final_budget = get_budget().analyze_messages(mensagens)
-        if final_budget["over_budget"]:
-            logger.critical(
-                "Cannot fit context in window (%.1f%%), returning fallback",
-                final_budget["utilization"] * 100,
-            )
-            return (
-                "Contexto muito longo para processar. Tente dividir a pergunta em partes menores ou inicie uma nova conversa.",
-                passos,
-            )
-
     if cancelado():
         return marcar_interrompida(""), passos
 
@@ -2825,7 +2833,6 @@ def loop_react(
             # pause from the turn budget, the time slice or the context guard
             # must still carry the work already done.
             task_session.output = _limpar_resposta(_saida_da_tarefa())
-            task_session.before_model(mensagens, ferramentas_openai, settings.num_ctx)
         if cancelado():
             return marcar_interrompida(""), passos
         if fn_status:
@@ -2849,22 +2856,54 @@ def loop_react(
             },
         )
 
-        # Inject working memory into messages before each model call
-        budget = get_budget()
-        from core.model_messages import normalize_model_messages
-
-        model_messages = normalize_model_messages(
-            budget.inject_working_memory(normalize_model_messages(mensagens), working_memory)
+        requested_output = min(
+            settings.num_predict,
+            settings.agent.task_max_tokens if task_session else settings.agent.chat_max_tokens,
         )
+        model_deadline = prompt_dict.get("deadline")
+        if task_session:
+            model_deadline = (
+                min(model_deadline, task_session.deadline)
+                if model_deadline is not None
+                else task_session.deadline
+            )
+        with phase("context_budget"):
+            model_messages, output_tokens, context_info = prepare_agent_context(
+                mensagens,
+                ferramentas_openai,
+                llama,
+                requested_output,
+                num_ctx=settings.num_ctx,
+                working_memory=working_memory,
+                should_cancel=should_cancel,
+                deadline=model_deadline,
+                query_terms=set(_normalize(pergunta).split()),
+            )
+        metrics = current_metrics()
+        if metrics:
+            metrics.response_budget = context_info
+        if output_tokens < min(128, requested_output):
+            reason = "Contexto insuficiente para concluir; divida os documentos ou reduza o escopo."
+            if task_session:
+                task_session.pause(reason, "failed")
+            return reason, passos
+        if output_tokens < requested_output and fn_status:
+            fn_status("Ajustando espaço da resposta ao contexto disponível…")
+        if task_session:
+            task_session.before_model(
+                mensagens,
+                ferramentas_openai,
+                context_info["context_tokens"],
+                prompt_tokens=context_info["prompt_tokens"],
+                output_tokens=output_tokens,
+            )
 
         with trace_span("react.llm_call", {"model": model_id, "iteration": i}) as span:
             try:
                 kwargs: dict[str, Any] = {
                     "messages": model_messages,
                     "temperature": settings.response.temperature,
-                    "max_tokens": min(settings.num_predict, settings.agent.task_max_tokens)
-                    if task_session
-                    else min(settings.num_predict, settings.agent.chat_max_tokens),
+                    "max_tokens": output_tokens,
                     "top_p": settings.response.top_p,
                     "stream": True,
                     "frequency_penalty": settings.agent.task_frequency_penalty
@@ -2885,7 +2924,7 @@ def loop_react(
                         kwargs["allow_reasoning"] = False
 
                 kwargs["should_cancel"] = should_cancel
-                kwargs["deadline"] = prompt_dict.get("deadline")
+                kwargs["deadline"] = model_deadline
                 stream = llama.create_chat_completion(**kwargs)
             except Exception as e:
                 span.set_attribute("error", str(e))
@@ -3525,17 +3564,7 @@ def loop_react(
                 }
             )
 
-            # Update working memory with tool result
-            resultado_str = str(resultado)
-            working_memory.adicionar_resultado(f"{nome_func}: {resultado_str[:200]}")
-            # If the tool returned structured data that looks like a fact, capture it
-            if (
-                nome_func
-                in {"consultar_estoque", "ler_arquivo", "listar_documentos_rag", "buscar_web"}
-                and resultado_str
-                and not resultado_str.startswith("Erro")
-            ):
-                working_memory.adicionar_fato(f"{nome_func} -> {resultado_str[:150]}")
+            _record_tool_evidence(working_memory, nome_func, resultado)
 
             # Loop detection.  The tool result is already in the conversation, so
             # this only decides whether the *next* turn is allowed to be another

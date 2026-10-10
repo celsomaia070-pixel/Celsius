@@ -274,7 +274,7 @@ def gerar_resposta(
             with phase(read_phase):
                 result = (
                     _responder_lista_estoque_direta(pergunta_direta)
-                    if plan.source == "inventory"
+                    if plan.tool == "listar_estoque"
                     else executar_ferramenta(plan.tool, plan.arguments, require_approval=True)
                 )
             check_control(should_cancel, prompt_dict.get("deadline"))

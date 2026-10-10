@@ -99,6 +99,17 @@ class FakeInventoryService:
         return item
 
 
+def test_strict_low_stock_excludes_items_exactly_at_minimum(monkeypatch):
+    from ai.tools import _tool_itens_estoque_baixo
+
+    items = [FakeItem("Abaixo", "Teste", 1, "below"), FakeItem("No mínimo", "Teste", 2, "equal")]
+    service = SimpleNamespace(itens_estoque_baixo=lambda: items)
+    monkeypatch.setattr("core.inventory.get_inventory_service", lambda: service)
+    assert "No mínimo" in _tool_itens_estoque_baixo()
+    assert "Abaixo" in _tool_itens_estoque_baixo(estrito=True)
+    assert "No mínimo" not in _tool_itens_estoque_baixo(estrito=True)
+
+
 @pytest.fixture
 def fake_inventory(monkeypatch):
     items = [

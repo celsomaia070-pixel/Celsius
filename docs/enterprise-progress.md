@@ -1889,3 +1889,69 @@ resultado em `git-checkpoint.json` após publicação. Não incluir artefatos lo
 medir ferramentas/RAG, saídas extensas e reutilização de contexto com corpus maior e revisão
 humana; confirmar microbatch/KV antes de ajustes globais. E2, E3 inteira, retenção e ativação
 original continuam em andamento; não repetir aceites físicos sem mudança pertinente.
+
+## E3.2 — contexto/cache e agentes/documentos (09/10/2026, fechada no escopo)
+
+Pacote `.tmp/enterprise-plan/E32-context-20261009`. Limite por iteração usa contexto real,
+template nativo com esquemas de ferramentas e memória de trabalho, reserva de saída e
+prazo da sessão. Estimativa declarada quando o formato não permite contagem nativa. Corte
+remove trocas completas, preservando chamada/resultado e as trocas recentes. Esquemas são
+contados uma vez no corte, em vez de recomputar os prefixos quadraticamente.
+
+Cache somente do template compilado, invalidado por modelo/template/tokens e descarregamento;
+não guarda conteúdo ou resultados privados. Busca RAG verifica cancelamento no lock, antes/
+depois de embedding e reranking; timeout não é registrado como falha no circuit breaker.
+Reranker sempre local. Falha estruturada de ferramenta não vira fato confirmado. Documento
+cortado pelo orçamento recebe aviso de trecho parcial no contexto e no status ao usuário.
+
+Benchmark opt-in `scripts/benchmark_agent_context.py`: somente documento/ferramenta sintéticos,
+sem executar ferramenta ou canal. Três rodadas com raciocínio, checagem do número 15 e conclusão
+normal: prefixo residente 1.691/41/41 tokens de prefill; controle com reset 1.692 por rodada.
+Mediana da contagem 15,6 ms recompilando versus 1,9 ms reutilizando template. Resposta completa
+15,16 s no primeiro ensaio com prefixo versus 12,36 s no controle: não demonstrou ganho terminal;
+decodificação varia e a amostra não representa percentis/SLA. Não afirmar aceleração geral do KV.
+Primeiro controle sem raciocínio errou o cálculo (18 em vez de 15), preservado como evidência
+negativa; agentes complexos continuam com raciocínio. Outra série de reset coincidiu com testes
+e não é usada para comparação; controle aceito `native-reset-idle.log` sem concorrência sintética.
+
+Diagnóstico real confirmou contexto 16.384, batch 1.024, microbatch 512 e parâmetros KV K/V = 1
+(f16), sem fallback CPU. Parâmetros KV não provam localização nem bytes alocados. Nenhum perfil
+global foi alterado. A última correção do diagnóstico aceita ponteiro inteiro do binding;
+probe real em `native-diagnostics.json`; não modifica inferência.
+
+107 testes direcionados e 20 de diagnóstico/CLI passaram (baterias sobrepostas não se somam).
+340 fontes fixadas em `sources-final.json`, 37 rascunhos preservados. Suíte ampla/cobertura
+aceita junto à E4.1: **2.747 aprovados, 3 pulados, 10 excluídos**, **75,39%** de cobertura
+em 411,27 s. Tentativas reprovadas permanecem como evidência. Ruff check/format nos 18 Python.
+
+## E4.1 — consultas empresariais com filtros seguros (09/10/2026, fechada no escopo)
+
+Parser compartilhado de leitura reconhece estoque abaixo do mínimo (estritamente menor),
+reposição (mantém regra existente incluindo igualdade), e busca textual explícita entre aspas
+em clientes/fornecedores. Exemplos: `acesse estoque e liste itens abaixo do mínimo`;
+`acesse clientes e busque clientes por "Marília"`; `acesse fornecedores e liste fornecedores
+contendo "Aço"`. Preserva acentos do termo; não presume que busca textual seja filtro de cidade,
+status ou categoria. Pedido composto, filtro não reconhecido ou termo vazio mantém o modelo.
+
+Fonte diferente da liberada e leitura sem `acesse` permanecem bloqueadas. Texto entre aspas
+é dado de busca, sem executar comandos contidos nele. Sidebar não concede nem impede o acesso.
+Inventário só usa a resposta de listagem geral quando a ferramenta é `listar_estoque`; o novo
+filtro não pode cair nessa resposta e perder seus argumentos. Sem agentes, embeddings, memória
+ou RAG nas consultas reconhecidas. Fluxos de escrita mantêm aprovação.
+
+217 regressões direcionadas passaram; depois, 145 de janela/política/estoque (sobrepostas) também.
+Benchmark `filtered-local.json`: serviços/persistência/coordenador reais em cópia sintética,
+sem modelo/transporte real, três amostras: estoque 171,231 ms; clientes 169,910 ms; fornecedores
+169,183 ms de mediana até resposta completa. Corpus pequeno, não é SLA nem teste de base grande.
+PDF/DOCX sintéticos e preenchimento de formulário também passaram no benchmark existente.
+
+Primeira suíte ampla da E3.2 encontrou proteção excessiva de mensagens antigas órfãs; agora
+protege grupos das duas últimas perguntas em vez de quatro mensagens arbitrárias. Tentativa
+reprovada preservada. Suíte ampla conjunta E3.2/E4.1 passou com fontes fixadas.
+Consolidado: `data/enterprise_baselines/e32-e41-responsiveness-acceptance-2026-10-09.json`.
+Configuração global intacta e nenhuma ativação/reinício na instalação normal. Documento parcial
+continua exigindo cobertura integral futura; trajetória longa de uma única pergunta pode atingir
+o contexto e falhar explicitamente. Não declarar sucesso de tarefas documentais completas.
+Checkpoint autorizado em `E32-context-20261009/git-selection.json` e `git-checkpoint.json`.
+Próximo pacote técnico: **E4.2 — consultas paginadas e filtros estruturados**, evitando carregar
+todos os registros para mostrar uma página; depois ampliar agenda e os demais módulos da matriz.

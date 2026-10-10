@@ -5,6 +5,106 @@ from __future__ import annotations
 from ai.context_budget import ContextBudget, WorkingMemory, _simple_summarize, estimate_tokens
 
 
+def test_trim_preserves_complete_tool_transactions_and_recent_exchanges():
+    budget = ContextBudget(2048)
+    budget.history_max = 1
+    messages = [{"role": "system", "content": "Regras"}]
+    for index in range(4):
+        messages.extend(
+            [
+                {"role": "user", "content": f"Leia fonte {index}"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": str(index)}]},
+                {"role": "tool", "tool_call_id": str(index), "content": "Fonte " * 60},
+                {"role": "assistant", "content": f"Resumo {index}"},
+            ]
+        )
+    trimmed = budget.trim_history(messages)
+    assert trimmed[1:] == messages[-8:]
+    assert messages[1]["content"] == "Leia fonte 0"
+    calls = {call["id"] for msg in trimmed for call in msg.get("tool_calls", [])}
+    assert all(msg["tool_call_id"] in calls for msg in trimmed if msg["role"] == "tool")
+
+
+def test_summary_does_not_split_recent_tool_transaction():
+    budget = ContextBudget(100)
+    transaction = [
+        {"role": "user", "content": "Leia arquivo"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "source"}]},
+        *[
+            {"role": "tool", "tool_call_id": "source", "content": "Evidência " * 10}
+            for _ in range(8)
+        ],
+        {"role": "assistant", "content": "Resposta"},
+    ]
+    messages = [
+        {"role": "system", "content": "Regras"},
+        {"role": "user", "content": "Antigo " * 30},
+        *transaction,
+    ]
+    summarized = budget.summarize_if_needed(messages)
+    assert summarized[-len(transaction) :] == transaction
+
+
+def test_agent_context_counts_tools_and_effective_window_without_dropping_required_tool():
+    from types import SimpleNamespace
+
+    from ai.context_budget import prepare_agent_context
+
+    tools = [{"type": "function", "function": {"name": "ler_arquivo", "description": "x" * 1700}}]
+    model = SimpleNamespace(runtime_info=lambda: {"effective_context": 1024})
+    messages = [{"role": "system", "content": "Regras"}, {"role": "user", "content": "Pedido"}]
+    prepared, output, info = prepare_agent_context(messages, tools, model, 512, num_ctx=16384)
+    assert 128 <= output < 512
+    assert info["context_tokens"] == 1024 and info["tool_count"] == 1
+    assert info["count_source"] == "estimate"
+    assert info["prompt_tokens"] + output + 64 <= 1024
+    assert prepared == messages
+    assert tools[0]["function"]["name"] == "ler_arquivo"
+
+
+def test_agent_context_includes_working_memory_in_native_count_and_checks_cancel():
+    from types import SimpleNamespace
+
+    import pytest
+
+    from ai.context_budget import prepare_agent_context
+    from core.operation_control import OperationCancelled
+
+    calls = []
+
+    def count(messages, **kwargs):
+        calls.append((messages, kwargs))
+        return 100
+
+    model = SimpleNamespace(prompt_token_count=count)
+    memory = WorkingMemory(fatos_confirmados=["Evidência sintética"])
+    prepared, output, info = prepare_agent_context(
+        [{"role": "user", "content": "Pedido"}],
+        [],
+        model,
+        256,
+        num_ctx=1024,
+        working_memory=memory,
+    )
+    assert "Evidência sintética" in prepared[0]["content"]
+    assert info["count_source"] == "native_template" and output == 256
+    assert calls[0][1]["tools"] is None
+    with pytest.raises(OperationCancelled):
+        prepare_agent_context(prepared, [], model, 256, num_ctx=1024, should_cancel=lambda: True)
+    assert len(calls) == 1
+
+
+def test_tool_budget_counts_each_schema_once():
+    from unittest.mock import Mock
+
+    budget = ContextBudget(2048)
+    tools = [Mock() for _ in range(100)]
+    for tool in tools:
+        tool.para_openai.return_value = {"description": "x" * 100}
+    assert len(budget.trim_tools_to_budget(tools)) < len(tools)
+    assert all(tool.para_openai.call_count == 1 for tool in tools)
+
+
 class TestWorkingMemory:
     def test_empty_memory_renders_none(self):
         wm = WorkingMemory()

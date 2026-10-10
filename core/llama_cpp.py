@@ -83,6 +83,27 @@ def _gpu_offload_supported() -> bool | None:
         return None
 
 
+def _native_context_diagnostics(model) -> dict:
+    """Consulta o microbatch real; parâmetros KV não provam localização ou memória alocada."""
+    try:
+        from llama_cpp import llama_cpp as backend
+
+        context = getattr(getattr(model, "_ctx", None), "ctx", None)
+        parameters = getattr(model, "context_params", None)
+        known_pointer = isinstance(context, backend.llama_context_p_ctypes) or (
+            type(context) is int and isinstance(parameters, backend.llama_context_params)
+        )
+        if not known_pointer or not context:
+            return {}
+        result = {"effective_microbatch": int(backend.llama_n_ubatch(context))}
+        if isinstance(parameters, backend.llama_context_params):
+            result["requested_kv_type_k"] = int(parameters.type_k)
+            result["requested_kv_type_v"] = int(parameters.type_v)
+        return result
+    except Exception:
+        return {}
+
+
 class _PILImageLoaderMixin:
     """Mixin providing Pillow-based image loading for chat handlers."""
 
@@ -173,6 +194,8 @@ class LlamaManager:
         self._cpu_fallback = False
         self._load_request = None
         self._runtime_details = {}
+        self._prompt_formatter = None
+        self._prompt_formatter_key = None
 
     def runtime_info(self) -> dict:
         return {
@@ -195,7 +218,7 @@ class LlamaManager:
         )
 
     def prompt_token_count(
-        self, messages, *, allow_reasoning=True, should_cancel=None, deadline=None
+        self, messages, *, tools=None, allow_reasoning=True, should_cancel=None, deadline=None
     ):
         """Conta o template GGUF textual conhecido; formatos customizados retornam indisponível."""
         with cancellable_lock(self._inference_lock, should_cancel=should_cancel, deadline=deadline):
@@ -216,17 +239,30 @@ class LlamaManager:
             def token_text(token):
                 return native._model.token_get_text(token) if token != -1 else ""
 
-            formatter = Jinja2ChatFormatter(
-                template=template,
-                bos_token=token_text(native.token_bos()),
-                eos_token=token_text(native.token_eos()),
+            from core.model_messages import (
+                normalize_model_messages,
+                template_requires_argument_mapping,
             )
+
+            messages = normalize_model_messages(
+                messages, tool_arguments_as_mapping=template_requires_argument_mapping(template)
+            )
+            key = (id(native), template, native.token_bos(), native.token_eos())
+            # Cache só do template compilado; perguntas e documentos não ficam armazenados.
+            if self._prompt_formatter_key != key:
+                self._prompt_formatter = Jinja2ChatFormatter(
+                    template=template, bos_token=token_text(key[2]), eos_token=token_text(key[3])
+                )
+                self._prompt_formatter_key = key
+            formatter = self._prompt_formatter
             options = (
                 {"enable_thinking": False}
                 if not allow_reasoning and self.supports_brief_template()
                 else {}
             )
-            rendered = formatter(messages=messages, **options)
+            rendered = formatter(
+                messages=messages, tools=tools, tool_choice="auto" if tools else None, **options
+            )
             tokens = len(
                 native.tokenize(
                     rendered.prompt.encode("utf-8"),
@@ -472,6 +508,7 @@ class LlamaManager:
             # O binding informa suporte e pedido de offload, não camadas realmente alocadas.
             "offloaded_layers": None,
         }
+        self._runtime_details.update(_native_context_diagnostics(self._llm))
         atexit.register(self.stop)
         self._started = True
 
@@ -536,6 +573,8 @@ class LlamaManager:
             self._stop_unlocked()
 
     def _stop_unlocked(self) -> None:
+        self._prompt_formatter = None
+        self._prompt_formatter_key = None
         if self._llm is not None:
             del self._llm
             self._llm = None

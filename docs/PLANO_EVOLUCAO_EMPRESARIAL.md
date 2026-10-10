@@ -5,7 +5,8 @@ Estado: E0 e E1.1/E1.2/E1.3 validadas no escopo registrado; E1.4 tem preparaçã
 verificação e recuperação implementadas em cópias isoladas. E1 continua em andamento:
 ativação/aceite na base real e limites de auditoria ainda pendentes. E2.1/E2.2 validadas no escopo
 incremental registrado; E2.3.1/E2.3.2/E2.3.3 validadas em 09/10/2026 no escopo descrito.
-E3.1 validada em 09/10/2026 no escopo registrado. E2/E3 continuam em andamento; E4–E9 pendentes.
+E3.1/E3.2 e E4.1 validadas em 09/10/2026 no escopo registrado. E2/E3/E4 continuam
+em andamento; E5–E9 pendentes.
 Registro atual: [progresso empresarial](enterprise-progress.md).
 
 ## O que mudou nesta revisão
@@ -872,3 +873,38 @@ Medir os caminhos com ferramentas/RAG e saídas extensas, reutilização de cont
 com corpus maior e avaliação humana. Investigar microbatch/KV efetivos antes de qualquer ajuste
 global. Em paralelo ao plano, E2 ainda requer filtros/paginação e concorrência na Qt; retenção
 e ativação original continuam pendentes. Não repetir aceites físicos sem mudança pertinente.
+
+### E3.2 — contexto/cache e agentes/documentos (09/10/2026, fechada no escopo)
+
+Implementados contagem de ferramentas/memória por iteração no contexto efetivo, reserva de saída,
+prazo da sessão e corte de trocas completas, sem separar chamada/resultado. Cache do template
+compilado apenas, sem resultados privados; invalidado ao descarregar/trocar modelo/template.
+RAG com lock cancelável e checagem antes/depois de embedding/reranking; erro estruturado não
+vira fato confirmado, documento parcial recebe aviso e reranker fica offline.
+
+Medições reais e tentativas reprovadas em `enterprise-progress.md` e no pacote
+`.tmp/enterprise-plan/E32-context-20261009`. Reutilização do prefixo foi observada, mas não houve
+ganho terminal demonstrado na comparação pequena. Contagem do template caiu de ~15,6 para
+~1,9 ms; microbatch real 512 confirmado, sem alterar perfil global. Avaliação humana/corpus
+maior continuam pendentes. Suíte conjunta aceita: **2.747 aprovados, 3 pulados, 10 excluídos**;
+cobertura **75,39%**. Fixadas 340 fontes; 37 rascunhos e configuração local preservados.
+
+E4.1 também validada neste checkpoint: **consultas empresariais com filtros seguros**,
+começando por estoque abaixo do mínimo e buscas textuais explícitas de clientes/fornecedores.
+Manter `acesse`, privilégios da conta, escrita com aprovação e pedidos compostos completos.
+
+### E4.1 — consultas empresariais com filtros seguros (09/10/2026, fechada no escopo)
+
+Leitura direta de estoque abaixo do mínimo, reposição e busca textual explícita entre aspas em
+clientes/fornecedores. Sem inferência, memória ou RAG; mesmo parser nos canais. Pedidos compostos
+e filtros desconhecidos continuam completos no modelo; `acesse`/ACL e escrita aprovada preservados.
+Regressões de fontes, argumentos, acentos, igualdade no mínimo e janela passaram. Medições em
+serviços/persistência/coordenador reais, dados sintéticos: medianas ~170 ms, três amostras por
+consulta. Não são SLA ou validação em base grande. Suíte ampla conjunta passou; evidência local
+em `data/enterprise_baselines/e32-e41-responsiveness-acceptance-2026-10-09.json`.
+Checkpoint inclui somente 20 arquivos de código/testes/plano. Instalação normal não reiniciada.
+
+**Primeiro pendente: E4.2 — consultas paginadas e filtros estruturados**.
+Limitar materialização de registros em SQL, preservar busca Unicode e limites por conta/módulo;
+ampliar períodos da agenda sem descartar ações compostas. Depois, seguir fluxos da matriz E4/E5
+com evidência/artefatos; avaliação humana, E1 original e partes de E2/E3 permanecem pendentes.

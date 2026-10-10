@@ -37,6 +37,38 @@ CASES = [
     ),
     ("AGENDA", "Liste tudo", "listar_agenda", {"todos": True}),
     ("DOCUMENTOS", "Mostre todos", "listar_documentos_rag", {}),
+    ("ESTOQUE", "Liste itens abaixo do mínimo", "itens_estoque_baixo", {"estrito": True}),
+    (
+        "ESTOQUE",
+        "Quais peças estão abaixo do estoque mínimo?",
+        "itens_estoque_baixo",
+        {"estrito": True},
+    ),
+    ("ESTOQUE", "Mostre itens que precisam de reposição", "itens_estoque_baixo", {}),
+    (
+        "CLIENTES",
+        'Busque clientes por "Marília"',
+        "listar_clientes",
+        {"filtro": "Marília", "limite": 200},
+    ),
+    (
+        "CLIENTES",
+        'Busque por "São Paulo"',
+        "listar_clientes",
+        {"filtro": "São Paulo", "limite": 200},
+    ),
+    (
+        "FORNECEDORES",
+        'Liste fornecedores contendo "Aço & Cia"',
+        "listar_fornecedores",
+        {"filtro": "Aço & Cia", "limite": 200},
+    ),
+    (
+        "FORNECEDORES",
+        'Mostre fornecedores com o texto "Comércio e serviços"',
+        "listar_fornecedores",
+        {"filtro": "Comércio e serviços", "limite": 200},
+    ),
 ]
 
 
@@ -81,6 +113,12 @@ def test_exact_read_plan_disables_unnecessary_preparation(module, command, tool,
         ("CLIENTES", "Mostre os clientes de Marília"),
         ("CLIENTES", "Liste clientes e envie a lista para João"),
         ("AGENDA", 'Explique o comando "liste meus compromissos"'),
+        ("ESTOQUE", "Liste itens abaixo do mínimo e gere um PDF"),
+        ("ESTOQUE", "Liste itens abaixo do mínimo e dê baixa de 3 peças"),
+        ("CLIENTES", 'Busque clientes por "Marília" e envie para João'),
+        ("CLIENTES", 'Liste clientes contendo ""'),
+        ("CLIENTES", "Liste clientes ativos de Marília"),
+        ("FORNECEDORES", "Liste fornecedores de eletrônicos"),
     ],
 )
 def test_filters_compounds_and_quotes_keep_the_complete_request(module, command):
@@ -171,15 +209,17 @@ def test_shared_coordinator_reads_without_model_or_other_sources(
         assert job["timings"]["model_state"] == "not_used"
         assert calls == [(tool, args)]
         assert job["access_modules"] == sorted(access_for(module, command).grant.modules)
-        denied = wait(chat, chat.submit(message=command, conversation_id=job["conversation_id"]))
-        if command not in {"Liste tudo", "Mostre todos"}:
+        if command not in {"Liste tudo", "Mostre todos", 'Busque por "São Paulo"'}:
+            denied = wait(
+                chat, chat.submit(message=command, conversation_id=job["conversation_id"])
+            )
             assert "Sem permissão" in denied["response"]
             assert calls == [(tool, args)]
     finally:
         chat.shutdown()
 
 
-@pytest.mark.parametrize("module,command,tool,args", CASES[:10])
+@pytest.mark.parametrize("module,command,tool,args", CASES[:10] + CASES[12:])
 def test_native_worker_uses_the_same_read_plan(settings, monkeypatch, module, command, tool, args):
     from ai.tool_result import ToolResult
     import workers.ai_worker as native
@@ -216,3 +256,30 @@ def test_general_questions_still_need_model_and_writes_keep_approval(settings):
     assert not plan.skips_model("assistente")
     assert assess_tool("criar_compromisso_agenda").requires_confirmation
     assert assess_tool("saida_estoque").requires_confirmation
+
+
+@pytest.mark.parametrize(
+    "module,command",
+    [
+        ("CLIENTES", "Liste itens abaixo do mínimo"),
+        ("FORNECEDORES", 'Busque clientes por "Marília"'),
+    ],
+)
+def test_filtered_read_cannot_use_a_different_granted_module(
+    settings, monkeypatch, module, command
+):
+    from core.chat_service import ChatCoordinator
+    from core.web_api.events import EventHub
+
+    monkeypatch.setattr("ai.tools.executar_ferramenta", forbidden)
+    chat = ChatCoordinator(settings=settings, event_hub=EventHub(), ensure_model_ready=forbidden)
+    try:
+        result = wait(chat, chat.submit(message=f"Acesse {module} e {command}"))
+        assert "Sem permissão" in result["response"]
+    finally:
+        chat.shutdown()
+
+
+def test_generic_quoted_filter_without_module_does_not_inherit_access():
+    plan = plan_turn('Busque por "São Paulo"', allow_unscoped_reads=False)
+    assert not plan.tool and not plan.authorized_sources

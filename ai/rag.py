@@ -23,7 +23,9 @@ from core.circuit_breaker import get_circuit_breaker
 from core.decisions import DecisionClient, evaluate_rag_chunk, get_decision_client
 from core.embeddings import create_sentence_transformer
 from core.module_tool_access import protect_service, protect_source
+from core.operation_control import OperationTimeoutError, cancellable_lock, check_control
 from core.settings import get_settings
+from core.turn_metrics import phase
 from core.vector_store import LocalVectorCollection
 
 logger: Any = None
@@ -110,13 +112,10 @@ class RAGService:
     def _get_cross_encoder(self) -> CrossEncoder | None:
         if self._cross_encoder is None:
             logger.info("lazy_loading_cross_encoder model=%s", self._reranker_model_name)
-            local_only = bool(
-                getattr(getattr(self.settings, "customer", None), "local_offline_required", False)
-            )
             try:
                 self._cross_encoder = CrossEncoder(
                     self._reranker_model_name,
-                    local_files_only=local_only,
+                    local_files_only=True,
                 )
             except Exception as exc:
                 logger.warning(
@@ -326,8 +325,11 @@ class RAGService:
 
         Returns (doc_ids, documents, distances).
         """
-        model = self._get_model()
-        query_embedding = model.encode([query], show_progress_bar=False).tolist()
+        check_control()
+        with phase("rag_embedding"):
+            model = self._get_model()
+            query_embedding = model.encode([query], show_progress_bar=False).tolist()
+        check_control()
         results = self.collection.query(
             query_embeddings=query_embedding,
             n_results=min(n_results, self.collection.count()),
@@ -458,14 +460,18 @@ class RAGService:
         if not candidates:
             return []
 
+        check_control()
         ce = self._get_cross_encoder()
+        check_control()
         if ce is None:
             return candidates[:top_k]
         pairs = [(query, c["document"]) for c in candidates if c["document"]]
         if not pairs:
             return candidates[:top_k]
 
-        ce_scores = ce.predict(pairs, show_progress_bar=False)  # type: ignore[arg-type]
+        with phase("rag_rerank"):
+            ce_scores = ce.predict(pairs, show_progress_bar=False)  # type: ignore[arg-type]
+        check_control()
 
         for candidate, ce_score in zip(candidates, ce_scores, strict=False):
             candidate["rerank_score"] = float(ce_score)
@@ -568,11 +574,12 @@ class RAGService:
 
     def search_context(self, query: str, top_k: int | None = None) -> list[str]:
         """Search with hybrid approach: dense + BM25, then cross-encoder re-ranking."""
+        check_control()
         if not _rag_search_cb.allow_request():
             logger.warning("rag_search_cb_open")
             return []
 
-        with self._lock:
+        with cancellable_lock(self._lock):
             top_k = top_k or self.TOP_K
 
             self._rebuild_managed_documents_once()
@@ -618,6 +625,7 @@ class RAGService:
                         if dist < self.DISTANCE_THRESHOLD
                     ][:top_k]
 
+                check_control()
                 decision_client = get_decision_client()
                 if decision_client.enabled and candidates:
                     candidates = self._rag_relevance_gate(query, candidates, decision_client)
@@ -625,8 +633,11 @@ class RAGService:
                 resultados = [
                     self._format_context_candidate(c) for c in candidates if c.get("document")
                 ]
+                check_control()
                 _rag_search_cb.record_success()
                 return resultados[: self.FINAL_TOP_K]
+            except OperationTimeoutError:
+                raise
             except Exception as e:
                 _rag_search_cb.record_failure()
                 logger.warning("rag_search_failed error=%s", e)

@@ -233,6 +233,57 @@ class TestSearchContext:
         result = rag_service.search_context("anything")
         assert result == []
 
+    def test_wait_for_index_lock_can_be_cancelled(self, rag_service):
+        import threading
+
+        from core.operation_control import OperationCancelled, bind_control
+
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with rag_service._lock:
+                held.set()
+                release.wait(2)
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        assert held.wait(1)
+        polls = []
+
+        def cancel():
+            polls.append(True)
+            return len(polls) >= 3
+
+        try:
+            with bind_control(cancel), pytest.raises(OperationCancelled):
+                rag_service.search_context("Consulta sintética")
+        finally:
+            release.set()
+            thread.join(2)
+        assert not thread.is_alive()
+        assert rag_service._lock.acquire(blocking=False)
+        rag_service._lock.release()
+
+    def test_timeout_does_not_count_as_search_failure(self, rag_service, monkeypatch):
+        from core.operation_control import OperationTimeoutError
+
+        rag_service._enable_hybrid = True
+        monkeypatch.setattr(rag_service, "_rebuild_managed_documents_once", lambda: None)
+        monkeypatch.setattr(rag_service.collection, "count", lambda: 1)
+
+        def slow(*args):
+            raise OperationTimeoutError("Prazo")
+
+        monkeypatch.setattr(rag_service, "_hybrid_search", slow)
+        from ai.rag import _rag_search_cb
+
+        before = _rag_search_cb.record_failure.call_count
+        with pytest.raises(OperationTimeoutError):
+            rag_service.search_context("Consulta sintética")
+        assert _rag_search_cb.record_failure.call_count == before
+        assert rag_service._lock.acquire(blocking=False)
+        rag_service._lock.release()
+
 
 # ── Close ─────────────────────────────────────────────────────────────
 
@@ -244,3 +295,19 @@ class TestClose:
         assert rag_service._collection is None
         assert rag_service._bm25 is None
         assert rag_service._bm25_doc_ids == []
+
+
+def test_reranker_never_downloads_even_when_customer_prefers_online(rag_service, monkeypatch):
+    from types import SimpleNamespace
+
+    rag_service.settings = SimpleNamespace(customer=SimpleNamespace(local_offline_required=False))
+    rag_service._cross_encoder = None
+    options = []
+
+    def factory(name, **kwargs):
+        options.append(kwargs)
+        return object()
+
+    monkeypatch.setattr("ai.rag.CrossEncoder", factory)
+    assert rag_service._get_cross_encoder() is not None
+    assert options == [{"local_files_only": True}]
