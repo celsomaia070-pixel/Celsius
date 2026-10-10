@@ -2174,3 +2174,55 @@ E4.3.2b.2, contrato HTTP opt-in de visualização com página e indicadores no m
 sem materializar coleção inteira e preservando busca/status/defaults/ordem da web. Depois
 consumidor web cancelável; agenda SQL/E5 na sequência. Detalhes de retomada em next-web-contract.md
 do pacote, sem considerar essa nota implementação.
+
+## E4.3.2b.2 — leitura de visualização web (10/10/2026, fechada no escopo)
+
+Base 4098585c6651bbf22903b03cecedf31f4d98fa6c. Cinco arquivos de produção: novo
+core/relationship_views.py, core/business_records.py, core/suppliers.py, core/relationships.py,
+core/web_api/relationships.py; novo teste e estes dois registros. /customers/view e /suppliers/view
+com SQL parametrizado, metadados globais e página no mesmo BEGIN de leitura. Até limit+1
+payloads retornam do SQL; só limit registros viram DTOs. Colunas/ordem reproduzem Object.values
+do DTO, sem ler outro módulo. Total de cadastro não se confunde com itens da página.
+
+144 aprovados na rodada de regressões relacionadas; 56 testes finais de contrato após incluir
+falha SQL sem sucesso vazio e recuperação do lock/transação. 2 falhas iniciais eram erro de
+fixture (headers dict chamado como função), corrigido; logs/XML negativos preservados. Escopo/
+permissão, HTTP 403/422 antes do serviço, fonte recusada sem factory, concorrência de writer WAL,
+cancelamento após indicadores, caracteres literais e defaults/null cobertos. Ruff check/format
+passou. Suíte ampla/finalização registradas no fechamento abaixo.
+
+Bench antes da contagem opcional mostrou custo em fornecedores: busca telefone ~129,84 ->
+145,34 ms. Evidência em benchmark-before-optional-count.*. Contagem de busca livre agora só
+com count_matches=true; valor padrão filtered_count=null, mantendo has_more e métricas globais.
+Sem busca livre, contagem simples disponível. Testes garantem mesmas linhas/indicadores nas
+duas opções, sem fingir resultado vazio quando total filtrado é desconhecido.
+
+Versão final, três amostras alternadas, 10 mil registros/módulo; lista completa + cálculo Python
+equivalente à web versus novo SQL, mesmas saídas de indicadores/IDs/has_more:
+
+| Módulo / caso | Antes (ms) | Atual (ms) |
+| --- | ---: | ---: |
+| Clientes inicial | 129,69 | 44,32 |
+| Clientes telefone padrão | 141,18 | 80,10 |
+| Clientes telefone com contagem | 149,35 | 136,66 |
+| Clientes status | 125,81 | 42,15 |
+| Fornecedores inicial | 111,65 | 38,55 |
+| Fornecedores telefone padrão | 130,37 | 88,51 |
+| Fornecedores telefone com contagem | 125,46 | 144,34 |
+| Fornecedores status | 112,38 | 41,31 |
+
+Contagem exata de busca em fornecedores continua mais lenta. Não extrapolar para todo hardware,
+frontend ou resposta do modelo. Pico Python medido separadamente por tracemalloc: clientes
+~14,4 MB -> 62–65 KB, fornecedores ~9,9 MB -> 63–67 KB; memória nativa SQL não medida.
+Estatísticas ainda têm varredura SQL; não foi criado índice/cache global nem migração de esquema.
+Pacote .tmp/enterprise-plan/E432b-web-20261010; preservar hashes/configuração/37 rascunhos.
+Próximo consumidor web; cancelamento vinculado ao controle existe no serviço, desconexão HTTP
+e frontend ainda pendentes. Agenda SQL e E5 na sequência. Instalação normal não reiniciada.
+
+Fechamento: **3.007 aprovados, 3 pulados, 10 excluídos; cobertura 75,91%; 480,05 s**.
+350 fontes/37 rascunhos/.env verificados; consolidação em
+`data/enterprise_baselines/e432b2-web-view-acceptance-2026-10-10.json`. Oito arquivos
+selecionados para publicação. Nenhuma ativação/reinício normal. Primeiro pendente:
+**E4.3.2b.3a, cancelamento HTTP/pr prazo**; depois **b.3b, consumidor web** com preservação
+da busca/indicadores/seleção e fallback para instalação ainda com backend antigo. Preparação
+em next-consumer-contract.md do pacote; não é implementação. Agenda SQL e E5 na sequência.

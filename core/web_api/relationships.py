@@ -116,6 +116,56 @@ def _page_response(page: QueryPage) -> dict:
     }
 
 
+def _view_response(view) -> dict:
+    return {
+        **_page_response(view.page),
+        "metrics": view.metrics,
+        "filtered_count": view.filtered_count,
+    }
+
+
+@router.get("/customers/view")
+def customer_view(
+    request: Request,
+    search: str = "",
+    status: str = "",
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
+    count_matches: bool = False,
+) -> dict:
+    """Indicadores globais e página; filtros reproduzem a visualização web existente."""
+    return _view_response(
+        request.app.state.relationship_service.list_customers_view(
+            search,
+            status=status,
+            limit=limit,
+            offset=offset,
+            count_matches=count_matches,
+        )
+    )
+
+
+@router.get("/suppliers/view")
+def supplier_view(
+    request: Request,
+    search: str = "",
+    status: str = "",
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
+    count_matches: bool = False,
+) -> dict:
+    """Mesma transação de leitura para contagens e fornecedores da página."""
+    return _view_response(
+        request.app.state.relationship_service.list_suppliers_view(
+            search,
+            status=status,
+            limit=limit,
+            offset=offset,
+            count_matches=count_matches,
+        )
+    )
+
+
 @router.get("/customers")
 def list_customers(
     request: Request,

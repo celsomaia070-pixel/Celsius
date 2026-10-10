@@ -307,6 +307,22 @@ class SupplierService:
                 check_control()
         return QueryPage(items, offset, limit, len(rows) > limit)
 
+    def search_view(self, search="", *, status="", limit=50, offset=0, count_matches=False):
+        from core.relationship_views import _read_view
+
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+            self._check_legacy()
+            return _read_view(
+                connection,
+                "suppliers",
+                _now(),
+                search=search,
+                status=status,
+                limit=limit,
+                offset=offset,
+                count_matches=count_matches,
+            )
+
 
 _supplier_service: SupplierService | None = None
 

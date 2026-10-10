@@ -1044,3 +1044,44 @@ Fechamento: **2.951 aprovados, 3 pulados, 10 excluídos; cobertura 75,86%; 471,4
 selecionados para publicação; instalação normal não reiniciada. **Primeiro pendente: E4.3.2b.2
 — contrato de visualização web com página/indicadores consistentes**, depois consumidor web
 com busca/navegação/cancelamento. Agenda SQL e E5 continuam pendentes.
+
+### E4.3.2b.2 — contrato da visualização web (10/10/2026, fechado no escopo)
+
+Novos GET /customers/view e /suppliers/view, opt-in, com página limitada e indicadores
+globais total/active/contactable/profiled. Filtros e página usam a mesma transação SQLite,
+incluindo writer externo em WAL. A lista antiga e a paginação das ferramentas permanecem
+compatíveis. A busca segue os valores/ordem do DTO exibido, incluindo ID, telefone, notas,
+tipo e datas; status é literal, como no filtro atual da web. Origem/conta validadas antes
+da leitura e na entrega, com cancelamento cooperativo quando há controle vinculado.
+
+Contagem dos resultados de busca livre é opcional: count_matches=true. Por padrão retorna
+filtered_count=null nesses casos; não é zero nem total global. has_more mantém a navegação.
+Sem busca textual, a contagem exata usa o cálculo simples de status na leitura dos indicadores.
+Medição inicial mostrou consulta contada de fornecedores mais lenta; evidência negativa mantida.
+
+144 regressões selecionadas passaram; após incluir falha SQL/recuperação, 56 testes do contrato
+passaram. Controles: escopo, conta, rejeição antes de ler, fonte não concedida sem inicializar
+base, snapshot, defaults/null, caracteres literais, limites, página vazia e acesso sem lista inteira.
+Ruff passou. A suíte ampla com fontes congeladas foi concluída no fechamento abaixo.
+
+Três amostras alternadas, 10 mil registros por módulo, saída equivalente; comparação contra
+lista completa + cálculo Python equivalente aos filtros/indicadores da web, sem navegador/LLM:
+clientes inicial 129,69 -> 44,32 ms, telefone padrão 141,18 -> 80,10 ms, status 125,81 -> 42,15 ms;
+fornecedores 111,65 -> 38,55 ms, telefone padrão 130,37 -> 88,51 ms, status 112,38 -> 41,31 ms.
+Telefone com contagem exata: fornecedores 125,46 -> 144,34 ms, ainda mais lento; clientes
+149,35 -> 136,66 ms. Não afirmar aceleração universal nem equivalência entre amostras de rodadas.
+Pico Python separado da medição de tempo: ~14,4 MB -> 62–65 KB em clientes, ~9,9 MB -> 63–67 KB
+em fornecedores. Não inclui memória nativa do SQLite. Indicadores ainda percorrem linhas SQL.
+
+Pacote `.tmp/enterprise-plan/E432b-web-20261010`. Frontend ainda usa a lista antiga: esta etapa
+prepara o contrato, não ativa paginação na tela nem cancelamento por desconexão HTTP. Próximo:
+E4.3.2b.3 — consumidor web, debounce, navegação, respostas atrasadas, métricas e cancelamento;
+depois agenda SQL/E5. Modelo, configuração global e instalação normal sem mudanças.
+
+Fechamento: **3.007 aprovados, 3 pulados, 10 excluídos; cobertura 75,91%; 480,05 s**.
+350 fontes verificadas e 37 rascunhos/configuração intactos. Consolidação em
+`data/enterprise_baselines/e432b2-web-view-acceptance-2026-10-10.json`. Oito arquivos para
+publicação; frontend/instalação normal não ativados. **Primeiro pendente: E4.3.2b.3a —
+cancelamento por desconexão HTTP e prazo das leituras**. Depois b.3b, consumidor web com
+paginação, métricas, busca, seleção e compatibilidade com servidor antigo durante atualização.
+Agenda SQL/E5 permanecem pendentes. Contrato detalhado de retomada no pacote privado.

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from typing import Any
 
 from core.business_records import BusinessRecord, BusinessRecordService, get_business_record_service
+from core.module_tool_access import require_sources
 from core.modules import MODULE_CUSTOMERS
+from core.operation_control import check_control
 from core.query_page import QueryPage
 from core.settings import get_settings
 from core.suppliers import Supplier, SupplierService, get_supplier_service
@@ -76,6 +79,21 @@ class RelationshipService:
         record = self._customer_record(customer_id)
         return self._customer_item(record)
 
+    def list_customers_view(self, search="", *, status="", limit=50, offset=0, count_matches=False):
+        require_sources("customers")
+        view = self.record_service.search_customer_view(
+            search,
+            status=status,
+            limit=limit,
+            offset=offset,
+            count_matches=count_matches,
+        )
+        return self._mapped_view(
+            view,
+            lambda payload: self._customer_item(BusinessRecord.from_dict(json.loads(payload))),
+            "customers",
+        )
+
     def save_customer(self, values: dict[str, Any], customer_id: str = "") -> dict[str, Any]:
         existing = self._customer_record(customer_id) if customer_id else None
         fields = dict(existing.fields) if existing else {}
@@ -140,6 +158,36 @@ class RelationshipService:
     def get_supplier(self, supplier_id: str) -> dict[str, Any]:
         supplier = self._supplier(supplier_id)
         return self._supplier_item(supplier)
+
+    def list_suppliers_view(self, search="", *, status="", limit=50, offset=0, count_matches=False):
+        require_sources("suppliers")
+        view = self.supplier_service.search_view(
+            search,
+            status=status,
+            limit=limit,
+            offset=offset,
+            count_matches=count_matches,
+        )
+        return self._mapped_view(
+            view,
+            lambda payload: self._supplier_item(Supplier.from_dict(json.loads(payload))),
+            "suppliers",
+        )
+
+    @staticmethod
+    def _mapped_view(view, mapper, source):
+        from core.relationship_views import RelationshipView
+
+        items = []
+        for payload in view.page.items:
+            check_control()
+            items.append(mapper(payload))
+        require_sources(source)
+        return RelationshipView(
+            QueryPage(items, view.page.offset, view.page.limit, view.page.has_more),
+            view.metrics,
+            view.filtered_count,
+        )
 
     def save_supplier(self, values: dict[str, Any], supplier_id: str = "") -> dict[str, Any]:
         existing = self._supplier(supplier_id) if supplier_id else None

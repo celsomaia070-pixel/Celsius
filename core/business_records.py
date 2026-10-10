@@ -369,6 +369,26 @@ class BusinessRecordService:
                 check_control()
         return QueryPage(items, offset, limit, len(rows) > limit)
 
+    def search_customer_view(
+        self, search="", *, status="", limit=50, offset=0, count_matches=False
+    ):
+        from core.operation_control import cancellable_lock
+        from core.relationship_views import _read_view
+
+        require_sources("customers")
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+            self._check_legacy_signature()
+            return _read_view(
+                connection,
+                "customers",
+                _now(),
+                search=search,
+                status=status,
+                limit=limit,
+                offset=offset,
+                count_matches=count_matches,
+            )
+
 
 _business_record_service: BusinessRecordService | None = None
 
