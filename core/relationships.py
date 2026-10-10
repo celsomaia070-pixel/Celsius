@@ -139,10 +139,30 @@ class RelationshipService:
             )
         return deleted
 
-    def format_customers(self, search: str = "", limit: int = 50) -> str:
-        items = self.list_customers(search)[: max(1, min(int(limit or 50), 200))]
+    def format_customers(
+        self,
+        search: str = "",
+        limit: int = 50,
+        *,
+        offset: int = 0,
+        status: str = "",
+        customer_type: str = "",
+        segment: str = "",
+    ) -> str:
+        page = self.record_service.search_page(
+            MODULE_CUSTOMERS,
+            search,
+            limit=limit,
+            offset=offset,
+            field_filters={"status": status, "tipo": customer_type, "segmento": segment},
+        )
+        items = [self._customer_item(record) for record in page.items]
         if not items:
-            return "Nenhum cliente encontrado no cadastro local."
+            return (
+                "Nenhum cliente encontrado nesta página."
+                if offset
+                else "Nenhum cliente encontrado no cadastro local."
+            )
         lines = [f"Clientes locais ({len(items)}):"]
         for item in items:
             details = [item["status"]]
@@ -154,12 +174,32 @@ class RelationshipService:
                 if value:
                     details.append(f"{label}: {value}")
             lines.append(f"- [{item['id']}] {item['name']} | {' | '.join(details)}")
+        self._page_notice(lines, page)
         return "\n".join(lines)
 
-    def format_suppliers(self, search: str = "", limit: int = 50) -> str:
-        items = self.list_suppliers(search)[: max(1, min(int(limit or 50), 200))]
+    def format_suppliers(
+        self,
+        search: str = "",
+        limit: int = 50,
+        *,
+        offset: int = 0,
+        status: str = "",
+        category: str = "",
+    ) -> str:
+        page = self.supplier_service.search_page(
+            search,
+            limit=limit,
+            offset=offset,
+            status=status,
+            category=category,
+        )
+        items = [self._supplier_item(supplier) for supplier in page.items]
         if not items:
-            return "Nenhum fornecedor encontrado no cadastro local."
+            return (
+                "Nenhum fornecedor encontrado nesta página."
+                if offset
+                else "Nenhum fornecedor encontrado no cadastro local."
+            )
         lines = [f"Fornecedores locais ({len(items)}):"]
         for item in items:
             details = [item["status"]]
@@ -172,7 +212,17 @@ class RelationshipService:
                 if value:
                     details.append(f"{label}: {value}")
             lines.append(f"- [{item['id']}] {item['name']} | {' | '.join(details)}")
+        self._page_notice(lines, page)
         return "\n".join(lines)
+
+    @staticmethod
+    def _page_notice(lines, page) -> None:
+        if page.offset or page.has_more:
+            lines.append(
+                f"\nMostrando registros {page.offset + 1} a {page.offset + len(page.items)}."
+            )
+        if page.has_more:
+            lines.append("Há mais resultados; a lista acima é parcial.")
 
     @staticmethod
     def _clean_values(values: dict[str, Any]) -> dict[str, str]:

@@ -5,7 +5,7 @@ Estado: E0 e E1.1/E1.2/E1.3 validadas no escopo registrado; E1.4 tem preparaçã
 verificação e recuperação implementadas em cópias isoladas. E1 continua em andamento:
 ativação/aceite na base real e limites de auditoria ainda pendentes. E2.1/E2.2 validadas no escopo
 incremental registrado; E2.3.1/E2.3.2/E2.3.3 validadas em 09/10/2026 no escopo descrito.
-E3.1/E3.2 e E4.1 validadas em 09/10/2026 no escopo registrado. E2/E3/E4 continuam
+E3.1/E3.2 e E4.1 validadas em 09/10/2026; E4.2 validada em 10/10/2026 no escopo registrado. E2/E3/E4 continuam
 em andamento; E5–E9 pendentes.
 Registro atual: [progresso empresarial](enterprise-progress.md).
 
@@ -218,8 +218,8 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | E0 | Auditoria atual | Inventário, baseline reproduzível e protocolo de testes | Concluída no escopo local; modelo real pendente em E3 |
 | E1 | E0 mínimo | Histórico do estoque, backup, propriedade/ACL; depois migração e fechamento | E1.1–E1.3 validadas; E1.4 prepara/recupera cópias e mantém legado local; aceite/ativação reais e limites de auditoria pendentes |
 | E2 | E0; E1 nas fontes alteradas | Consultas independentes e cancelamento; depois partida/stream/refresh | E2.1–E2.3.3 validadas no escopo registrado; chamada geral única, leituras independentes e prioridade/espera justa implementadas; corpus detalhado medido, ainda com truncamento e geração lenta; filtros/paginação e concorrência Qt pendentes |
-| E3 | E0; instrumentação de E2 | Configuração efetiva e fallback; depois orçamento de contexto | Pendente |
-| E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Pendente |
+| E3 | E0; instrumentação de E2 | Configuração efetiva e fallback; depois orçamento de contexto | Em andamento |
+| E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Em andamento |
 | E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | Pendente |
 | E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | Pendente |
 | E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | Pendente |
@@ -908,3 +908,47 @@ Checkpoint inclui somente 20 arquivos de código/testes/plano. Instalação norm
 Limitar materialização de registros em SQL, preservar busca Unicode e limites por conta/módulo;
 ampliar períodos da agenda sem descartar ações compostas. Depois, seguir fluxos da matriz E4/E5
 com evidência/artefatos; avaliação humana, E1 original e partes de E2/E3 permanecem pendentes.
+
+### E4.2 — páginas e filtros locais (09/10/2026; fechada no escopo em 10/10/2026)
+
+Clientes e fornecedores agora consultam uma página no SQLite, desserializando no máximo 200
+registros. Busca mantém Unicode, caracteres literais e os campos existentes; filtros exatos
+por status/tipo/segmento ou status/categoria usam parâmetros SQL. Desempate estável por rowid,
+sem migração de esquema ou cache de resultados privados. Lista parcial informa mais resultados;
+nenhum resultado na segunda página não é tratado como cadastro inteiro vazio.
+
+Parser comum: `acesse clientes e liste clientes na página 2`; `acesse fornecedores e liste
+fornecedores categoria "Aço"`; texto entre aspas pode incluir página. Comandos compostos,
+campos desconhecidos e páginas inválidas mantêm o pedido inteiro. Serviços completos usados
+pelas telas/exportação permanecem disponíveis; paginação das telas/API ainda pendente.
+
+Agenda ganhou hoje/amanhã/semana civil/mês e duas datas inclusivas, com validação anterior à
+leitura. `todos` inclui concluídos/cancelados no intervalo explícito, sem ignorar as datas.
+Corrigida decisão que interpretava «hoje» como pesquisa web mesmo com leitura exata da agenda;
+modo explicitamente escolhido e permissões continuam prevalecendo. Agenda ainda materializa
+os registros para interpretar datas legadas: paginação SQL desse módulo permanece pendente.
+
+404 regressões direcionadas passaram. Comparação sintética com 10 mil registros por módulo,
+três amostras, mesmos resultados: primeira página ~84 -> 11 ms em clientes; ~79 -> 14 ms em
+fornecedores. Pico de alocação Python ~8 MB -> 57 KB e ~6 MB -> 53 KB, respectivamente. Essa
+rodada antecede a checagem adicional de cancelamento nas listagens antigas; medição final e
+suíte ampla serão registradas no progresso. SQL ainda examina/ordena registros; não é SLA,
+avaliação multiusuário ou medição da memória nativa do SQLite.
+
+Retomada: `.tmp/enterprise-plan/E42-pagination-20261009`. Fechar medições/suíte/checkpoint antes
+de ampliar escopo. Próximo técnico: E4.3 — paginação dos consumidores e consultas cronológicas
+nos demais módulos; depois validadores e cobertura documental de E5. E1 original e partes de
+E2/E3/E4 continuam pendentes; não declarar piloto inteiro concluído.
+
+
+Fechamento em 10/10/2026: **2.862 aprovados, 3 pulados, 10 excluídos**;
+cobertura **75.55%**, duração total da suíte 411,97 s (384,01 s no XML dos testes). Uma execução foi interrompida
+sem XML final; log preservado em `full-suite-interrupted.log`, sem considerá-la aceita.
+Execução completa em `full-suite-accepted.*` / `coverage-accepted.json`; 343 fontes verificadas,
+37 rascunhos e configuração local preservados. Ruff check/format nos 15 arquivos Python.
+Consolidação privada em `data/enterprise_baselines/e42-pagination-acceptance-2026-10-09.json`.
+Instalação normal não reiniciada; esta etapa não comprova SLA/modelo/transporte reais.
+
+**Primeiro pendente: E4.3.1 — ordenação cronológica e contrato HTTP paginado opcional**.
+Depois E4.3.2: consumidores web/janela e agenda SQL; E5: critérios de conclusão e fontes.
+E4.2 está fechada no escopo descrito, sem declarar E4 ou o piloto inteiro concluído.

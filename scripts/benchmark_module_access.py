@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -153,6 +153,31 @@ def measure_local(settings, samples):
                     ["suppliers"],
                     "Fornecedor Aço",
                 ),
+                "customers_status": (
+                    'Acesse clientes e liste clientes com status "Ativo"',
+                    ["customers"],
+                    "Cliente Marília",
+                ),
+                "suppliers_status": (
+                    'Acesse fornecedores e liste fornecedores status "Ativo"',
+                    ["suppliers"],
+                    "Fornecedor Aço",
+                ),
+                "customers_page_two": (
+                    "Acesse clientes e liste clientes na página 2",
+                    ["customers"],
+                    "Nenhum cliente encontrado nesta página",
+                ),
+                "agenda_today": (
+                    "Acesse agenda e quais compromissos eu tenho hoje?",
+                    ["agenda"],
+                    "Compromisso de hoje",
+                ),
+                "agenda_tomorrow": (
+                    "Acesse agenda e mostre os compromissos amanhã",
+                    ["agenda"],
+                    "Compromisso de amanhã",
+                ),
             }
             for name, (message, modules, expected) in filtered.items():
                 durations = []
@@ -165,6 +190,10 @@ def measure_local(settings, samples):
                     assert job["access_modules"] == modules
                     if name == "stock_strict":
                         assert "Exatamente no mínimo" not in job["response"]
+                    if name == "agenda_today":
+                        assert "Compromisso de amanhã" not in job["response"]
+                    if name == "agenda_tomorrow":
+                        assert "Compromisso de hoje" not in job["response"]
                 result[name] = {
                     **distribution(durations),
                     "last_timings": job["timings"],
@@ -472,6 +501,13 @@ def main():
         relationships = get_relationship_service()
         relationships.save_customer({"nome": "Cliente Marília"})
         relationships.save_supplier({"nome": "Fornecedor Aço"})
+        for offset, title in ((0, "Compromisso de hoje"), (1, "Compromisso de amanhã")):
+            day = date.today() + timedelta(days=offset)
+            relationships.record_service.save_record(
+                "agenda",
+                title,
+                {"data_hora": f"{day.isoformat()} 15:00", "status": "Agendado"},
+            )
         stack.enter_context(patch.object(memory, "get_memory_service", forbidden))
         stack.enter_context(patch.object(rag, "get_rag_service", forbidden))
         stack.enter_context(patch.object(retrieval, "score_tools", forbidden))

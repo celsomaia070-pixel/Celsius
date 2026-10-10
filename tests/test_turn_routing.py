@@ -69,6 +69,53 @@ CASES = [
         "listar_fornecedores",
         {"filtro": "Comércio e serviços", "limite": 200},
     ),
+    ("CLIENTES", "Liste clientes na página 2", "listar_clientes", {"limite": 50, "inicio": 50}),
+    (
+        "FORNECEDORES",
+        "Mostre fornecedores página 3",
+        "listar_fornecedores",
+        {"limite": 50, "inicio": 100},
+    ),
+    (
+        "CLIENTES",
+        'Liste clientes com status "Ativo"',
+        "listar_clientes",
+        {"status": "Ativo", "limite": 200},
+    ),
+    (
+        "CLIENTES",
+        'Mostre clientes tipo "Empresa" na página 2',
+        "listar_clientes",
+        {"tipo": "Empresa", "limite": 50, "inicio": 50},
+    ),
+    (
+        "FORNECEDORES",
+        'Liste fornecedores categoria "Aço" página 1',
+        "listar_fornecedores",
+        {"categoria": "Aço", "limite": 50, "inicio": 0},
+    ),
+    (
+        "CLIENTES",
+        'Busque clientes por "Marília" na página 2',
+        "listar_clientes",
+        {"filtro": "Marília", "limite": 50, "inicio": 50},
+    ),
+    (
+        "CLIENTES",
+        'Mostre clientes por segmento "Serviços"',
+        "listar_clientes",
+        {"segmento": "Serviços", "limite": 200},
+    ),
+    ("AGENDA", "Mostre os compromissos amanhã", "listar_agenda", {"periodo": "amanha"}),
+    ("AGENDA", "Quais compromissos eu tenho hoje?", "listar_agenda", {"periodo": "hoje"}),
+    ("AGENDA", "Liste a agenda esta semana", "listar_agenda", {"periodo": "esta_semana"}),
+    ("AGENDA", "Liste compromissos deste mês", "listar_agenda", {"periodo": "este_mes"}),
+    (
+        "AGENDA",
+        "Mostre todos os compromissos de 09/10/2026 até 16/10/2026",
+        "listar_agenda",
+        {"data_inicio": "2026-10-09", "data_fim": "2026-10-16", "todos": True},
+    ),
 ]
 
 
@@ -104,7 +151,6 @@ def test_exact_read_plan_disables_unnecessary_preparation(module, command, tool,
     "module,command",
     [
         ("AGENDA", "Mostre os compromissos com Diego"),
-        ("AGENDA", "Mostre os compromissos amanhã"),
         ("AGENDA", "Mostre todos os compromissos e cancele os antigos"),
         ("DOCUMENTOS", "Liste documentos e gere uma prova"),
         ("DOCUMENTOS", "Mostre documentos sobre matemática"),
@@ -119,6 +165,17 @@ def test_exact_read_plan_disables_unnecessary_preparation(module, command, tool,
         ("CLIENTES", 'Liste clientes contendo ""'),
         ("CLIENTES", "Liste clientes ativos de Marília"),
         ("FORNECEDORES", "Liste fornecedores de eletrônicos"),
+        ("CLIENTES", 'Liste clientes categoria "Aço"'),
+        ("FORNECEDORES", 'Liste fornecedores segmento "Serviços"'),
+        ("CLIENTES", 'Liste clientes status "Ativo" e envie uma mensagem'),
+        ("CLIENTES", "Liste clientes página 0"),
+        ("CLIENTES", "Liste clientes página 10000"),
+        ("CLIENTES", "Liste clientes página 2 e gere um relatório"),
+        ("AGENDA", "Mostre os compromissos amanhã e cancele o primeiro"),
+        ("AGENDA", "Mostre os compromissos amanhã hoje"),
+        ("AGENDA", "Liste a agenda de 31/02/2026 até 03/03/2026"),
+        ("AGENDA", "Liste a agenda de 16/10/2026 até 09/10/2026"),
+        ("AGENDA", "Liste compromissos nos próximos 14 dias amanhã"),
     ],
 )
 def test_filters_compounds_and_quotes_keep_the_complete_request(module, command):
@@ -283,3 +340,11 @@ def test_filtered_read_cannot_use_a_different_granted_module(
 def test_generic_quoted_filter_without_module_does_not_inherit_access():
     plan = plan_turn('Busque por "São Paulo"', allow_unscoped_reads=False)
     assert not plan.tool and not plan.authorized_sources
+
+
+def test_explicit_mode_policy_remains_in_force_for_exact_agenda_read(settings):
+    access = access_for("AGENDA", "Quais compromissos eu tenho hoje?")
+    plan = plan_turn(access.request.command, access=access)
+    assert resolve_turn_mode(plan) == "executor"
+    assert resolve_turn_mode(plan, requested="pesquisador") == "pesquisador"
+    assert not plan.skips_model("pesquisador")

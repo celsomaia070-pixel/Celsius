@@ -699,10 +699,24 @@ def _abrir_url(target_url: str) -> str | ToolResult:
 # ── Estoque tool functions ────────────────────────────────────
 
 
-def _tool_listar_clientes(filtro: str = "", limite: int = 50) -> str:
+def _tool_listar_clientes(
+    filtro: str = "",
+    limite: int = 50,
+    inicio: int = 0,
+    status: str = "",
+    tipo: str = "",
+    segmento: str = "",
+) -> str:
     from core.relationships import get_relationship_service
 
-    return get_relationship_service().format_customers(filtro, limite)
+    return get_relationship_service().format_customers(
+        filtro,
+        limite,
+        offset=inicio,
+        status=status,
+        customer_type=tipo,
+        segment=segmento,
+    )
 
 
 def _tool_cadastrar_cliente(
@@ -733,10 +747,22 @@ def _tool_cadastrar_cliente(
     return f"Cliente cadastrado com sucesso. ID: {item['id']} | Nome: {item['name']}"
 
 
-def _tool_listar_fornecedores(filtro: str = "", limite: int = 50) -> str:
+def _tool_listar_fornecedores(
+    filtro: str = "",
+    limite: int = 50,
+    inicio: int = 0,
+    status: str = "",
+    categoria: str = "",
+) -> str:
     from core.relationships import get_relationship_service
 
-    return get_relationship_service().format_suppliers(filtro, limite)
+    return get_relationship_service().format_suppliers(
+        filtro,
+        limite,
+        offset=inicio,
+        status=status,
+        category=categoria,
+    )
 
 
 def _tool_cadastrar_fornecedor(
@@ -921,21 +947,37 @@ def _tool_gerar_relatorio_local(
     )
 
 
-def _tool_listar_agenda(dias: int = 14, todos: bool = False) -> ToolResult:
-    from core.agenda import get_agenda_service
+def _tool_listar_agenda(
+    dias: int = 14,
+    todos: bool = False,
+    periodo: str = "",
+    data_inicio: str = "",
+    data_fim: str = "",
+) -> ToolResult:
+    from core.agenda import agenda_date_range, get_agenda_service
 
+    try:
+        bounds = agenda_date_range(periodo, data_inicio, data_fim)
+    except ValueError as exc:
+        return ToolResult.failure("listar_agenda", ToolErrorCode.VALIDATION, str(exc))
     service = get_agenda_service()
     dias = max(1, min(int(dias or 14), 365))
-    events = service.list_events(include_done=True) if todos else service.upcoming(days=dias)
+    if bounds:
+        events = service.list_events_between(*bounds, include_done=todos)
+        period = f"Agenda — de {bounds[0]:%d/%m/%Y} a {bounds[1]:%d/%m/%Y}"
+    else:
+        events = service.list_events(include_done=True) if todos else service.upcoming(days=dias)
+        period = "Todos os compromissos cadastrados" if todos else f"Agenda — próximos {dias} dias"
     if not events:
         text = (
-            "Nenhum compromisso cadastrado na agenda local."
+            f"Nenhum compromisso no período de {bounds[0]:%d/%m/%Y} a {bounds[1]:%d/%m/%Y}."
+            if bounds
+            else "Nenhum compromisso cadastrado na agenda local."
             if todos
             else f"Nenhum compromisso nos próximos {dias} dias na agenda local."
         )
         return ToolResult.success("listar_agenda", text)
 
-    period = "Todos os compromissos cadastrados" if todos else f"Agenda — próximos {dias} dias"
     count = "1 compromisso" if len(events) == 1 else f"{len(events)} compromissos"
     lines = [f"**{period} ({count})**", ""]
     references = []
@@ -1785,12 +1827,28 @@ REGISTRO_FERRAMENTAS = [
     # ── Estoque ────────────────────────────────────────────────
     Ferramenta(
         nome="listar_clientes",
-        descricao="Lista clientes reais cadastrados localmente. Use para consultar clientes sem inventar dados.",
+        descricao="Lista uma página de clientes reais. Se houver mais resultados, incremente inicio pelo limite, mantendo os filtros; não declare a página como cadastro completo.",
         schema={
             "type": "object",
             "properties": {
                 "filtro": {"type": "string", "description": "Nome, documento ou contato"},
-                "limite": {"type": "integer", "description": "Maximo de resultados"},
+                "limite": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Resultados por página (padrão 50)",
+                },
+                "inicio": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Quantidade de resultados anteriores a pular (padrão 0)",
+                },
+                "status": {
+                    "type": "string",
+                    "description": "Status exato, sem diferenciar maiúsculas",
+                },
+                "tipo": {"type": "string", "description": "Tipo exato de cliente"},
+                "segmento": {"type": "string", "description": "Segmento exato do cadastro"},
             },
         },
         funcao=_tool_listar_clientes,
@@ -1815,7 +1873,7 @@ REGISTRO_FERRAMENTAS = [
     ),
     Ferramenta(
         nome="listar_fornecedores",
-        descricao="Lista fornecedores reais cadastrados localmente. Use para consultar fornecedores sem inventar dados.",
+        descricao="Lista uma página de fornecedores reais. Se houver mais resultados, incremente inicio pelo limite, mantendo os filtros; não declare a página como cadastro completo.",
         schema={
             "type": "object",
             "properties": {
@@ -1823,7 +1881,19 @@ REGISTRO_FERRAMENTAS = [
                     "type": "string",
                     "description": "Nome, documento, categoria ou produto",
                 },
-                "limite": {"type": "integer", "description": "Maximo de resultados"},
+                "limite": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Resultados por página (padrão 50)",
+                },
+                "inicio": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Quantidade de resultados anteriores a pular (padrão 0)",
+                },
+                "status": {"type": "string", "description": "Status exato do cadastro"},
+                "categoria": {"type": "string", "description": "Categoria exata do fornecedor"},
             },
         },
         funcao=_tool_listar_fornecedores,
@@ -1979,7 +2049,7 @@ REGISTRO_FERRAMENTAS = [
     ),
     Ferramenta(
         nome="listar_agenda",
-        descricao="Lista compromissos da agenda local. Use todos=true quando o usuário solicitar TODOS os compromissos, sem limitar o período. Referências internas servem para outras ferramentas e não devem aparecer na resposta.",
+        descricao="Lista compromissos locais. Use periodo para datas civis ou data_inicio/data_fim inclusivas. Sem datas, todos=true lista toda a agenda; com datas inclui concluídos/cancelados dentro do intervalo. Referências internas não devem aparecer na resposta.",
         schema={
             "type": "object",
             "properties": {
@@ -1989,7 +2059,20 @@ REGISTRO_FERRAMENTAS = [
                 },
                 "todos": {
                     "type": "boolean",
-                    "description": "Consulta todos os registros, incluindo passados, concluídos e cancelados, sem limite de dias. Padrão: false.",
+                    "description": "Inclui concluídos/cancelados; sem datas consulta todos os registros. Padrão: false.",
+                },
+                "periodo": {
+                    "type": "string",
+                    "enum": ["hoje", "amanha", "esta_semana", "este_mes"],
+                    "description": "Período no calendário local",
+                },
+                "data_inicio": {
+                    "type": "string",
+                    "description": "Primeira data inclusiva, DD/MM/AAAA ou AAAA-MM-DD",
+                },
+                "data_fim": {
+                    "type": "string",
+                    "description": "Última data inclusiva, DD/MM/AAAA ou AAAA-MM-DD",
                 },
             },
         },

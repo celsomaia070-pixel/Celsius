@@ -11,7 +11,7 @@ from core.file_security import validate_managed_path
 from core.json_persistence import locked_path, read_json
 from core.legacy_storage import legacy_signature, require_unchanged_legacy
 from core.module_tool_access import protect_service, protect_source
-from core.operation_control import check_control
+from core.operation_control import cancellable_lock, check_control
 from core.settings import get_settings
 from core.sqlite_store import connect, db_path_for
 
@@ -133,12 +133,12 @@ class SupplierService:
         return Supplier.from_dict(json.loads(row["payload"])) if row else None
 
     def list_all(self) -> list[Supplier]:
-        with self._lock, connect(self.data_file) as connection:
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
             self._check_legacy()
-            suppliers = [
-                Supplier.from_dict(json.loads(row["payload"]))
-                for row in connection.execute("SELECT payload FROM suppliers")
-            ]
+            suppliers = []
+            for row in connection.execute("SELECT payload FROM suppliers"):
+                check_control()
+                suppliers.append(Supplier.from_dict(json.loads(row["payload"])))
             check_control()
             return sorted(suppliers, key=lambda supplier: supplier.nome.lower())
 
@@ -249,7 +249,7 @@ class SupplierService:
         if not query:
             return self.list_all()
 
-        with self._lock:
+        with cancellable_lock(self._lock):
             return [
                 supplier
                 for supplier in self.list_all()
@@ -261,6 +261,51 @@ class SupplierService:
                 or query in supplier.produtos.lower()
                 or query in supplier.status.lower()
             ]
+
+    def search_page(
+        self,
+        term: str = "",
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        status: str = "",
+        category: str = "",
+    ):
+        from core.query_page import QueryPage, controlled_query, page_bounds
+
+        limit, offset = page_bounds(limit, offset)
+        query = term.strip().lower()
+        clauses, arguments = [], []
+        if query:
+            # São os mesmos campos pesquisáveis de search(), sem incluir chaves do JSON.
+            fields = ("nome", "contato", "email", "categoria", "documento", "produtos", "status")
+            clauses.append(
+                "("
+                + " OR ".join(
+                    "instr(celsius_lower(json_extract(payload, ?)), ?) > 0" for _ in fields
+                )
+                + ")"
+            )
+            for name in fields:
+                arguments.extend((f"$.{name}", query))
+        for name, value, default in (("status", status, "Ativo"), ("categoria", category, "")):
+            if value.strip():
+                clauses.append("celsius_lower(COALESCE(json_extract(payload, ?), ?)) = ?")
+                arguments.extend((f"$.{name}", default, value.strip().lower()))
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+            self._check_legacy()
+            with controlled_query(connection):
+                where = " WHERE " + " AND ".join(clauses) if clauses else ""
+                rows = connection.execute(
+                    "SELECT payload FROM suppliers"
+                    + where
+                    + " ORDER BY celsius_lower(json_extract(payload, '$.nome')), rowid ASC "
+                    "LIMIT ? OFFSET ?",
+                    (*arguments, limit + 1, offset),
+                ).fetchall()
+                items = [Supplier.from_dict(json.loads(row["payload"])) for row in rows[:limit]]
+                check_control()
+        return QueryPage(items, offset, limit, len(rows) > limit)
 
 
 _supplier_service: SupplierService | None = None

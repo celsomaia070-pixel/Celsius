@@ -30,6 +30,36 @@ def _read_words(text: str) -> str:
 def agenda_list_arguments(text: str) -> dict | None:
     """Only shortcut complete listing requests; leave filters and compound tasks to the agent."""
     words = _read_words(text)
+    relative = re.fullmatch(
+        r"(.+?) (?:de |para |n[ao] )?(hoje|amanha|esta semana|este mes|deste mes)", words
+    )
+    if relative and "proximos" not in relative[1]:
+        base = agenda_list_arguments(relative[1])
+        if base is not None and base.keys() <= {"dias", "todos"}:
+            return {
+                "periodo": relative[2].replace("deste", "este").replace(" ", "_"),
+                **({"todos": True} if base.get("todos") else {}),
+            }
+    dates = re.fullmatch(
+        r"(.+?) (?:de|entre) (\d{1,2}) (\d{1,2}) (\d{4}) (?:a|ate|e) (\d{1,2}) (\d{1,2}) (\d{4})",
+        words,
+    )
+    if dates and "proximos" not in dates[1]:
+        base = agenda_list_arguments(dates[1])
+        if base is not None and base.keys() <= {"dias", "todos"}:
+            from core.agenda import agenda_date_range
+
+            start = f"{dates[4]}-{int(dates[3]):02}-{int(dates[2]):02}"
+            end = f"{dates[7]}-{int(dates[6]):02}-{int(dates[5]):02}"
+            try:
+                agenda_date_range(start=start, end=end)
+            except ValueError:
+                return None
+            return {
+                "data_inicio": start,
+                "data_fim": end,
+                **({"todos": True} if base.get("todos") else {}),
+            }
     if re.fullmatch(
         r"quais (?:sao )?(?:os )?(?:meus )?compromissos"
         r"(?: (?:eu )?tenho| (?:estao )?(?:marcados|agendados|cadastrados))?",
@@ -157,12 +187,39 @@ def filtered_module_read(text: str, sources=()) -> tuple[str, dict, str] | None:
         return "itens_estoque_baixo", {"estrito": True}, "inventory"
     if re.fullmatch(rf"{action} (?:(?:os|as) )?(?:{stock}) (?:que )?precisam de reposicao", words):
         return "itens_estoque_baixo", {}, "inventory"
+    page = re.fullmatch(
+        rf"{action} (?:os )?(clientes|fornecedores) (?:na |da )?pagina (\d{{1,4}})", words
+    )
+    if page and int(page[2]) > 0:
+        source = "customers" if page[1] == "clientes" else "suppliers"
+        tool = "listar_clientes" if source == "customers" else "listar_fornecedores"
+        return tool, {"limite": 50, "inicio": (int(page[2]) - 1) * 50}, source
     quoted = re.fullmatch(
-        r"(.*?)\s+(['\"])([^'\"\r\n]{1,160})\2[.!?]*", strip_task_prefix(text).strip()
+        r"(.*?)\s+(['\"])([^'\"\r\n]{1,160})\2(.*?)[.!?]*", strip_task_prefix(text).strip()
     )
     if not quoted or not quoted[3].strip():
         return None
+    page_arguments = {"limite": 200}
+    if quoted[4].strip():
+        suffix = re.fullmatch(r"(?:na |da )?pagina (\d{1,4})", _read_words(quoted[4]))
+        if not suffix or int(suffix[1]) < 1:
+            return None
+        page_arguments = {"limite": 50, "inicio": (int(suffix[1]) - 1) * 50}
     prefix = _read_words(quoted[1])
+    structured = re.fullmatch(
+        rf"{action} (?:os )?(clientes|fornecedores) (?:com |por )?"
+        r"(status|tipo|segmento|categoria)",
+        prefix,
+    )
+    if structured:
+        source = "customers" if structured[1] == "clientes" else "suppliers"
+        valid_fields = (
+            {"status", "tipo", "segmento"} if source == "customers" else {"status", "categoria"}
+        )
+        if structured[2] not in valid_fields:
+            return None
+        tool = "listar_clientes" if source == "customers" else "listar_fornecedores"
+        return tool, {structured[2]: quoted[3].strip(), **page_arguments}, source
     target = re.fullmatch(
         r"(?:busque|buscar|pesquise|pesquisar|liste|listar|mostre|mostrar|consulte|consultar) "
         r"(?:os )?(clientes|fornecedores) (?:por|contendo|que contenham|com o texto|com texto)",
@@ -176,11 +233,11 @@ def filtered_module_read(text: str, sources=()) -> tuple[str, dict, str] | None:
             prefix,
         ):
             tool = "listar_clientes" if source == "customers" else "listar_fornecedores"
-            return tool, {"filtro": quoted[3].strip(), "limite": 200}, source
+            return tool, {"filtro": quoted[3].strip(), **page_arguments}, source
     if target:
         source = "customers" if target[1] == "clientes" else "suppliers"
         tool = "listar_clientes" if source == "customers" else "listar_fornecedores"
-        return tool, {"filtro": quoted[3].strip(), "limite": 200}, source
+        return tool, {"filtro": quoted[3].strip(), **page_arguments}, source
     return None
 
 

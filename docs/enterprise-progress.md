@@ -1955,3 +1955,79 @@ o contexto e falhar explicitamente. Não declarar sucesso de tarefas documentais
 Checkpoint autorizado em `E32-context-20261009/git-selection.json` e `git-checkpoint.json`.
 Próximo pacote técnico: **E4.2 — consultas paginadas e filtros estruturados**, evitando carregar
 todos os registros para mostrar uma página; depois ampliar agenda e os demais módulos da matriz.
+
+
+## E4.2 — páginas e períodos (09/10/2026; fechada no escopo em 10/10/2026)
+
+Pacote `.tmp/enterprise-plan/E42-pagination-20261009`. Paginação SQL em clientes/fornecedores
+com limite + 1 para identificar continuação, desserialização apenas da página e filtros exatos.
+Mantidas regras de busca Unicode e campos anteriores; `%`, `_` e aspas são dados literais.
+Permissões de conta/módulo verificadas no serviço, sem liberar fonte por cache/sidebar/histórico.
+Formato informa parcialidade e diferencia página vazia de cadastro vazio. Não altera CRUD nem
+listagens completas consumidas pelas telas e exportações. Não há alteração de esquema/modelo.
+
+Controle verifica cancelamento na espera pelo lock e no progress handler SQL, propaga a
+exceção original e limpa handler/lock em falha. Listagens completas preservadas também checam
+cancelamento entre registros. Busy timeout da conexão SQLite permanece 10 s; uma espera nativa
+por escritor não tem interrupção imediata demonstrada. Ordenação empresarial de datas textuais
+mantém o comportamento legado; correção cronológica fora da agenda ainda pendente.
+
+Agenda: períodos civis e intervalos inclusivos; datas inválidas/misturadas falham antes da leitura.
+Referências internas continuam fora do texto ao usuário. Uma regressão nova encontrou «hoje»
+levando leitura exata ao modo pesquisador; decisão agora usa a fonte comprovada para o atalho,
+preservando seleção explícita e política do modo. Tentativa com três falhas preservada; rerun
+aceito: 404 testes direcionados em 40,16 s. Nenhum resultado antigo foi escondido ou editado.
+
+Benchmark de serviços com 10 mil registros, três amostras e checagem de IDs: redução de tempo
+na primeira página e de alocação Python; resultado final em `benchmark-final-10000.json`.
+Leitura/coordenador reais em corpus pequeno, sem transporte/modelo, em `coordinator-final.json`.
+Tempos sem tracemalloc; pico Python em chamada separada. Não mede memória nativa SQLite,
+base empresarial real, latência fria/quente de modelo ou SLA. Suíte ampla aceita no fechamento abaixo.
+
+
+Medição final sem concorrência com testes, 10 mil registros por módulo, três amostras:
+
+| Consulta | Algoritmo completo anterior (ms) | Página SQL (ms) |
+| --- | ---: | ---: |
+| Clientes: primeira página | 80,44 | 10,80 |
+| Clientes: texto Unicode | 82,89 | 27,52 |
+| Clientes: status exato | 80,83 | 18,13 |
+| Fornecedores: primeira página | 75,44 | 11,92 |
+| Fornecedores: texto Unicode | 78,73 | 35,88 |
+| Fornecedores: status exato | 78,00 | 14,06 |
+
+Pico Python da primeira página: clientes 8.043.640 -> 58.321 bytes; fornecedores
+6.103.642 -> 53.495 bytes. Compara os dois algoritmos no mesmo código/ambiente, com controle
+de cancelamento habilitado; não compara instalações ou releases antigas diferentes.
+Coordenador/serviços/persistência reais, corpus pequeno, três amostras: clientes status
+170,152 ms, fornecedores status 169,127 ms, segunda página vazia 169,908 ms, agenda hoje
+171,309 ms e amanhã 172,478 ms; todos sem modelo. PDF/DOCX e formulário sintéticos preservados.
+
+Suíte ampla conjunta concluída com 343 fontes fixadas em `sources-final.json`; 37 rascunhos
+e configuração local idênticos ao checkpoint anterior. Ruff check/format em 14 arquivos Python.
+
+
+A primeira suíte ampla desta etapa terminou com 2.860 aprovados e duas expectativas antigas
+reprovadas: listagens para amanhã eram obrigadas a ir ao modelo. Atualizados apenas esses dois
+casos para o filtro novo; compostos permanecem fora do atalho. Log/XML/cobertura em
+`full-suite-initial.*` / `coverage-initial.json`; 240 testes de compatibilidade passaram.
+Rerun amplo aceito no fechamento abaixo, com 343 fontes fixadas novamente. Não usar a execução inicial como
+aceite. A lista de publicação inclui agora 15 Python e dois documentos.
+
+Inspeção do próximo pacote confirmou em base isolada que datas empresariais DD/MM e ISO eram
+ordenadas como texto: 30/09 aparecia antes de 01/10. Probe funcional sem medição de tempo em
+`E43-consumers-20261009/date-order-probe.json`. Corrigir e medir após este checkpoint, junto aos
+contratos de paginação dos consumidores; sem ativar cortes silenciosos nas telas existentes.
+
+
+Fechamento em 10/10/2026: **2.862 aprovados, 3 pulados, 10 excluídos**;
+cobertura **75.55%**, duração total da suíte 411,97 s (384,01 s no XML dos testes). Uma execução foi interrompida
+sem XML final; log preservado em `full-suite-interrupted.log`, sem considerá-la aceita.
+Execução completa em `full-suite-accepted.*` / `coverage-accepted.json`; 343 fontes verificadas,
+37 rascunhos e configuração local preservados. Ruff check/format nos 15 arquivos Python.
+Consolidação privada em `data/enterprise_baselines/e42-pagination-acceptance-2026-10-09.json`.
+Instalação normal não reiniciada; esta etapa não comprova SLA/modelo/transporte reais.
+
+**Primeiro pendente: E4.3.1 — ordenação cronológica e contrato HTTP paginado opcional**.
+Depois E4.3.2: consumidores web/janela e agenda SQL; E5: critérios de conclusão e fontes.
+E4.2 está fechada no escopo descrito, sem declarar E4 ou o piloto inteiro concluído.

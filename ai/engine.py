@@ -279,8 +279,8 @@ def gerar_resposta(
                 )
             check_control(should_cancel, prompt_dict.get("deadline"))
             response = str(result)
-            if plan.arguments.get("limite"):
-                response += "\n\nEsta consulta mostra até 200 registros."
+            if plan.arguments.get("limite") and plan.source not in {"customers", "suppliers"}:
+                response += f"\n\nEsta consulta mostra até {plan.arguments['limite']} registros."
             if fn_chunk:
                 fn_chunk(response)
             return response

@@ -115,6 +115,20 @@ def resolve_turn_mode(
         return get_mode(requested).id
     if plan.intent.kind in {"conversation", "general"} and not plan.intent.explicit_task:
         return "assistente" if work_mode else get_mode(requested).id
+    if plan.path == "read":
+        from core.settings import get_settings
+
+        # Uma fonte exata tem precedência sobre pistas como «hoje», que sugerem web.
+        # A escolha explícita de outro modo e sua lista de ferramentas continuam valendo.
+        default_mode = get_mode(get_settings().agent.default_mode).id
+        if not parse_mode_command(plan.intent.text) and (
+            not requested or get_mode(requested).id == default_mode
+        ):
+            candidate = {"inventory": "estoque", "knowledge": "documentos"}.get(
+                plan.source, "executor"
+            )
+            if direct_tool_allowed(plan.tool, candidate, None):
+                return candidate
     if plan.path == "inventory_report":
         from core.settings import get_settings
 

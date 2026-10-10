@@ -193,14 +193,21 @@ class BusinessRecordService:
         return record
 
     def list_by_module(self, module_id: str) -> list[BusinessRecord]:
+        from core.operation_control import cancellable_lock, check_control
+
         require_sources(module_id)
         self._check_legacy_signature()
-        with self._lock, connect(self.data_file) as connection:
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
             rows = connection.execute(
                 "SELECT payload FROM business_records WHERE module_id = ?", (module_id,)
             )
-            records = [BusinessRecord.from_dict(json.loads(row["payload"])) for row in rows]
-            return sorted(records, key=lambda record: record.updated_at, reverse=True)
+            records = []
+            for row in rows:
+                check_control()
+                records.append(BusinessRecord.from_dict(json.loads(row["payload"])))
+            result = sorted(records, key=lambda record: record.updated_at, reverse=True)
+            check_control()
+            return result
 
     def get(self, record_id: str) -> BusinessRecord | None:
         self._scope_filter()
@@ -287,6 +294,56 @@ class BusinessRecordService:
             if query in record.title.lower()
             or any(query in value.lower() for value in record.fields.values())
         ]
+
+    def search_page(
+        self,
+        module_id: str,
+        term: str = "",
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        field_filters: dict[str, str] | None = None,
+    ):
+        from core.operation_control import cancellable_lock, check_control
+        from core.query_page import QueryPage, controlled_query, page_bounds
+
+        require_sources(module_id)
+        limit, offset = page_bounds(limit, offset)
+        query = term.strip().lower()
+        clauses = ["module_id = ?"]
+        arguments = [module_id]
+        if query:
+            clauses.append(
+                "(instr(celsius_lower(json_extract(payload, '$.title')), ?) > 0 OR EXISTS "
+                "(SELECT 1 FROM json_each(payload, '$.fields') "
+                "WHERE instr(celsius_lower(value), ?) > 0))"
+            )
+            arguments.extend((query, query))
+        for key, value in (field_filters or {}).items():
+            if not value.strip():
+                continue
+            clauses.append(
+                "celsius_lower(COALESCE((SELECT value FROM json_each(payload, '$.fields') "
+                "WHERE key = ?), ?)) = ?"
+            )
+            default = "Ativo" if module_id == "customers" and key == "status" else ""
+            arguments.extend((key, default, value.strip().lower()))
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+            self._check_legacy_signature()
+            with controlled_query(connection):
+                # Preserva a ordem histórica; rowid desempata datas iguais entre páginas.
+                rows = connection.execute(
+                    "SELECT payload FROM business_records WHERE "
+                    + " AND ".join(clauses)
+                    + " ORDER BY json_extract(payload, '$.updated_at') DESC, rowid ASC "
+                    "LIMIT ? OFFSET ?",
+                    (*arguments, limit + 1, offset),
+                ).fetchall()
+                items = [
+                    BusinessRecord.from_dict(json.loads(row["payload"])) for row in rows[:limit]
+                ]
+                check_control()
+        return QueryPage(items, offset, limit, len(rows) > limit)
 
 
 _business_record_service: BusinessRecordService | None = None

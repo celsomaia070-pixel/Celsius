@@ -1,3 +1,4 @@
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from unicodedata import category, normalize
@@ -5,6 +6,7 @@ from unicodedata import category, normalize
 from core.business_records import BusinessRecord, BusinessRecordService, get_business_record_service
 from core.module_tool_access import protect_service, protect_source
 from core.modules import MODULE_AGENDA
+from core.operation_control import check_control
 
 ACTIVE_AGENDA_STATUSES = {"", "Agendado", "Confirmado", "Remarcar"}
 DONE_AGENDA_STATUSES = {"Concluido", "Cancelado"}
@@ -40,6 +42,7 @@ class AgendaService:
     def list_events(self, *, include_done: bool = False) -> list[AgendaEvent]:
         events = []
         for record in self.record_service.list_by_module(MODULE_AGENDA):
+            check_control()
             event = self._event_from_record(record)
             if event is None:
                 continue
@@ -47,6 +50,22 @@ class AgendaService:
                 continue
             events.append(event)
         return sorted(events, key=lambda event: event.starts_at)
+
+    def list_events_between(
+        self,
+        start: date,
+        end: date,
+        *,
+        include_done: bool = False,
+    ) -> list[AgendaEvent]:
+        if end < start:
+            raise ValueError("A data final deve ser igual ou posterior à inicial.")
+        result = []
+        for event in self.list_events(include_done=include_done):
+            check_control()
+            if start <= event.starts_at.date() <= end:
+                result.append(event)
+        return result
 
     def upcoming(self, *, now: datetime | None = None, days: int = 14) -> list[AgendaEvent]:
         now = now or datetime.now()
@@ -151,6 +170,47 @@ def parse_agenda_datetime(value: str, *, today: date | None = None) -> datetime 
             return datetime.combine(base_day, parsed.time())
         return parsed
     return None
+
+
+def agenda_date_range(
+    period: str = "",
+    start: str = "",
+    end: str = "",
+    *,
+    today: date | None = None,
+) -> tuple[date, date] | None:
+    """Datas civis inclusivas; não confundir amanhã com as próximas 24 horas."""
+    today = today or date.today()
+    period = _strip_accents(period).lower().replace("_", " ").strip()
+    if period and (start or end):
+        raise ValueError("Use um período relativo ou duas datas, sem combiná-los.")
+    if period == "hoje":
+        return today, today
+    if period == "amanha":
+        tomorrow = today + timedelta(days=1)
+        return tomorrow, tomorrow
+    if period == "esta semana":
+        monday = today - timedelta(days=today.weekday())
+        return monday, monday + timedelta(days=6)
+    if period == "este mes":
+        return today.replace(day=1), today.replace(day=monthrange(today.year, today.month)[1])
+    if period:
+        raise ValueError("Período não reconhecido: use hoje, amanhã, esta semana ou este mês.")
+    if not start and not end:
+        return None
+
+    def civil_date(value):
+        for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(value.strip(), fmt).date()
+            except ValueError:
+                continue
+        raise ValueError("Informe as duas datas no formato DD/MM/AAAA ou AAAA-MM-DD.")
+
+    first, last = civil_date(start), civil_date(end)
+    if last < first:
+        raise ValueError("A data final deve ser igual ou posterior à inicial.")
+    return first, last
 
 
 def _parse_int(value: str, default: int) -> int:
