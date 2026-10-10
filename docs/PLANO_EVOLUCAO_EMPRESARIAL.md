@@ -984,3 +984,25 @@ Depois seguir E5, mantendo as pendências de ativação/avaliação descritas no
 
 Retomada incremental de E4.3.2: medir e acelerar interpretação comum de datas da agenda,
 preservando formatos legados; depois paginação/consumidores com os cuidados acima.
+
+### E4.3.2a — interpretação rápida da agenda (10/10/2026, fechada no escopo)
+
+Medição confirmou custo de tentar oito formatos para datas comuns. Caminho direto para
+DD/MM/AAAA e ISO com data/hora/segundos, e HH:MM; validação por datetime, mantendo fallback
+strptime para formas legadas. Formatos aceitos, datas inválidas, ano curto, espaços, acentos,
+hora ligada ao dia da requisição e rejeição anterior de timezone/frações na agenda preservados.
+Não confundir esse contrato com o updated_at empresarial, que admite ISO na chave de ordenação.
+
+374 regressões direcionadas passaram; versão final do parser: 46 testes passaram. Em serviços
+e SQLite reais com 10 mil registros sintéticos ISO: consulta do mesmo dia ~892,85 -> 194,22 ms,
+mesmos 357 IDs, três amostras. Não mede modelo, GPU, transporte ou coleção empresarial real.
+Agenda ainda materializa a coleção; melhoria não fecha a paginação SQL/consumidores de E4.3.2.
+Formato legado com ano curto não teve ganho demonstrado; não alegar aceleração universal.
+
+Evidência/retomada: `.tmp/enterprise-plan/E432-agenda-20261010`; snapshot da função anterior,
+benchmarks antes/depois e hashes de 345 fontes. Suíte ampla aceita: **2.931 aprovados,
+3 pulados, 10 excluídos; cobertura 75,59%; 402,46 s**. 37 rascunhos e configuração intactos.
+Consolidação: `data/enterprise_baselines/e432a-agenda-acceptance-2026-10-10.json`.
+**Primeiro pendente após o fechamento: E4.3.2b — consumidores paginados e canceláveis**, com
+métricas totais/busca da web e preservação de seleção/fechamento da janela; agenda SQL permanece
+na sequência, respeitando datas legadas e snapshot/ACL. E5 ainda pendente.

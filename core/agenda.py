@@ -1,3 +1,4 @@
+import re
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -11,6 +12,11 @@ from core.operation_control import check_control
 ACTIVE_AGENDA_STATUSES = {"", "Agendado", "Confirmado", "Remarcar"}
 DONE_AGENDA_STATUSES = {"Concluido", "Cancelado"}
 DEFAULT_REMINDER_MINUTES = 15
+
+_CLOCK_SUFFIX = r"(?: ([0-9]{2}):([0-9]{2})(?::([0-9]{2}))?)?"
+_STANDARD_DMY = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})" + _CLOCK_SUFFIX)
+_STANDARD_ISO = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})" + _CLOCK_SUFFIX)
+_STANDARD_TIME = re.compile(r"([0-9]{2}):([0-9]{2})")
 
 
 @dataclass(frozen=True)
@@ -150,6 +156,28 @@ def parse_agenda_datetime(value: str, *, today: date | None = None) -> datetime 
         return None
 
     normalized = _strip_accents(raw).replace("T", " ").replace(" as ", " ")
+    base_day = today or date.today()
+    # Evita tentativas/exceções para datas comuns; strptime mantém os formatos legados.
+    if len(normalized) in {10, 16, 19}:
+        for expression, order in ((_STANDARD_DMY, (2, 1, 0)), (_STANDARD_ISO, (0, 1, 2))):
+            match = expression.fullmatch(normalized)
+            if match:
+                parts = match.groups()
+                year, month, day = (int(parts[index]) for index in order)
+                hour, minute, second = (int(part or 0) for part in parts[3:])
+                try:
+                    return datetime(year, month, day, hour, minute, second)
+                except ValueError:
+                    return None
+    if len(normalized) == 5:
+        match = _STANDARD_TIME.fullmatch(normalized)
+        if match:
+            try:
+                return datetime(
+                    base_day.year, base_day.month, base_day.day, int(match[1]), int(match[2])
+                )
+            except ValueError:
+                return None
     formats = (
         "%d/%m/%Y %H:%M",
         "%d/%m/%Y %H:%M:%S",
@@ -160,7 +188,6 @@ def parse_agenda_datetime(value: str, *, today: date | None = None) -> datetime 
         "%Y-%m-%d",
         "%H:%M",
     )
-    base_day = today or date.today()
     for fmt in formats:
         try:
             parsed = datetime.strptime(normalized, fmt)

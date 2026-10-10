@@ -2080,3 +2080,50 @@ configuração local mantida. Evidência `full-suite-accepted.*` / `coverage-acc
 Publicação restrita a quatro fontes de produção, um teste novo e dois registros do plano.
 Normalização de datas não grava/migra dados; instalações abertas precisam do próximo início.
 Retomada: E4.3.2, começando por medir interpretação de datas; depois consumidores e agenda SQL.
+
+## E4.3.2a — custo de datas da agenda (10/10/2026, fechada no escopo)
+
+O parser fazia até oito tentativas strptime, mesmo para formas comuns. Snapshot exato da função
+antes da alteração em `E432-agenda-20261010/parser_before.py`, base c87ba4a. Sem alteração de
+esquema, formatos aceitos, cache global, dependências, modelo ou configuração. Dois Python e
+dois registros do plano. Formatos de comprimento comum usam padrões compilados/datetime;
+demais formas seguem o caminho anterior. Validação de calendário/hora continua estrita.
+
+Compatibilidade: ano curto e regra 68/69, campos sem zero, espaços/às, data/hora ISO e brasileira,
+dia atual por requisição, data inválida e rejeição de segundos em hora isolada/offset/frações.
+374 testes direcionados passaram; após ajuste por comprimento para evitar custo adicional
+desnecessário nos formatos antigos, 46 testes do parser passaram. Ruff check/format passou.
+
+Medições sem concorrência com testes, três amostras de 10 mil chamadas; mesma função antiga
+preservada e mesma semântica, só o parser varia:
+
+| Caso | Parser anterior (ms) | Parser atual (ms) |
+| --- | ---: | ---: |
+| DD/MM, hora/minuto | 73,05 | 38,98 |
+| DD/MM, apenas data | 157,52 | 32,04 |
+| ISO, hora/minuto | 197,77 | 40,69 |
+| ISO, apenas data | 649,27 | 33,93 |
+| Ano curto legado | 138,33 | 140,78 |
+| Data impossível DD/MM | 734,80 | 45,09 |
+
+Ano curto não ganhou; três amostras não demonstram significância estatística. Experimento
+anterior ao filtro de comprimento preservado em `benchmark-before-length-gate.*`; baseline
+isolado em `benchmark-baseline.*`. Versão final em `benchmark-final.*`, com hash do código.
+
+Consulta real AgendaService + SQLite, 10 mil compromissos sintéticos ISO, dia inclusivo:
+medianas **892,85 -> 194,22 ms**, mesmos **357 IDs**. Inclui SQL, materialização, interpretação,
+montagem/ordenação de eventos e filtro de período; não inclui modelo/canal/interface. Seeds,
+configuração e banco próprios temporários; limpeza restrita ao diretório criado. SQL continua
+percorrendo registros e a coleção toda é materializada. Não é SLA ou aceite em outra máquina.
+
+Suíte ampla final com 345 fontes fixadas em `sources-final.json`; 37 rascunhos/configuração
+local preservados. Não fechar E4.3.2 inteira: paginação de agenda e consumidores continua
+pendente, inclusive métricas globais e busca nos campos exibidos da web; worker/debounce,
+cancelamento, resultados atrasados, erros e seleção após salvar na janela.
+
+Fechamento: **2.931 aprovados, 3 pulados, 10 excluídos**; cobertura **75,59%**;
+402,46 s de suíte total. Fontes verificadas: 345; rascunhos preservados: 37; configuração
+local mantida. XML/log/cobertura finais no pacote; consolidação em
+`data/enterprise_baselines/e432a-agenda-acceptance-2026-10-10.json`.
+Publicação limitada a core/agenda.py, teste novo e dois registros do plano. Não reiniciada
+a instalação normal. Primeiro pendente: E4.3.2b, consumidores; agenda SQL e E5 na sequência.
