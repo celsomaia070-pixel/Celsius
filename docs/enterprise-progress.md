@@ -2127,3 +2127,50 @@ local mantida. XML/log/cobertura finais no pacote; consolidação em
 `data/enterprise_baselines/e432a-agenda-acceptance-2026-10-10.json`.
 Publicação limitada a core/agenda.py, teste novo e dois registros do plano. Não reiniciada
 a instalação normal. Primeiro pendente: E4.3.2b, consumidores; agenda SQL e E5 na sequência.
+
+## E4.3.2b.1 — janela paginada (10/10/2026, fechada no escopo)
+
+Base 2880e7690d2f398d5cad52e27455f58ebf3033b6. Alterações restritas a cadastros na janela:
+core/business_records.py, core/suppliers.py, ui/dialogs.py, novos workers/page_query.py, ui/paged_records.py,
+tests/test_paged_dialogs.py e estes dois registros. Não incluir 37 rascunhos preexistentes.
+Consulta SQL limitada a 50 registros, cancelamento cooperativo, worker único por diálogo,
+fila com somente a busca mais recente, debounce 200 ms e entrega Qt com contexto autorizado.
+Seleção lê cache autorizado da página, sem consulta síncrona; getter limitado por módulo para
+repor seleção salva fora da página. Novo limpa o item corrente antes de salvar, evitando
+sobrescrever o registro anteriormente selecionado. Escritas mantêm contexto/permissão do dono.
+
+169 aprovados/2 pulados nos testes direcionados. Casos: identidade entre sinais, papel revogado,
+acesso não concedido, viewer sem escrita, resultados atrasados, falha sem exposição de dados,
+recuperação, página/busca sem leitura completa, seleção em cache, salvar fora da página, Novo,
+inicialização preguiçosa fora da thread Qt e fechamento durante leitura. Falhas iniciais no
+fechamento de janela oculta corrigidas; logs/XML negativos mantidos.
+
+Revisão após o congelamento encontrou getter de fornecedor esperando RLock sem cancelamento.
+Reprodução negativa em lock-deadline-before.xml: um teste falhou no lock, prazo expirado já
+passou. Getter corrigido para cancellable_lock; rodada final: **174 aprovados/2 pulados**,
+23,46 s, incluindo fornecedores. Suíte ampla inicial interrompida deliberadamente para incorporar
+a correção, log `full-suite-before-getter-fix-interrupted.log`, sem XML/aceite. Manifesto anterior
+preservado; novo congelamento inclui 348 fontes, 37 rascunhos e configuração local intactos.
+
+Prévia SQL/Qt offscreen: 10 mil clientes sintéticos, uma amostra, construtor 12,2678 ms e
+página pronta 49,4449 ms. A primeira imagem tinha fontes ausentes; script passou a carregar
+Segoe UI local apenas nesse processo. Prévia final da página 2 inspecionada. Não mede modelo,
+rede, GPU, canal nem instalação real; não é distribuição de latência. Suíte ampla concluída abaixo.
+Benchmark antes/depois em processo isolado, mesmo banco preparado com 10 mil registros/módulo,
+três amostras alternadas. Snapshot exato ui/dialogs.py da base 2880e76 em dialogs-before.py.
+Clientes: construtor **425,44 -> 4,17 ms**, pronto **425,44 -> 29,03 ms**; fornecedores:
+**343,83 -> 3,42 ms** e **343,84 -> 23,07 ms**. Antes renderizava 10 mil linhas; agora primeira
+página de 50 e navegação testada separadamente. Medição quente de Qt/SQL offscreen, sem modelo,
+p95, memória nativa, concorrência de testes ou aceite na instalação normal. Não é SLA.
+Pacote `.tmp/enterprise-plan/E432b-ui-20261010`; não modificar fontes enquanto a suíte roda.
+Próximos: consumidores web com métricas/busca compatíveis, agenda SQL, E5. Não afirmar cancelamento
+instantâneo de espera nativa SQLite nem que todas as gravações migraram para workers.
+
+Fechamento final: **2.951 aprovados, 3 pulados, 10 excluídos; cobertura 75,86%; 471,48 s**.
+348 fontes/37 rascunhos/configuração verificados por hash. Consolidação em
+`data/enterprise_baselines/e432b1-windows-pages-acceptance-2026-10-10.json`, XML/log/cobertura no
+pacote. Publicação de oito arquivos; sem reiniciar instalação normal. Próximo recorte:
+E4.3.2b.2, contrato HTTP opt-in de visualização com página e indicadores no mesmo snapshot,
+sem materializar coleção inteira e preservando busca/status/defaults/ordem da web. Depois
+consumidor web cancelável; agenda SQL/E5 na sequência. Detalhes de retomada em next-web-contract.md
+do pacote, sem considerar essa nota implementação.

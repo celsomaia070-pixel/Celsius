@@ -31,6 +31,7 @@ from core.modules import get_module_definition, module_catalog, suggest_modules_
 from core.settings import Settings, get_settings
 from core.suppliers import SupplierService, get_supplier_service
 from core.tts import available_tts_profiles, resolve_tts_profile
+from ui.paged_records import PagedRecordsMixin
 from ui.theme.schemes import ColorScheme, get_scheme
 
 
@@ -94,7 +95,7 @@ class CaixaMemoriaDialog(QDialog):
         return self.input_texto.text().strip()
 
 
-class FornecedoresDialog(QDialog):
+class FornecedoresDialog(PagedRecordsMixin, QDialog):
     """Cadastro local de fornecedores."""
 
     def __init__(
@@ -104,13 +105,16 @@ class FornecedoresDialog(QDialog):
         scheme: ColorScheme | None = None,
     ):
         super().__init__(parent)
-        self.supplier_service = supplier_service or get_supplier_service()
+        self.supplier_service = supplier_service
         self._scheme = scheme or get_scheme()
         self._supplier_ids: list[str] = []
         self.setWindowTitle("Fornecedores")
         self.setMinimumSize(760, 520)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self._setup_ui()
+        self.init_paging(
+            "suppliers", self.list_suppliers, "supplier_service", self._current_supplier_id
+        )
         self._refresh_list()
         self._apply_theme()
 
@@ -143,6 +147,7 @@ class FornecedoresDialog(QDialog):
         self.list_suppliers.setMinimumWidth(260)
         left.addWidget(self.input_search)
         left.addWidget(self.list_suppliers, 1)
+        self.add_page_navigation(left)
         content.addLayout(left, 1)
 
         form = QFormLayout()
@@ -280,12 +285,42 @@ class FornecedoresDialog(QDialog):
         return current.data(Qt.UserRole)
 
     def _refresh_list(self, *_args, select_id: str | None = None):
-        selected_id = select_id or self._current_supplier_id()
-        self.list_suppliers.blockSignals(True)
+        self.refresh_records(*_args, select_id=select_id)
+
+    def make_page_query(self, query, offset, selected_id):
+        store, size = self.supplier_service, self.page_size
+
+        def read():
+            service = store if store is not None else get_supplier_service()
+            page = service.search_page(query, limit=size, offset=offset)
+            selected = (
+                service.get(selected_id)
+                if selected_id and not any(item.id == selected_id for item in page.items)
+                else None
+            )
+            return service, page, selected, selected_id, query
+
+        return read
+
+    @staticmethod
+    def page_matches_search(supplier, query):
+        term = query.strip().lower()
+        return not term or any(
+            term in value.lower()
+            for value in (
+                supplier.nome,
+                supplier.contato,
+                supplier.email,
+                supplier.categoria,
+                supplier.documento,
+                supplier.produtos,
+                supplier.status,
+            )
+        )
+
+    def render_page_records(self, suppliers, selected_id, pinned_id):
         self.list_suppliers.clear()
         self._supplier_ids = []
-
-        suppliers = self.supplier_service.search(self.input_search.text())
         for supplier in suppliers:
             item = QListWidgetItem()
             detail_parts = [
@@ -293,19 +328,16 @@ class FornecedoresDialog(QDialog):
             ]
             details = " | ".join(detail_parts[:2]) or supplier.telefone or "Sem categoria"
             item.setText(f"{supplier.nome}\n{details}")
+            if supplier.id == pinned_id:
+                item.setText(f"Selecionado fora da página: {supplier.nome}\n{details}")
             item.setData(Qt.UserRole, supplier.id)
             self.list_suppliers.addItem(item)
             self._supplier_ids.append(supplier.id)
             if supplier.id == selected_id:
                 self.list_suppliers.setCurrentItem(item)
 
-        self.list_suppliers.blockSignals(False)
-        if self.list_suppliers.currentItem() is None:
-            self._clear_form()
-
     def _load_selected(self):
-        supplier_id = self._current_supplier_id()
-        supplier = self.supplier_service.get(supplier_id) if supplier_id else None
+        supplier = self.selected_page_record()
         if supplier is None:
             return
 
@@ -326,7 +358,7 @@ class FornecedoresDialog(QDialog):
         self.input_observacoes.setPlainText(supplier.observacoes)
 
     def _clear_form(self):
-        self.list_suppliers.clearSelection()
+        self.list_suppliers.setCurrentRow(-1)
         self.input_nome.clear()
         self.input_contato.clear()
         self.input_telefone.clear()
@@ -361,9 +393,11 @@ class FornecedoresDialog(QDialog):
         }
         supplier_id = self._current_supplier_id()
         if supplier_id:
-            supplier = self.supplier_service.update(supplier_id, **payload)
+            supplier = self._page_query.in_context(
+                self.supplier_service.update, supplier_id, **payload
+            )
         else:
-            supplier = self.supplier_service.add(**payload)
+            supplier = self._page_query.in_context(self.supplier_service.add, **payload)
 
         if supplier is not None:
             self._refresh_list(select_id=supplier.id)
@@ -372,11 +406,11 @@ class FornecedoresDialog(QDialog):
         supplier_id = self._current_supplier_id()
         if not supplier_id:
             return
-        self.supplier_service.delete(supplier_id)
+        self._page_query.in_context(self.supplier_service.delete, supplier_id)
         self._refresh_list()
 
 
-class ModuloRegistrosDialog(QDialog):
+class ModuloRegistrosDialog(PagedRecordsMixin, QDialog):
     """Generic local registry for ready business modules."""
 
     def __init__(
@@ -390,13 +424,16 @@ class ModuloRegistrosDialog(QDialog):
         self.module = get_module_definition(module_id)
         if self.module is None:
             raise ValueError(f"Modulo desconhecido: {module_id}")
-        self.record_service = record_service or get_business_record_service()
+        self.record_service = record_service
         self._scheme = scheme or get_scheme()
         self.inputs: dict[str, QLineEdit | QTextEdit | QComboBox] = {}
         self.setWindowTitle(self.module.name)
         self.setMinimumSize(720, 500)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self._setup_ui()
+        self.init_paging(
+            self.module.id, self.list_records, "record_service", self._current_record_id
+        )
         self._refresh_list()
         self._apply_theme()
 
@@ -425,6 +462,7 @@ class ModuloRegistrosDialog(QDialog):
         self.list_records.setMinimumWidth(260)
         left.addWidget(self.input_search)
         left.addWidget(self.list_records, 1)
+        self.add_page_navigation(left)
         content.addLayout(left, 1)
 
         form = QFormLayout()
@@ -549,24 +587,47 @@ class ModuloRegistrosDialog(QDialog):
         return current.data(Qt.UserRole)
 
     def _refresh_list(self, *_args, select_id: str | None = None):
-        selected_id = select_id or self._current_record_id()
-        self.list_records.blockSignals(True)
+        self.refresh_records(*_args, select_id=select_id)
+
+    def make_page_query(self, query, offset, selected_id):
+        store, module, size = self.record_service, self.module.id, self.page_size
+
+        def read():
+            service = store if store is not None else get_business_record_service()
+            page = service.search_page(module, query, limit=size, offset=offset)
+            selected = (
+                service.get_for_module(module, selected_id)
+                if selected_id and not any(item.id == selected_id for item in page.items)
+                else None
+            )
+            return service, page, selected, selected_id, query
+
+        return read
+
+    @staticmethod
+    def page_matches_search(record, query):
+        term = query.strip().lower()
+        return (
+            not term
+            or term in record.title.lower()
+            or any(term in value.lower() for value in record.fields.values())
+        )
+
+    def render_page_records(self, records, selected_id, pinned_id):
         self.list_records.clear()
-        for record in self.record_service.search(self.module.id, self.input_search.text()):
+        for record in records:
             item = QListWidgetItem()
             detail = module_summary(record.fields, self.module.id)
             item.setText(f"{record.title}\n{detail}")
+            if record.id == pinned_id:
+                item.setText(f"Selecionado fora da página: {record.title}\n{detail}")
             item.setData(Qt.UserRole, record.id)
             self.list_records.addItem(item)
             if record.id == selected_id:
                 self.list_records.setCurrentItem(item)
-        self.list_records.blockSignals(False)
-        if self.list_records.currentItem() is None:
-            self._clear_form()
 
     def _load_selected(self):
-        record_id = self._current_record_id()
-        record = self.record_service.get(record_id) if record_id else None
+        record = self.selected_page_record()
         if record is None:
             return
         for key, widget in self.inputs.items():
@@ -583,7 +644,7 @@ class ModuloRegistrosDialog(QDialog):
                 widget.setText(value)
 
     def _clear_form(self):
-        self.list_records.clearSelection()
+        self.list_records.setCurrentRow(-1)
         for widget in self.inputs.values():
             if isinstance(widget, QTextEdit):
                 widget.clear()
@@ -613,7 +674,8 @@ class ModuloRegistrosDialog(QDialog):
             QMessageBox.warning(self, self.module.name, "Preencha o campo principal.")
             return
 
-        record = self.record_service.save_record(
+        record = self._page_query.in_context(
+            self.record_service.save_record,
             self.module.id,
             title=title,
             fields=fields,
@@ -625,7 +687,7 @@ class ModuloRegistrosDialog(QDialog):
         record_id = self._current_record_id()
         if not record_id:
             return
-        self.record_service.delete(record_id)
+        self._page_query.in_context(self.record_service.delete, record_id)
         self._refresh_list()
 
 

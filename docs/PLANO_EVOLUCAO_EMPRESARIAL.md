@@ -1006,3 +1006,41 @@ Consolidação: `data/enterprise_baselines/e432a-agenda-acceptance-2026-10-10.js
 **Primeiro pendente após o fechamento: E4.3.2b — consumidores paginados e canceláveis**, com
 métricas totais/busca da web e preservação de seleção/fechamento da janela; agenda SQL permanece
 na sequência, respeitando datas legadas e snapshot/ACL. E5 ainda pendente.
+
+### E4.3.2b.1 — cadastros na janela Windows (10/10/2026, fechada no escopo)
+
+Fornecedores e cadastros genéricos agora consultam páginas de 50 registros em worker local,
+com busca após 200 ms sem digitação, uma única consulta pendente e descarte de resultados
+antigos. Fechar a janela cancela a operação; a thread Qt não espera o worker terminar.
+Identidade e permissões são preservadas entre os sinais Qt e verificadas antes da leitura,
+na entrega e ao selecionar/salvar. Navegação não concede acesso a agentes: a regra “acesse”
+continua independente. Seleção após salvar fora da página fica identificada explicitamente.
+
+169 regressões direcionadas passaram, 2 puladas. Os testes iniciais detectaram cancelamento
+ausente em janela ainda não exibida; closeEvent corrigido e evidência negativa preservada.
+Revisão adicional reproduziu espera não cancelável no getter de fornecedores; corrigida para
+lock cooperativo. Teste de prazo expirado impede início de leitura. Rodada final direcionada:
+174 aprovados, 2 pulados; suíte ampla anterior interrompida antes do fechamento para testar
+essa correção, com log parcial preservado e sem XML de aceite.
+Prévia offscreen com 10 mil clientes sintéticos: abertura 12,27 ms, primeira página 49,44 ms,
+uma amostra. Fontes carregadas apenas no script de prévia; não há alteração global de fonte.
+Imagem inspecionada com página 2 legível e intervalo 51–100. Não é SLA nem aceite da instalação
+normal. Gravações existentes ainda são síncronas; esperas nativas SQLite têm limitações.
+
+Comparação isolada com o diálogo anterior da base 2880e76, mesmos serviços SQL preparados,
+10 mil registros por módulo e três amostras alternadas, medianas: abertura de clientes
+425,44 -> 4,17 ms, página pronta 425,44 -> 29,03 ms; fornecedores 343,83 -> 3,42 ms e
+343,84 -> 23,07 ms. O diálogo anterior montava 10 mil linhas; o atual monta 50 por página.
+É redução do trabalho inicial por paginação, mantendo navegação, não aceleração de renderizar
+10 mil linhas de uma vez. São janelas offscreen com bibliotecas/fontes já carregadas, sem LLM.
+
+Evidência de retomada: `.tmp/enterprise-plan/E432b-ui-20261010`. Suíte ampla concluída abaixo.
+Não fechar E4.3.2b inteira: web, métricas globais, busca nos campos exibidos e agenda SQL seguem
+pendentes; depois E5. Configuração/modelo e os rascunhos anteriores devem permanecer intactos.
+
+Fechamento: **2.951 aprovados, 3 pulados, 10 excluídos; cobertura 75,86%; 471,48 s**.
+348 fontes verificadas, 37 rascunhos e configuração local preservados. Consolidação em
+`data/enterprise_baselines/e432b1-windows-pages-acceptance-2026-10-10.json`. Oito arquivos
+selecionados para publicação; instalação normal não reiniciada. **Primeiro pendente: E4.3.2b.2
+— contrato de visualização web com página/indicadores consistentes**, depois consumidor web
+com busca/navegação/cancelamento. Agenda SQL e E5 continuam pendentes.

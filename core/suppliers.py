@@ -143,7 +143,7 @@ class SupplierService:
             return sorted(suppliers, key=lambda supplier: supplier.nome.lower())
 
     def get(self, supplier_id: str) -> Supplier | None:
-        with self._lock, connect(self.data_file) as connection:
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
             self._check_legacy()
             supplier = self._get(connection, supplier_id)
             check_control()

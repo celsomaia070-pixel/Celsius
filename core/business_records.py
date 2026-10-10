@@ -221,6 +221,23 @@ class BusinessRecordService:
         with self._lock, connect(self.data_file) as connection:
             return self._get(connection, record_id)
 
+    def get_for_module(self, module_id: str, record_id: str) -> BusinessRecord | None:
+        from core.operation_control import cancellable_lock
+        from core.query_page import controlled_query
+
+        require_sources(module_id)
+        with (
+            cancellable_lock(self._lock),
+            connect(self.data_file) as connection,
+            controlled_query(connection),
+        ):
+            self._check_legacy_signature()
+            row = connection.execute(
+                "SELECT payload FROM business_records WHERE module_id = ? AND id = ?",
+                (module_id, record_id),
+            ).fetchone()
+            return BusinessRecord.from_dict(json.loads(row["payload"])) if row else None
+
     def save_record(
         self, module_id: str, title: str, fields: dict[str, str], record_id: str = ""
     ) -> BusinessRecord:
