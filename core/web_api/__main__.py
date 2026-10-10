@@ -84,14 +84,17 @@ def main() -> int:
     if use_https:
         # pip/truststore can replace ssl.SSLContext with a client-only wrapper.
         # Uvicorn receives the native context on affected Windows installations.
-        config = uvicorn.Config(application, host=host, port=args.port, log_level="info")
+        # URLs de busca podem conter dados privados; seguir o servidor da janela.
+        config = uvicorn.Config(
+            application, host=host, port=args.port, log_level="info", access_log=False
+        )
         config.load()
         assert ssl_context is not None
         ssl_context.load_cert_chain(str(cert_file), str(key_file))
         config.ssl = ssl_context
         uvicorn.Server(config).run()
     else:
-        uvicorn.run(application, host=host, port=args.port, log_level="info")
+        uvicorn.run(application, host=host, port=args.port, log_level="info", access_log=False)
     return 0
 
 

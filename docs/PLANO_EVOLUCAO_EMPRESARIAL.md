@@ -1085,3 +1085,30 @@ publicação; frontend/instalação normal não ativados. **Primeiro pendente: E
 cancelamento por desconexão HTTP e prazo das leituras**. Depois b.3b, consumidor web com
 paginação, métricas, busca, seleção e compatibilidade com servidor antigo durante atualização.
 Agenda SQL/E5 permanecem pendentes. Contrato detalhado de retomada no pacote privado.
+
+### E4.3.2b.3a — cancelamento das leituras HTTP (10/10/2026, fechado no escopo)
+
+Os dois endpoints /view executam no threadpool com principal/contexto preservados, controle
+cooperativo e prazo local de 30 s. Desconexão e cancelamento do await retiram a espera da fila,
+sinalizam o worker e impedem entrega tardia. O prazo vale também para a fila antes do worker
+iniciar; watcher não bloqueia o event loop. Não altera operações de escrita/relatórios/tarefas.
+Falha, permissão e prazo retornam mensagens humanas sem conteúdo/credenciais nos logs.
+CLI HTTP/HTTPS passa a desativar access_log, como já fazia a janela, para não registrar termos
+privados presentes em URLs. Configuração global, modelo e instalação normal permanecem intactos.
+
+150 regressões relacionadas passaram; após acrescentar grant do turno e verificar o lançador,
+14 testes de controle/servidor passaram. Inclui desconexão antes/durante/depois, await cancelado,
+fila bloqueada, prazo antes/durante leitura, papel e grant preservados e erro sem dados privados.
+Teste de transporte real: socket TCP loopback + Uvicorn + endpoint real com leitor sintético
+cooperativo. Ao encerrar a conexão, worker terminou em **69,94 ms**, uma amostra. Não mede banco,
+modelo, navegador ou espera nativa; autenticação foi verificada nos testes do app completo.
+Servidor próprio encerrado; nenhum serviço normal tocado. Esperas nativas SQLite mantêm limitação.
+
+Suíte ampla: **3.019 aprovados, 3 pulados, 10 desmarcados; 453,99 s; cobertura 75,97%**.
+352 fontes, 37 rascunhos e .env conferidos. Consolidação privada em
+`data/enterprise_baselines/e432b3a-http-cancel-acceptance-2026-10-10.json`; pacote
+`.tmp/enterprise-plan/E432b-http-cancel-20261010`. Seis arquivos selecionados para publicação.
+Primeiro pendente **b.3b**: ativar consumidor web paginado/cancelável,
+capturar contexto das mutações, limpar resultados atrasados no logout/troca de módulo e manter
+fallback compatível com backend antigo, pois atualização de assets precede reinício normal.
+Agenda SQL e E5 continuam pendentes.

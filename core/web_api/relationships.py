@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from core.query_page import QueryPage
 from core.relationships import RelationshipError
+from core.web_api.read_control import controlled_read
 
 router = APIRouter(tags=["customers and suppliers"])
 
@@ -125,7 +126,7 @@ def _view_response(view) -> dict:
 
 
 @router.get("/customers/view")
-def customer_view(
+async def customer_view(
     request: Request,
     search: str = "",
     status: str = "",
@@ -134,19 +135,21 @@ def customer_view(
     count_matches: bool = False,
 ) -> dict:
     """Indicadores globais e página; filtros reproduzem a visualização web existente."""
-    return _view_response(
-        request.app.state.relationship_service.list_customers_view(
+    view = await controlled_read(
+        request,
+        lambda: request.app.state.relationship_service.list_customers_view(
             search,
             status=status,
             limit=limit,
             offset=offset,
             count_matches=count_matches,
-        )
+        ),
     )
+    return _view_response(view)
 
 
 @router.get("/suppliers/view")
-def supplier_view(
+async def supplier_view(
     request: Request,
     search: str = "",
     status: str = "",
@@ -155,15 +158,17 @@ def supplier_view(
     count_matches: bool = False,
 ) -> dict:
     """Mesma transação de leitura para contagens e fornecedores da página."""
-    return _view_response(
-        request.app.state.relationship_service.list_suppliers_view(
+    view = await controlled_read(
+        request,
+        lambda: request.app.state.relationship_service.list_suppliers_view(
             search,
             status=status,
             limit=limit,
             offset=offset,
             count_matches=count_matches,
-        )
+        ),
     )
+    return _view_response(view)
 
 
 @router.get("/customers")

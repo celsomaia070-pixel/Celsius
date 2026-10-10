@@ -2223,6 +2223,38 @@ Fechamento: **3.007 aprovados, 3 pulados, 10 excluídos; cobertura 75,91%; 480,0
 350 fontes/37 rascunhos/.env verificados; consolidação em
 `data/enterprise_baselines/e432b2-web-view-acceptance-2026-10-10.json`. Oito arquivos
 selecionados para publicação. Nenhuma ativação/reinício normal. Primeiro pendente:
-**E4.3.2b.3a, cancelamento HTTP/pr prazo**; depois **b.3b, consumidor web** com preservação
+**E4.3.2b.3a, cancelamento HTTP e prazo**; depois **b.3b, consumidor web** com preservação
 da busca/indicadores/seleção e fallback para instalação ainda com backend antigo. Preparação
 em next-consumer-contract.md do pacote; não é implementação. Agenda SQL e E5 na sequência.
+
+## E4.3.2b.3a — leitura HTTP cancelável (10/10/2026, fechado no escopo)
+
+Base 4ddc50cd0175cbae2cbe9eb0732e9f1b66039b37. Novo core/web_api/read_control.py,
+core/web_api/relationships.py, core/web_api/__main__.py, novo tests/test_http_read_control.py,
+estes dois registros. Endpoints de visualização viram async e usam threadpool com contexto
+copiado; watcher recebe desconexão real/request cancelado, timeout 30 s inclui espera na fila,
+cancel Event propaga controle às leituras. Trabalho atrasado não é entregue, futuras recuperadas
+sem erro órfão e fila abandonada retirada. Não reutilizar esse mecanismo para cancelar mutações.
+
+88 testes iniciais passaram. Após ampliar controle da fila/prazo, 150 regressões relacionadas
+passaram; grant do turno e limites do lançador acrescentados depois: 14 testes finais passaram.
+Ruff passou; falha transitória do formatador (arquivo mapeado no Windows) não exigiu fechar
+processos nem reverter alterações; diff conferido e nova execução passou. SQL/páginas/indicadores
+mantêm código validado no pacote anterior. Funções sanitizam erro e logam só classe da exceção.
+GUI já tinha access_log=False; CLI em HTTP/HTTPS agora também evita URLs com busca privada.
+
+Aceite socket-acceptance.*: servidor próprio, apenas loopback, Uvicorn e router real; leitor
+sintético em loop cooperativo. Desconexão TCP encerrou worker em **69,9383 ms**, uma amostra.
+Não usa dados/modelo/documentos reais nem app/autenticação normal; conta/grant verificados em
+regressões separadas. Não mede SQLite busy_timeout nativo. Servidor/socket próprios encerrados.
+No caso de fila ocupada, testes com pool simulado comprovam descarte sem iniciar leitura.
+
+Suíte ampla: 3.019 aprovados, 3 pulados, 10 desmarcados; 453,99 s; cobertura 75,97%.
+352 fontes/37 rascunhos/.env conferidos; consolidação privada em
+data/enterprise_baselines/e432b3a-http-cancel-acceptance-2026-10-10.json. Seis arquivos
+selecionados para publicação. Pacote .tmp/enterprise-plan/E432b-http-cancel-20261010.
+Primeiro pendente b.3b consumidor web com
+debounce, navegação, indicadores globais, seleção, erro e limpeza de dados no logout/contexto.
+Prever fallback 404/405 para backend antigo: assets servidos podem atualizar antes do reinício
+da instalação normal. Não ativar dependência nova nem reiniciar serviço/WhatsApp sem necessidade.
+Agenda SQL/E5 ainda pendentes.
