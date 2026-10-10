@@ -2031,3 +2031,52 @@ Instalação normal não reiniciada; esta etapa não comprova SLA/modelo/transpo
 **Primeiro pendente: E4.3.1 — ordenação cronológica e contrato HTTP paginado opcional**.
 Depois E4.3.2: consumidores web/janela e agenda SQL; E5: critérios de conclusão e fontes.
 E4.2 está fechada no escopo descrito, sem declarar E4 ou o piloto inteiro concluído.
+
+## E4.3.1 — ordenação e contrato HTTP (10/10/2026, fechada no escopo)
+
+Quatro arquivos de produção e um teste novo. Sem migração de esquema, mudança de modelo,
+configuração global ou reinício. Ordenação SQL usa chave cronológica para DD/MM e ISO,
+retém desconhecidos no final e desempata por rowid; lista inteira e página têm a mesma ordem.
+Filtro de tipo “Outro” inclui clientes legados sem tipo, conforme o valor já mostrado.
+Wrapper compartilhado de páginas formata as mesmas informações dos serviços existentes.
+
+Paginação HTTP opcional em `/api/v1/customers` e `/api/v1/suppliers`; metadados de continuação,
+count da página, filtros exatos e validação 422 anterior à leitura. Resposta sem parâmetros
+continua completa com as mesmas chaves. Testes proíbem listagem completa no caminho paginado,
+verificam conta 403, grant do turno, Unicode/literais, meses/anos e frações de segundo.
+Inicial: 58 testes passaram; bateria ampliada: 562 passaram em 55,02 s. Revisão adicional para
+frações ISO/default legado: 57 passaram em 13,85 s. Erro de comando com arquivo de teste
+inexistente preservado em `targeted-command-error.*` (zero testes), sem considerá-lo validado.
+Ruff check/format dos cinco Python passou. Versão final fixada em 344 fontes para suíte ampla.
+
+Benchmark final, 10 mil registros por módulo, três amostras, mesmos IDs entre os algoritmos:
+
+| Consulta | Materialização completa na versão atual (ms) | Página SQL (ms) |
+| --- | ---: | ---: |
+| Clientes: primeira página | 110,06 | 21,65 |
+| Clientes: texto Unicode | 115,60 | 29,56 |
+| Clientes: status exato | 112,14 | 24,36 |
+| Fornecedores: primeira página | 82,82 | 13,02 |
+| Fornecedores: texto Unicode | 86,10 | 38,02 |
+| Fornecedores: status exato | 85,15 | 14,27 |
+
+Ordenação correta custa SQL adicional; comparação entre E4.2 e E4.3 não é benchmark isolado
+com garantia estatística. Coordenador/serviços reais em corpus pequeno: medianas clientes status
+167,681 ms, fornecedores status 167,238 ms, página dois 167,609 ms, agenda hoje 168,507 ms e
+amanhã 167,210 ms, todos sem modelo. Não mede inferência, transporte live, métricas web, UI com
+base grande, multiusuário ou SLA. Dados privados/pareamento e 37 rascunhos mantidos.
+
+Consumidores pendentes: web procura em valores exibidos e calcula métricas sobre coleção
+completa; não substituir silenciosamente por uma página ou busca de escopo diferente. Janela
+carrega lista em Qt e busca a cada tecla; precisa worker/debounce e preservar seleção ao salvar.
+Agenda permanece materializada. SQL ainda examina/ordena registros, sem índice cronológico novo;
+offset entre chamadas pode mudar sob gravações concorrentes. Ocupação por escritor continua
+limitada a 10 s, sem cancelamento imediato demonstrado desse caminho nativo.
+
+Fechamento: **2.885 aprovados, 3 pulados, 10 excluídos**; cobertura **75,57%**, duração
+total 406,04 s (383,72 s no XML). Fontes verificadas: 344; rascunhos: 37, intactos;
+configuração local mantida. Evidência `full-suite-accepted.*` / `coverage-accepted.json` e
+`data/enterprise_baselines/e431-consumers-acceptance-2026-10-10.json`.
+Publicação restrita a quatro fontes de produção, um teste novo e dois registros do plano.
+Normalização de datas não grava/migra dados; instalações abertas precisam do próximo início.
+Retomada: E4.3.2, começando por medir interpretação de datas; depois consumidores e agenda SQL.

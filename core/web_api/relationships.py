@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
+from core.query_page import QueryPage
 from core.relationships import RelationshipError
 
 router = APIRouter(tags=["customers and suppliers"])
@@ -103,8 +104,39 @@ def _relationship_error(exc: RelationshipError, *, not_found: bool = False) -> H
     return HTTPException(status_code=404 if not_found else 400, detail=str(exc))
 
 
+def _page_response(page: QueryPage) -> dict:
+    return {
+        "ok": True,
+        "items": page.items,
+        "count": len(page.items),
+        "offset": page.offset,
+        "limit": page.limit,
+        "has_more": page.has_more,
+        "next_offset": page.offset + len(page.items) if page.has_more else None,
+    }
+
+
 @router.get("/customers")
-def list_customers(request: Request, search: str = "") -> dict:
+def list_customers(
+    request: Request,
+    search: str = "",
+    limit: int | None = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
+    status: str = "",
+    customer_type: str = "",
+    segment: str = "",
+) -> dict:
+    """Sem paginação explícita mantém a lista completa; count conta só itens retornados."""
+    if limit is not None or "offset" in request.query_params or status or customer_type or segment:
+        page = request.app.state.relationship_service.list_customers_page(
+            search,
+            limit=limit or 50,
+            offset=offset,
+            status=status,
+            customer_type=customer_type,
+            segment=segment,
+        )
+        return _page_response(page)
     items = request.app.state.relationship_service.list_customers(search)
     return {"ok": True, "items": items, "count": len(items)}
 
@@ -142,7 +174,20 @@ def delete_customer(customer_id: str, request: Request) -> dict:
 
 
 @router.get("/suppliers")
-def list_suppliers(request: Request, search: str = "") -> dict:
+def list_suppliers(
+    request: Request,
+    search: str = "",
+    limit: int | None = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
+    status: str = "",
+    category: str = "",
+) -> dict:
+    """Filtros ou limite optam pela página; consumidores antigos mantêm a lista completa."""
+    if limit is not None or "offset" in request.query_params or status or category:
+        page = request.app.state.relationship_service.list_suppliers_page(
+            search, limit=limit or 50, offset=offset, status=status, category=category
+        )
+        return _page_response(page)
     items = request.app.state.relationship_service.list_suppliers(search)
     return {"ok": True, "items": items, "count": len(items)}
 

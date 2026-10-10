@@ -194,20 +194,26 @@ class BusinessRecordService:
 
     def list_by_module(self, module_id: str) -> list[BusinessRecord]:
         from core.operation_control import cancellable_lock, check_control
+        from core.query_page import RECORD_ORDER_SQL, controlled_query
 
         require_sources(module_id)
         self._check_legacy_signature()
-        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+        with (
+            cancellable_lock(self._lock),
+            connect(self.data_file) as connection,
+            controlled_query(connection),
+        ):
             rows = connection.execute(
-                "SELECT payload FROM business_records WHERE module_id = ?", (module_id,)
+                "SELECT payload FROM business_records WHERE module_id = ? ORDER BY "
+                + RECORD_ORDER_SQL,
+                (module_id,),
             )
             records = []
             for row in rows:
                 check_control()
                 records.append(BusinessRecord.from_dict(json.loads(row["payload"])))
-            result = sorted(records, key=lambda record: record.updated_at, reverse=True)
             check_control()
-            return result
+            return records
 
     def get(self, record_id: str) -> BusinessRecord | None:
         self._scope_filter()
@@ -305,7 +311,7 @@ class BusinessRecordService:
         field_filters: dict[str, str] | None = None,
     ):
         from core.operation_control import cancellable_lock, check_control
-        from core.query_page import QueryPage, controlled_query, page_bounds
+        from core.query_page import RECORD_ORDER_SQL, QueryPage, controlled_query, page_bounds
 
         require_sources(module_id)
         limit, offset = page_bounds(limit, offset)
@@ -326,17 +332,18 @@ class BusinessRecordService:
                 "celsius_lower(COALESCE((SELECT value FROM json_each(payload, '$.fields') "
                 "WHERE key = ?), ?)) = ?"
             )
-            default = "Ativo" if module_id == "customers" and key == "status" else ""
+            defaults = {"status": "Ativo", "tipo": "Outro"} if module_id == "customers" else {}
+            default = defaults.get(key, "")
             arguments.extend((key, default, value.strip().lower()))
         with cancellable_lock(self._lock), connect(self.data_file) as connection:
             self._check_legacy_signature()
             with controlled_query(connection):
-                # Preserva a ordem histórica; rowid desempata datas iguais entre páginas.
                 rows = connection.execute(
                     "SELECT payload FROM business_records WHERE "
                     + " AND ".join(clauses)
-                    + " ORDER BY json_extract(payload, '$.updated_at') DESC, rowid ASC "
-                    "LIMIT ? OFFSET ?",
+                    + " ORDER BY "
+                    + RECORD_ORDER_SQL
+                    + " LIMIT ? OFFSET ?",
                     (*arguments, limit + 1, offset),
                 ).fetchall()
                 items = [

@@ -7,6 +7,7 @@ from typing import Any
 
 from core.business_records import BusinessRecord, BusinessRecordService, get_business_record_service
 from core.modules import MODULE_CUSTOMERS
+from core.query_page import QueryPage
 from core.settings import get_settings
 from core.suppliers import Supplier, SupplierService, get_supplier_service
 
@@ -46,6 +47,30 @@ class RelationshipService:
     def list_customers(self, search: str = "") -> list[dict[str, Any]]:
         records = self.record_service.search(MODULE_CUSTOMERS, search)
         return [self._customer_item(record) for record in records]
+
+    def list_customers_page(
+        self,
+        search: str = "",
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        status: str = "",
+        customer_type: str = "",
+        segment: str = "",
+    ) -> QueryPage[dict[str, Any]]:
+        page = self.record_service.search_page(
+            MODULE_CUSTOMERS,
+            search,
+            limit=limit,
+            offset=offset,
+            field_filters={"status": status, "tipo": customer_type, "segmento": segment},
+        )
+        return QueryPage(
+            [self._customer_item(record) for record in page.items],
+            page.offset,
+            page.limit,
+            page.has_more,
+        )
 
     def get_customer(self, customer_id: str) -> dict[str, Any]:
         record = self._customer_record(customer_id)
@@ -92,6 +117,25 @@ class RelationshipService:
     def list_suppliers(self, search: str = "") -> list[dict[str, Any]]:
         suppliers = self.supplier_service.search(search)
         return [self._supplier_item(supplier) for supplier in suppliers]
+
+    def list_suppliers_page(
+        self,
+        search: str = "",
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        status: str = "",
+        category: str = "",
+    ) -> QueryPage[dict[str, Any]]:
+        page = self.supplier_service.search_page(
+            search, limit=limit, offset=offset, status=status, category=category
+        )
+        return QueryPage(
+            [self._supplier_item(supplier) for supplier in page.items],
+            page.offset,
+            page.limit,
+            page.has_more,
+        )
 
     def get_supplier(self, supplier_id: str) -> dict[str, Any]:
         supplier = self._supplier(supplier_id)
@@ -149,14 +193,15 @@ class RelationshipService:
         customer_type: str = "",
         segment: str = "",
     ) -> str:
-        page = self.record_service.search_page(
-            MODULE_CUSTOMERS,
+        page = self.list_customers_page(
             search,
             limit=limit,
             offset=offset,
-            field_filters={"status": status, "tipo": customer_type, "segmento": segment},
+            status=status,
+            customer_type=customer_type,
+            segment=segment,
         )
-        items = [self._customer_item(record) for record in page.items]
+        items = page.items
         if not items:
             return (
                 "Nenhum cliente encontrado nesta página."
@@ -186,14 +231,14 @@ class RelationshipService:
         status: str = "",
         category: str = "",
     ) -> str:
-        page = self.supplier_service.search_page(
+        page = self.list_suppliers_page(
             search,
             limit=limit,
             offset=offset,
             status=status,
             category=category,
         )
-        items = [self._supplier_item(supplier) for supplier in page.items]
+        items = page.items
         if not items:
             return (
                 "Nenhum fornecedor encontrado nesta página."

@@ -9,6 +9,19 @@ from core.operation_control import check_control
 
 T = TypeVar("T")
 
+# Datas legadas DD/MM não podem ser ordenadas como texto junto a datas ISO.
+# A conversão só afeta a chave de ordenação; valores desconhecidos ficam no final.
+_RECORD_TIMESTAMP = "json_extract(payload, '$.updated_at')"
+RECORD_ORDER_SQL = (
+    "julianday(CASE WHEN "
+    + _RECORD_TIMESTAMP
+    + " GLOB '[0-3][0-9]/[01][0-9]/[0-9][0-9][0-9][0-9]*' THEN "
+    + f"substr({_RECORD_TIMESTAMP}, 7, 4) || '-' || "
+    + f"substr({_RECORD_TIMESTAMP}, 4, 2) || '-' || "
+    + f"substr({_RECORD_TIMESTAMP}, 1, 2) || substr({_RECORD_TIMESTAMP}, 11) "
+    + f"ELSE {_RECORD_TIMESTAMP} END) DESC, rowid ASC"
+)
+
 
 @dataclass
 class QueryPage(Generic[T]):

@@ -952,3 +952,35 @@ Instalação normal não reiniciada; esta etapa não comprova SLA/modelo/transpo
 **Primeiro pendente: E4.3.1 — ordenação cronológica e contrato HTTP paginado opcional**.
 Depois E4.3.2: consumidores web/janela e agenda SQL; E5: critérios de conclusão e fontes.
 E4.2 está fechada no escopo descrito, sem declarar E4 ou o piloto inteiro concluído.
+
+### E4.3.1 — datas e paginação HTTP opcional (10/10/2026, fechada no escopo)
+
+Datas DD/MM e ISO agora compartilham uma chave cronológica numérica no SQL, com desempate
+por rowid. Listagens completas e páginas usam a mesma ordem; datas não interpretáveis ficam
+no final, sem excluir registros ou regravar valores. Frações de segundo ISO consideradas na
+precisão suportada pelo SQLite. Isso não substitui schemas/validação de datas nem define uma
+política completa de fuso horário. Filtro de tipo de cliente usa o mesmo padrão legado “Outro”
+que a interface já exibe; status ausente continua “Ativo”.
+
+API de clientes/fornecedores aceita `limit=1..200`, `offset=0..2147483647` e filtros exatos;
+qualquer offset explícito opta pela página, incluindo zero. Sem esses parâmetros mantém a
+listagem completa anterior. Retorna `has_more`/`next_offset`; `count` conta os itens retornados,
+não o total do cadastro. Conta e fonte do turno continuam verificadas pelo serviço. Uma página
+vazia não libera outras fontes. Offset não garante snapshot entre requisições concorrentes.
+
+Retomada/evidência: `.tmp/enterprise-plan/E43-consumers-20261009`. Regressões em serviços/API
+isolados; medições sintéticas com três amostras, sem modelo/transporte real. Ordenação correta
+adiciona custo SQL: primeira página de clientes ~21,65 ms versus ~110,06 ms para materializar
+tudo na mesma versão, com 10 mil registros. Não afirmar melhora frente à rodada E4.2 em todas
+as consultas. Suíte ampla final aceita com 344 fontes fixadas: **2.885 aprovados, 3 pulados,
+10 excluídos; cobertura 75,57%; 406,04 s**. 37 rascunhos/configuração local preservados.
+Consolidação em `data/enterprise_baselines/e431-consumers-acceptance-2026-10-10.json`.
+
+**Próximo: E4.3.2 — consumidores e paginação da agenda.** Na web, preservar busca nos campos
+exibidos e métricas totais (não apresentar contagem de página como total). Na janela, leitura
+em worker, busca com debounce, cancelamento/resultados antigos, seleção após salvar e erros
+claros. Medir interface com coleção grande e validar autorização antes de cada leitura.
+Depois seguir E5, mantendo as pendências de ativação/avaliação descritas nos pacotes anteriores.
+
+Retomada incremental de E4.3.2: medir e acelerar interpretação comum de datas da agenda,
+preservando formatos legados; depois paginação/consumidores com os cuidados acima.
