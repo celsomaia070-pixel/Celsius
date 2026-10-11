@@ -53,7 +53,7 @@ function harness() {
     svg: { edit: "", trash: "" },
     showToast: (...args) => toasts.push(args),
     refreshAccessSession: async () => false,
-    renderUserIdentity() {}, resetRelationshipView() {}, closeSidebar() {}, acknowledgeAgendaReminders() {}, renderAgendaReminder() {},
+    renderUserIdentity() {}, resetRelationshipView() {}, resetQuoteEditor() {}, closeSidebar() {}, acknowledgeAgendaReminders() {}, renderAgendaReminder() {},
   });
   for (const [start, end] of [
     ['"use strict";', "const svg ="],

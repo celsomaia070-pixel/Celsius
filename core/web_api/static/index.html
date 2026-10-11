@@ -1319,6 +1319,13 @@
           <label>Cliente<input id="quote-customer" maxlength="180"></label>
           <label>Responsavel<input id="quote-responsible" maxlength="180"></label>
           <label>Valor total<input id="quote-value" maxlength="60" inputmode="decimal" placeholder="0,00"></label>
+          <label class="quote-structured-toggle field-wide"><input type="checkbox" id="quote-structured"> Calcular valor pelos itens (sem arredondamento de float)</label>
+          <section class="field-wide quote-lines" id="quote-lines-panel" aria-label="Itens calculados" hidden>
+            <p>O valor total será calculado dos subtotais. Orçamentos antigos não serão convertidos automaticamente.</p>
+            <div id="quote-lines-list"></div>
+            <div class="quote-lines-footer"><button type="button" class="secondary-command" id="quote-add-line">Adicionar item</button><strong id="quote-calculated-total" role="status" aria-live="polite">R$ 0,00</strong></div>
+            <p id="quote-lines-error" role="alert" hidden></p>
+          </section>
           <label>Margem estimada<input id="quote-margin" maxlength="60" placeholder="Ex.: 32%"></label>
           <label>Validade<input id="quote-valid-until" type="date"></label>
           <label class="field-wide">Itens e servicos<textarea id="quote-items" maxlength="10000" rows="4" placeholder="Descreva quantidades, itens, servicos e condicoes."></textarea></label>

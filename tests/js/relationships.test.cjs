@@ -69,7 +69,7 @@ function harness() {
     documentActionButton({ handler }) { const button = new Element(); button.handler = handler; return button; },
     showToast: (...args) => toasts.push(args),
     refreshAccessSession: async () => false,
-    renderUserIdentity() {}, resetConversation() {}, closeSidebar() {}, resetAgendaView() {},
+    renderUserIdentity() {}, resetConversation() {}, closeSidebar() {}, resetAgendaView() {}, resetQuoteEditor() {},
     loadAgenda() {}, loadDocuments() {}, loadInventory() {}, loadProducts() {},
     loadQuotes() {}, loadReports() {}, loadCases() {}, loadAdminDashboard() {},
   });

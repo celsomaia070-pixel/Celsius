@@ -119,7 +119,13 @@ def test_structured_quote_total_round_trip_update_and_preview(quote_ctx):
     assert preview["number"] == saved["number"]
 
     update = service.save_quote(
-        {"titulo": saved["title"], "valor": saved["value"], "status": "Aprovado"}, saved["id"]
+        {
+            "titulo": saved["title"],
+            "valor": saved["value"],
+            "status": "Aprovado",
+            "revision": saved["revision"],
+        },
+        saved["id"],
     )
     assert update["reconciled"] is True
     assert update["total_exact"] == "3602.61"
@@ -204,7 +210,10 @@ def test_update_structured_quote_recalculates_without_using_previous_total(quote
     _, records, service = quote_ctx
     quote = service.save_quote({"titulo": "Valores", "line_items": _lines()})
     new_lines = [{"description": "Peça nova", "quantity": "2", "unit_price": "1.01"}]
-    updated = service.save_quote({"titulo": quote["title"], "line_items": new_lines}, quote["id"])
+    updated = service.save_quote(
+        {"titulo": quote["title"], "line_items": new_lines, "revision": quote["revision"]},
+        quote["id"],
+    )
     assert updated["total_exact"] == "2.02"
     assert service.preview_quote(quote["id"])["total_exact"] == "2.02"
     assert records.get(quote["id"]).fields["valor"] == "2.02"

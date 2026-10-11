@@ -1375,3 +1375,66 @@ Nenhuma instalação/modelo/configuração global/dado real alterado.
 Primeiro pendente de implementação: **E4.4b — editor de itens e
 versão/concorrência de propostas**, seguido de E4.4c PDF/DOCX
 reconciliados. Aceite físico e E4 total permanecem pendentes.
+
+### E4.4b.1 — editor web tipado e revisao otimista de propostas (11/10/2026, validado em testes automatizados)
+
+Recorte incremental posterior a E4.4a; **nao declarar todo o E4.4b concluido**
+sem o aceite do desktop Windows e da UI multiusuário em instalação real.
+A proposta estruturada conserva `line_items`, subtotais e total em `Decimal`
+no servidor. O editor web passou a ter modo legado (texto livre e valor
+manual, sem conversão presumida) e modo itens calculados (1..100 linhas
+com descricao, quantidade de ate 3 casas e preco ate 2 casas). A UI
+usa `BigInt` sobre centavos e milésimos para computar os totais
+sem `Number` como fonte de contabilidade; a API valida novamente
+todos os subtotais com `Decimal`. O campo total fica somente leitura
+quando o modo estruturado está habilitado e o modo nao pode ser
+desativado para um orçamento já estruturado. O texto legado
+`itens` permanece preservado como observação.
+
+`core/workflows.py` passa a atribuir campo `versao` incremental a
+cada orçamento criado ou editado. PATCH de propostas estruturadas
+exige `revision` da leitura anterior; o serviço compara a versao
+antes da gravação e `BusinessRecordService.save_record` compara de novo
+**dentro de BEGIN IMMEDIATE no SQLite**, recusando sobrescrita de
+outra sessão. A API retorna **HTTP 409** em conflito; nenhum
+preço/status/formulário antigo sobrescreve uma nova revisão.
+A edição dos legados sem `revision` permanece possível por compatibilidade
+(com concorrência estrita somente quando o cliente informa revisão).
+Novo editor web envia `revision` também para legados e limpa estado
+entre trocas de tela, sessão e permissão. Viewer não recebe ações
+de edição; respostas atrasadas de consulta/salvamento não repovoam
+dados nem fecham outro formulário após troca de contexto.
+
+Snapshots de 10 arquivos, manifesto de 366 fontes e 37 rascunhos
+preservados em `.tmp/enterprise-plan/E44b-quote-editor-20261011`.
+Arquivos alterados: `core/business_records.py`,
+`core/workflows.py`, `core/web_api/workflows.py`,
+`core/web_api/static/app.js`, `index.html`, `app.css`,
+`tests/test_quote_lines.py`, `tests/js/agenda.test.cjs`,
+`tests/js/relationships.test.cjs`, documentos do plano;
+novos `tests/test_quote_revision.py`, `tests/js/quote_editor.test.cjs`.
+66 testes Python focados/ACL foram aprovados; 33 Node aprovados,
+zero erros. Chromium real com HTML/CSS/JS reais e API sintética interceptada
+validou criar/reabrir proposta de duas linhas com total **R$ 3.602,61**,
+desktop + viewport 390px, 2 screenshots e zero erro do navegador.
+
+**Limites:** não houve migração de schema, transporte externo,
+teste físico de Qt, PDF/DOCX nem carga multiusuário real.
+O modo legado antigo sem número de versão ainda tem edição permissiva;
+uma eventual obrigatoriedade universal exige estratégia explícita
+para clientes antigos. O novo mecanismo protege os clientes que
+fornecem `revision` e exige esse campo para propostas estruturadas.
+Próximo pacote isolado: E4.4b.2 — interface Qt/desktop se aplicável;
+E4.4c — PDF/DOCX derivado do mesmo snapshot revisado e conciliado,
+com autorização para exportação e download. E1 e E4 gerais continuam
+pendentes de aceite físico.
+
+**Aceite automatizado final:** Python 3.14.4, suíte completa excluindo
+slow/integration/real_model, código de saída 0:
+**3.067 aprovados, 3 pulados, 10 excluídos, 76,21% de cobertura,
+391,60 s**, zero falhas. Avisos externos: **582.429**.
+Node: **33 aprovados, zero falhas**; Chromium real com API sintética,
+dois screenshots, zero erros. Ruff check/format e diff-check aprovados.
+Evidências e hashes no pacote `.tmp/enterprise-plan/E44b-quote-editor-20261011`;
+aceite privado `data/enterprise_baselines/e44b1-quote-editor-acceptance-2026-10-11.json`.
+Ainda não é validação da instalação real nem conclusão da UI nativa Qt.

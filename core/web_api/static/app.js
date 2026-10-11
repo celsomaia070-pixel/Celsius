@@ -73,6 +73,9 @@ const state = {
   productItems: [],
   quotesVisible: false,
   quoteItems: [],
+  quoteDialogSequence: 0,
+  quoteLoadSequence: 0,
+  quoteEditor: { rows: [], revision: null, user: null },
   reportsVisible: false,
   reportItems: [],
   casesVisible: false,
@@ -394,6 +397,12 @@ const elements = {
   quoteResponsible: document.querySelector("#quote-responsible"),
   quoteStatus: document.querySelector("#quote-status"),
   quoteItems: document.querySelector("#quote-items"),
+  quoteStructured: document.querySelector("#quote-structured"),
+  quoteLinesPanel: document.querySelector("#quote-lines-panel"),
+  quoteLinesList: document.querySelector("#quote-lines-list"),
+  quoteAddLine: document.querySelector("#quote-add-line"),
+  quoteCalculatedTotal: document.querySelector("#quote-calculated-total"),
+  quoteLinesError: document.querySelector("#quote-lines-error"),
   quoteNotes: document.querySelector("#quote-notes"),
   reportsView: document.querySelector("#reports-view"),
   reportsSummary: document.querySelector("#reports-summary"),
@@ -854,6 +863,11 @@ function showView(view) {
     resetRelationshipView();
   }
   if (previousView === "agenda" && !agendaActive) resetAgendaView();
+  if (previousView === "quotes" && !quotesActive) {
+    resetQuoteEditor();
+    state.quoteLoadSequence += 1;
+    state.quoteItems = [];
+  }
   const moduleActive = agendaActive || documentsActive || relationshipsActive || inventoryActive || productsActive || quotesActive || reportsActive || casesActive;
   elements.chatStage.hidden = moduleActive || adminActive;
   elements.composerBand.hidden = moduleActive || adminActive;
@@ -2695,6 +2709,7 @@ function workflowActions(...buttons) {
 
 function renderQuotes() {
   const items = state.quoteItems;
+  elements.quotesAdd.disabled = state.currentUser?.role === "viewer";
   const approved = items.filter((item) => item.status === "Aprovado");
   const approvedValue = approved.reduce((sum, item) => sum + Number(item.value_number || 0), 0);
   elements.quotesTotal.textContent = String(items.length);
@@ -2721,8 +2736,10 @@ function renderQuotes() {
       workflowTextCell(item.valid_until ? formatShortDate(item.valid_until) : "Sem validade", item.expired ? "Vencida" : ""),
       workflowStatusCell(statusLabel, tone),
       workflowActions(
-        documentActionButton({ icon: svg.edit, label: `Editar ${item.title}`, handler: () => openQuoteDialog(item) }),
-        documentActionButton({ icon: svg.trash, label: `Excluir ${item.title}`, className: "delete-action", handler: () => deleteQuote(item) }),
+        ...(state.currentUser?.role === "viewer" ? [] : [
+          documentActionButton({ icon: svg.edit, label: `Editar ${item.title}`, handler: () => openQuoteDialog(item) }),
+          documentActionButton({ icon: svg.trash, label: `Excluir ${item.title}`, className: "delete-action", handler: () => deleteQuote(item) }),
+        ]),
       ),
     );
     elements.quotesList.append(row);
@@ -2730,18 +2747,152 @@ function renderQuotes() {
 }
 
 async function loadQuotes() {
-  if (!state.quotesVisible) return;
+  if (!state.quotesVisible || state.activeView !== "quotes") return;
+  const seq = ++state.quoteLoadSequence;
+  const user = state.currentUser;
+  const current = () => seq === state.quoteLoadSequence &&
+    user === state.currentUser && state.quotesVisible && state.activeView === "quotes";
   try {
     const data = await api("/quotes");
+    if (!current()) return;
     state.quoteItems = data.items || [];
     renderQuotes();
   } catch (error) {
-    showToast(`Orcamentos: ${error.message}`, "error");
+    if (current()) showToast(`Orcamentos: ${error.message}`, "error");
   }
 }
 
+function quotePriceCents(raw) {
+  const value = String(raw || "").trim().replace(/^R\$/u, "").replace(/[ \u00a0]/gu, "");
+  let normalized;
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/u.test(value)) {
+    normalized = value.replace(/\./gu, "").replace(",", ".");
+  } else if (/^\d+(?:[.,]\d{1,2})?$/u.test(value)) {
+    normalized = value.replace(",", ".");
+  } else throw new Error("Preço inválido; use até dois centavos.");
+  const [whole, fraction = ""] = normalized.split(".");
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+  if (cents > 100000000000n) throw new Error("Preço unitário excede o limite.");
+  return cents;
+}
+
+function quoteQuantityUnits(raw) {
+  const value = String(raw || "").trim();
+  if (!/^\d+(?:[.,]\d{1,3})?$/u.test(value)) throw new Error("Quantidade inválida.");
+  const [whole, fraction = ""] = value.replace(",", ".").split(".");
+  const units = BigInt(whole) * 1000n + BigInt(fraction.padEnd(3, "0"));
+  if (units <= 0n || units > 1000000000n) throw new Error("Quantidade fora do limite.");
+  return units;
+}
+
+function quoteFormatCents(cents) {
+  const value = cents.toString().padStart(3, "0");
+  const integer = value.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/gu, ".");
+  return `R$ ${integer},${value.slice(-2)}`;
+}
+
+function quoteCollectLines() {
+  const rows = state.quoteEditor.rows;
+  if (!rows.length || rows.length > 100) throw new Error("Informe entre 1 e 100 itens.");
+  let grand = 0n;
+  const lines = rows.map(({ description, quantity, price }) => {
+    const label = description.value.trim();
+    if (!label || label.length > 180) throw new Error("Informe a descrição do item.");
+    const qty = quoteQuantityUnits(quantity.value);
+    const unitCents = quotePriceCents(price.value);
+    const subtotal = (qty * unitCents + 500n) / 1000n;
+    grand += subtotal;
+    if (grand > 100000000000000n) throw new Error("Total acima do limite permitido.");
+    return {
+      description: label, quantity: quantity.value.trim().replace(",", "."),
+      unit_price: `${unitCents / 100n}.${(unitCents % 100n).toString().padStart(2, "0")}`,
+    };
+  });
+  return { lines, cents: grand };
+}
+
+function quoteUpdateTotal() {
+  try {
+    const total = quoteCollectLines();
+    elements.quoteCalculatedTotal.textContent = quoteFormatCents(total.cents);
+    elements.quoteValue.value = `${total.cents / 100n}.${(total.cents % 100n).toString().padStart(2, "0")}`;
+    elements.quoteLinesError.hidden = true;
+    return total;
+  } catch (error) {
+    elements.quoteCalculatedTotal.textContent = "Itens pendentes";
+    elements.quoteValue.value = "";
+    elements.quoteLinesError.textContent = error.message;
+    elements.quoteLinesError.hidden = false;
+    return null;
+  }
+}
+
+function quoteAddRow(item = {}) {
+  if (state.quoteEditor.rows.length >= 100) return;
+  const container = document.createElement("div");
+  container.className = "quote-line-row";
+  function field(label, text, length) {
+    const wrapper = document.createElement("label");
+    wrapper.textContent = label;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = length;
+    input.value = text;
+    input.addEventListener("input", quoteUpdateTotal);
+    wrapper.append(input);
+    container.append(wrapper);
+    return input;
+  }
+  const description = field("Descrição", item.description || "", 180);
+  const quantity = field("Quantidade", item.quantity || "1", 24);
+  const price = field("Preço unitário", item.unit_price || "", 60);
+  const remove = document.createElement("button");
+  remove.type = "button"; remove.className = "secondary-command";
+  remove.textContent = "Remover";
+  remove.addEventListener("click", () => {
+    state.quoteEditor.rows = state.quoteEditor.rows.filter((row) => row.container !== container);
+    container.remove(); quoteUpdateTotal();
+  });
+  container.append(remove);
+  elements.quoteLinesList.append(container);
+  state.quoteEditor.rows.push({ container, description, quantity, price });
+  quoteUpdateTotal();
+}
+
+function quoteToggleStructured() {
+  const enabled = elements.quoteStructured.checked;
+  elements.quoteLinesPanel.hidden = !enabled;
+  elements.quoteValue.readOnly = enabled;
+  if (enabled) {
+    if (!state.quoteEditor.rows.length) quoteAddRow();
+    else quoteUpdateTotal();
+  } else {
+    state.quoteEditor.rows = [];
+    elements.quoteLinesList.replaceChildren();
+    elements.quoteValue.value = state.quoteEditor.previousValue || "";
+  }
+}
+
+function resetQuoteEditor() {
+  state.quoteDialogSequence += 1;
+  state.quoteEditor = { rows: [], revision: null, user: null, previousValue: "" };
+  elements.quoteStructured.checked = false;
+  elements.quoteStructured.disabled = false;
+  elements.quoteLinesPanel.hidden = true;
+  elements.quoteValue.readOnly = false;
+  elements.quoteLinesList.replaceChildren();
+  elements.quoteLinesError.hidden = true;
+  elements.quoteSave.disabled = false;
+  if (elements.quoteDialog.open) elements.quoteDialog.close();
+}
+
 function openQuoteDialog(item = null) {
+  if (state.currentUser?.role === "viewer" || !state.quotesVisible || state.activeView !== "quotes") return;
+  resetQuoteEditor();
   elements.quoteForm.reset();
+  state.quoteEditor.user = state.currentUser;
+  state.quoteEditor.revision = item?.revision ?? null;
+  state.quoteEditor.previousValue = item?.value || "";
   elements.quoteId.value = item?.id || "";
   elements.quoteDialogTitle.textContent = item ? "Editar orcamento" : "Novo orcamento";
   if (item) {
@@ -2755,6 +2906,12 @@ function openQuoteDialog(item = null) {
     elements.quoteStatus.value = item.status || "Rascunho";
     elements.quoteItems.value = item.items || "";
     elements.quoteNotes.value = item.notes || "";
+    if (item.reconciled) {
+      elements.quoteStructured.checked = true;
+      elements.quoteStructured.disabled = true;
+      for (const line of item.line_items || []) quoteAddRow(line);
+      quoteToggleStructured();
+    }
   }
   elements.quoteDialog.showModal();
   elements.quoteTitle.focus();
@@ -2762,6 +2919,11 @@ function openQuoteDialog(item = null) {
 
 async function saveQuote(event) {
   event.preventDefault();
+  if (state.currentUser?.role === "viewer" || state.activeView !== "quotes" || !state.quotesVisible) return;
+  const user = state.currentUser;
+  const sequence = state.quoteDialogSequence;
+  const current = () => user === state.currentUser && sequence === state.quoteDialogSequence &&
+    state.activeView === "quotes" && elements.quoteDialog.open;
   const id = elements.quoteId.value;
   const payload = {
     number: elements.quoteNumber.value.trim(), title: elements.quoteTitle.value.trim(),
@@ -2770,18 +2932,35 @@ async function saveQuote(event) {
     responsible: elements.quoteResponsible.value.trim(), status: elements.quoteStatus.value,
     items: elements.quoteItems.value.trim(), notes: elements.quoteNotes.value.trim(),
   };
+  if (id) payload.revision = state.quoteEditor.revision;
+  if (elements.quoteStructured.checked) {
+    try {
+      const total = quoteCollectLines();
+      payload.line_items = total.lines;
+      payload.value = `${total.cents / 100n}.${(total.cents % 100n).toString().padStart(2, "0")}`;
+    } catch (error) {
+      elements.quoteLinesError.textContent = error.message;
+      elements.quoteLinesError.hidden = false;
+      return;
+    }
+  }
   elements.quoteSave.disabled = true;
   elements.quoteSave.textContent = "Salvando";
   try {
     await api(`/quotes${id ? `/${encodeURIComponent(id)}` : ""}`, { method: id ? "PATCH" : "POST", json: payload });
+    if (!current()) return;
     elements.quoteDialog.close();
     await loadQuotes();
-    showToast("Orcamento salvo localmente.");
+    if (user === state.currentUser) showToast("Orcamento salvo localmente.");
   } catch (error) {
-    showToast(error.message, "error");
+    if (current()) showToast(error.status === 409 ?
+      "Orcamento alterado em outra sessao. Copie as edicoes e recarregue antes de salvar." :
+      error.message, "error");
   } finally {
-    elements.quoteSave.disabled = false;
-    elements.quoteSave.textContent = "Salvar orcamento";
+    if (sequence === state.quoteDialogSequence && user === state.currentUser) {
+      elements.quoteSave.disabled = false;
+      elements.quoteSave.textContent = "Salvar orcamento";
+    }
   }
 }
 
@@ -4872,6 +5051,18 @@ function bindEvents() {
   elements.quotesFilter.addEventListener("input", renderQuotes);
   elements.quotesStatusFilter.addEventListener("change", renderQuotes);
   elements.quoteForm.addEventListener("submit", saveQuote);
+  elements.quoteStructured.addEventListener("change", () => {
+    if (elements.quoteStructured.checked) state.quoteEditor.previousValue = elements.quoteValue.value;
+    quoteToggleStructured();
+  });
+  elements.quoteAddLine.addEventListener("click", () => {
+    if (elements.quoteStructured.checked) quoteAddRow();
+  });
+  elements.quoteDialog.addEventListener("close", () => {
+    state.quoteDialogSequence += 1;
+    elements.quoteSave.disabled = false;
+    elements.quoteSave.textContent = "Salvar orcamento";
+  });
   elements.quoteClose.addEventListener("click", () => elements.quoteDialog.close());
   elements.quoteCancel.addEventListener("click", () => elements.quoteDialog.close());
   elements.quoteDialog.addEventListener("click", (event) => {
@@ -5496,6 +5687,9 @@ function showLoginScreen() {
   state.relationshipAccessSuspended = true;
   resetRelationshipView();
   resetAgendaView({ clearReminders: true });
+  resetQuoteEditor();
+  state.quoteLoadSequence += 1;
+  state.quoteItems = [];
   state.authToken = "";
   state.currentUser = null;
   renderUserIdentity(null);

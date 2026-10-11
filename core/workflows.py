@@ -22,6 +22,10 @@ class WorkflowError(ValueError):
     """Raised when a quote, case or report operation is invalid."""
 
 
+class QuoteConflictError(WorkflowError):
+    """The quote changed after the editor loaded its revision."""
+
+
 class BusinessWorkflowService:
     def __init__(
         self,
@@ -70,9 +74,30 @@ class BusinessWorkflowService:
     def save_quote(self, values: dict[str, Any], quote_id: str = "") -> dict[str, Any]:
         existing = self._record(quote_id, MODULE_QUOTES, "Orcamento") if quote_id else None
         fields = dict(existing.fields) if existing else {}
+        supplied_revision = values.get("revision")
+        expected_revision = None
+        if existing:
+            revision_now = existing.fields.get("versao", "0")
+            if supplied_revision is None and existing.fields.get("itens_estruturados"):
+                raise QuoteConflictError(
+                    "Versao do orcamento obrigatoria; recarregue antes de salvar."
+                )
+            if supplied_revision is not None:
+                if isinstance(supplied_revision, bool) or str(supplied_revision) != revision_now:
+                    raise QuoteConflictError("Orcamento alterado por outra sessao; recarregue.")
+                expected_revision = revision_now
+        elif supplied_revision is not None:
+            raise WorkflowError("Nao informe versao na criacao do orcamento.")
+        fields["versao"] = str(int(fields.get("versao", "0")) + 1)
         line_items = values.get("line_items")
         fields.update(
-            self._clean({key: value for key, value in values.items() if key != "line_items"})
+            self._clean(
+                {
+                    key: value
+                    for key, value in values.items()
+                    if key not in ("line_items", "revision")
+                }
+            )
         )
         if line_items is not None:
             try:
@@ -103,7 +128,18 @@ class BusinessWorkflowService:
         )
         self._validate_date(fields.get("validade", ""), "Validade")
         self._validate_money(fields.get("valor", ""), "Valor")
-        record = self.record_service.save_record(MODULE_QUOTES, title, fields, record_id=quote_id)
+        try:
+            record = self.record_service.save_record(
+                MODULE_QUOTES,
+                title,
+                fields,
+                record_id=quote_id,
+                expected_quote_revision=expected_revision,
+            )
+        except ValueError as exc:
+            if "outra sessao" in str(exc):
+                raise QuoteConflictError(str(exc)) from exc
+            raise
         item = self._quote_item(record)
         self._publish("quotes.changed", "updated" if quote_id else "created", item)
         return item
@@ -125,6 +161,7 @@ class BusinessWorkflowService:
         return {
             "id": record.id,
             "number": record.fields.get("numero", ""),
+            "revision": int(record.fields.get("versao", "0")),
             "title": record.title,
             "customer": record.fields.get("cliente", ""),
             "status": record.fields.get("status", "Rascunho"),
@@ -403,6 +440,7 @@ class BusinessWorkflowService:
             "customer": fields.get("cliente", ""),
             "valid_until": valid_until,
             "value": fields.get("valor", ""),
+            "revision": int(fields.get("versao", "0")),
             "value_number": float(value),
             "total_exact": calculated_total
             if calculated_total is not None

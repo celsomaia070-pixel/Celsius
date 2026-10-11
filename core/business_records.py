@@ -339,7 +339,13 @@ class BusinessRecordService:
             return BusinessRecord.from_dict(json.loads(row["payload"])) if row else None
 
     def save_record(
-        self, module_id: str, title: str, fields: dict[str, str], record_id: str = ""
+        self,
+        module_id: str,
+        title: str,
+        fields: dict[str, str],
+        record_id: str = "",
+        *,
+        expected_quote_revision: str | None = None,
     ) -> BusinessRecord:
         require_sources(module_id)
         from core.resource_access import require_module
@@ -366,6 +372,11 @@ class BusinessRecordService:
             if record is not None:
                 if record.module_id != module_id:
                     raise ValueError("O registro pertence a outro módulo.")
+                if expected_quote_revision is not None:
+                    if module_id != "quotes":
+                        raise ValueError("Versao condicional somente para orcamentos.")
+                    if record.fields.get("versao", "0") != expected_quote_revision:
+                        raise ValueError("Orcamento foi alterado por outra sessao; recarregue.")
                 record.title = title
                 record.fields = {key: value.strip() for key, value in fields.items()}
                 record.updated_at = _now()

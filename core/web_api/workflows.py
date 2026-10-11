@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from core.workflows import WorkflowError
+from core.workflows import QuoteConflictError, WorkflowError
 
 router = APIRouter(tags=["business workflows"])
 logger = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ class QuoteRequest(BaseModel):
     status: str = Field(default="Rascunho", max_length=40)
     items: str = Field(default="", max_length=10_000)
     line_items: list[QuoteLineInput] | None = Field(default=None, max_length=100)
+    revision: int | None = Field(default=None, ge=0, le=2147483647)
     notes: str = Field(default="", max_length=5_000)
 
 
@@ -103,6 +104,8 @@ def _quote_values(payload: QuoteRequest) -> dict:
     data = _mapped(payload, QUOTE_MAP)
     if payload.line_items is not None:
         data["line_items"] = [line.model_dump() for line in payload.line_items]
+    if payload.revision is not None:
+        data["revision"] = payload.revision
     return data
 
 
@@ -129,6 +132,8 @@ def create_quote(payload: QuoteRequest, request: Request) -> dict:
 def update_quote(quote_id: str, payload: QuoteRequest, request: Request) -> dict:
     try:
         item = request.app.state.workflow_service.save_quote(_quote_values(payload), quote_id)
+    except QuoteConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except WorkflowError as exc:
         raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
     return {"ok": True, "item": item}

@@ -2560,3 +2560,65 @@ sem rascunhos ou dados locais. Esta anotação entra em commit
 documental independente. Próxima retomada em `next-scope.md`
 do pacote `E44a-quote-lines-20261011`, iniciando por editor
 visual/versão concorrente, sem alegar PDF reconciliado agora.
+
+## E4.4b.1 — editor web de itens e versão transacional (11/10/2026, validado em testes automatizados)
+
+**Base:** branch `agent/consolida-web-seguranca`, HEAD inicial
+`85682705f1ee999da60d277b6c72175932321361`, após a E4.4a
+já publicada. Pacote local `.tmp/enterprise-plan/E44b-quote-editor-20261011`
+inicializado com cópia de 10 arquivos e conferência SHA-256 de
+366 fontes, configuração e 37 rascunhos anteriores.
+
+**Contrato de concorrência:** novos orçamentos recebem campo
+`versao=1` no registro empresarial; as edições incrementam a versão.
+Propostas estruturadas exigem `revision` no PATCH; valor incorreto
+ou omitido devolve 409 e mantém o registro intacto.
+`BusinessRecordService.save_record(expected_quote_revision=...)`
+compara a revisão contra a versão armazenada dentro de transação SQLite
+`BEGIN IMMEDIATE`, evitando TOCTOU após o pré-check do serviço.
+Registros legados sem `itens_estruturados` continuam editáveis sem
+`revision`, para não quebrar clientes antigos; a nova UI envia a
+revisão sempre que existe um ID. Esta exceção legado deve ser
+documentada na avaliação empresarial de concorrência.
+
+**Formulário web:** caixas de itens, adição/remoção de linhas,
+quantidade e preço com cálculos `BigInt` de centavos e milésimos,
+arredondamento `HALF_UP` por subtotal, limite 100 linhas e rejeição
+de NaN, negativos, casas excessivas e total fora do limite.
+O servidor calcula de novo em `Decimal`; o usuário não pode editar
+diretamente `valor` no modo estruturado. Cotações legadas não são
+convertidas automaticamente. Leitores `viewer` não podem iniciar
+edições; troca de sessão/tela limpa formulários e listas, e respostas
+tardias não reabrem um formulário antigo.
+
+**Aceite focado:** pytest `test_quote_revision.py`,
+`test_quote_lines.py`, `test_workflows.py`,
+`test_business_records.py`, `test_resource_access.py`:
+**66 aprovados**, zero falhas. Concorrência real SQLite de dois
+serviços Python sincronizados por `Barrier`: exatamente uma atualização
+aceita, outra conflitante, versão final única. HTTP 409 verificado.
+33 testes Node aprovados, zero falhas, incluindo os cinco novos testes
+de itens calculados e regressões anteriores; harnesses de logout
+atualizados. Chromium/headless real: HTML/CSS/JS e tela 390px,
+API fictícia interceptada, formulário de duas linhas, total
+**3602.61**, atualização de tabela e reabertura de proposta estruturada,
+zero erro de página. Evidências e capturas em
+`browser-acceptance.json`, `desktop-editor.png`,
+`mobile-editor.png`.
+
+**Pendente para consolidação:** suíte completa no código congelado,
+JUnit/cobertura/log, hashes finais, verificação da configuração, commit
+e push seletivos (não incluir `.tmp`, dados, .env, rascunhos, modelos).
+Não há PDF reconciliado, UI nativa Qt desta etapa, nem teste de
+instalação ativa. E4.4b.2 e E4.4c continuam pendentes; não antecipar E5.
+
+**Aceite automatizado final:** `full-suite.xml`, `full-suite.log`,
+`coverage.json` do mesmo código congelado: processo 0, **3.067 testes
+aprovados, 3 pulados, 10 excluídos, zero falhas, 76,21% cobertura,
+391,60 s**, 582.429 warnings de dependências. `node-final.log`
+confirmou 33 testes e nenhuma falha. Ruff check/format e
+`git diff --check` sem erros. `browser-acceptance.json` contém
+prova de interface real com API sintética e hash de três fontes.
+Manifests/snapshots privados em `.tmp/enterprise-plan/E44b-quote-editor-20261011`;
+nenhum deles será estagiado no Git. Aceite físico Qt, atualização
+de clientes legados sem revision e PDF/DOCX continuam pendentes.
