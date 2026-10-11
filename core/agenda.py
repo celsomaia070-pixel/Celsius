@@ -79,6 +79,51 @@ class AgendaService:
                 events.append(event)
         return sorted(events, key=lambda event: event.starts_at)
 
+    def list_events_page(
+        self,
+        *,
+        search: str = "",
+        status: str = "",
+        start: date | None = None,
+        end: date | None = None,
+        include_done: bool = True,
+        limit: int = 50,
+        offset: int = 0,
+        count_matches: bool = False,
+    ) -> dict:
+        from core.query_page import page_bounds
+
+        if (start is None) != (end is None):
+            raise ValueError("Informe as duas datas do intervalo.")
+        if start is not None and end < start:
+            raise ValueError("A data final deve ser igual ou posterior à inicial.")
+        limit, offset = page_bounds(limit, offset)
+        view = self.record_service.read_agenda_page(
+            search=search,
+            status=status,
+            start=start,
+            end=end,
+            include_done=include_done,
+            limit=limit,
+            offset=offset,
+            count_matches=count_matches,
+        )
+        events = []
+        for record in view.page.items:
+            check_control()
+            event = self._event_from_record(record)
+            if event is not None:
+                events.append(event)
+        return {
+            "items": events,
+            "offset": view.page.offset,
+            "limit": view.page.limit,
+            "has_more": view.page.has_more,
+            "next_offset": (view.page.offset + len(events) if view.page.has_more else None),
+            "metrics": {"total": view.total, "active": view.active},
+            "filtered_count": view.filtered_count,
+        }
+
     def upcoming(self, *, now: datetime | None = None, days: int = 14) -> list[AgendaEvent]:
         now = now or datetime.now()
         until = now + timedelta(days=days)

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
-from core.agenda import AgendaEvent, parse_agenda_datetime
+from core.agenda import AgendaEvent, agenda_date_range, parse_agenda_datetime
 from core.modules import MODULE_AGENDA
+from core.web_api.read_control import controlled_read
 
 router = APIRouter(prefix="/agenda", tags=["agenda"])
 
@@ -100,6 +101,45 @@ def _find_event(request: Request, event_id: str) -> AgendaEvent:
     if event is None:
         raise HTTPException(status_code=404, detail="Compromisso nao encontrado.")
     return event
+
+
+@router.get("/view")
+async def agenda_view(
+    request: Request,
+    search: str = Query(default="", max_length=250),
+    status: str = Query(default="", max_length=40),
+    start: str = Query(default="", max_length=20),
+    end: str = Query(default="", max_length=20),
+    include_done: bool = True,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=2**31 - 1),
+    count_matches: bool = False,
+) -> dict:
+    """Página SQL opcional: nenhum consumidor antigo perde a listagem completa."""
+    try:
+        bounds = agenda_date_range(start=start, end=end)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    page = await controlled_read(
+        request,
+        lambda: request.app.state.agenda_service.list_events_page(
+            search=search,
+            status=status,
+            start=bounds[0] if bounds else None,
+            end=bounds[1] if bounds else None,
+            include_done=include_done,
+            limit=limit,
+            offset=offset,
+            count_matches=count_matches,
+        ),
+    )
+    items = [agenda_event_payload(event) for event in page["items"]]
+    return {
+        "ok": True,
+        **{key: value for key, value in page.items() if key != "items"},
+        "items": items,
+        "count": len(items),
+    }
 
 
 @router.get("")

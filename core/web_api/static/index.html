@@ -266,6 +266,14 @@
               </select>
             </label>
           </div>
+          <nav class="agenda-pagination" aria-label="Páginas da agenda">
+            <span id="agenda-page-label" role="status" aria-live="polite"></span>
+            <div>
+              <button class="secondary-command" id="agenda-cancel-read" type="button" hidden>Cancelar busca</button>
+              <button class="secondary-command" id="agenda-previous" type="button" disabled>Anterior</button>
+              <button class="secondary-command" id="agenda-next" type="button" disabled>Próxima</button>
+            </div>
+          </nav>
           <div class="agenda-table-wrap">
             <table class="agenda-table">
               <thead>

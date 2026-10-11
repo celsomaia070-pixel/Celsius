@@ -1183,3 +1183,62 @@ Próximo pacote: **E4.3.3b — paginação SQL opcional e consumidores**, sem co
 resultados silenciosamente; validar permissões, cancelamento e escritor WAL.
 Aceite de E1 na instalação ativa e E5 ainda pendem. Sem commit/push/publicação nem
 reinício de serviços; dados reais, modelos e pareamento preservados.
+
+### E4.3.3b — paginacao SQL opcional e consumidor web (11/10/2026, aceite automatizado)
+
+Apos o checkpoint E4.3.3a, o endpoint novo `GET /api/v1/agenda/view`
+consulta pagina de 1..200 itens, deslocamento nao-negativo, busca literal
+case-insensitive sobre titulo/cliente/responsavel/local/notas, status e intervalo
+civil inclusivo opcional. Devolve `has_more`, `next_offset`,
+`filtered_count` opcional e indicadores globais total/ativos.
+A consulta SQLite usa o mesmo snapshot WAL para indicadores e pagina, parser
+legado por linha candidata com cache de ate 4096 entradas limitado ao pedido,
+desempate estavel e desserializacao apenas da pagina (limite + 1).
+`GET /api/v1/agenda` permanece integral para consumidores antigos;
+nenhuma migracao de banco/indice nem corte silencioso da lista original.
+
+A interface web agora renderiza 50 linhas por pagina, com anterior/proxima,
+busca com debounce, cancelamento e timeout, descarte de resultados antigos apos
+mudanca de conta/tela, limpeza de lembretes e dialogos no logout, papel viewer
+sem mutacoes, protecao contra fechamento de formulario novo por salvamento
+antigo e fallback somente 404/405 para servidor legado. No fallback a colecao
+inteira ainda trafega; dados privados/contas nao persistem na UI apos logout.
+O componente Windows dos lembretes **mantem deliberadamente a consulta
+completa**, para nao deixar alarmes antigos de fora do intervalo; nao foi
+transformado em agenda visual paginada nesta etapa.
+
+Pacote isolado: `.tmp/enterprise-plan/E433b-agenda-pages-20261011`;
+snapshots de 8 arquivos, manifesto inicial base `7d94dca`, 358 fontes
+anteriores e 37 rascunhos preservados. Alteracoes somente em
+`core/agenda.py`, `core/business_records.py`, `core/web_api/agenda.py`,
+`core/web_api/static/app.js`, `app.css`, `index.html` e
+`tests/js/relationships.test.cjs`. Novos `core/agenda_pages.py`,
+`tests/test_agenda_pages.py`, `tests/test_agenda_http_pages.py` e
+`tests/js/agenda.test.cjs`. Nenhum modelo, banco empresarial real, canal,
+servico em uso, configuracao ou .env alterado.
+
+Aceite: **3.034 testes Python aprovados, 3 pulados, 10 excluidos**,
+cobertura **76,06%**, 397,30 s (Python 3.14.4), codigo de saida 0.
+**28 testes Node aprovados**, zero falha; Ruff check/format, JS sintaxe,
+`git diff --check` aprovados. Chromium real com HTML/CSS/JS reais, 10 mil
+registros sinteticos via API interceptada: 5 requisicoes, navegacao/busca,
+indicadores e tela de 390 px, 2 screenshots e nenhum erro/overflow.
+Contrato HTTP legado e pagina opcional testados, inclusive filtros e 422;
+permissoes explicitas de leitura e writer WAL/snapshot testados em banco isolado.
+
+Benchmark SQLite temporario de 10 mil registros mistos, pagina 50:
+3 amostras alternadas, mesmos IDs/ordem. Mediana anterior **260,174 ms**,
+paginada **52,048 ms**, aproximadamente **80% mais rapida** no recorte.
+Pico tracemalloc de aproximadamente **11,18 MB → 165 KB**. A primeira versao
+sem cache foi pior (256,889 → 347,628 ms); o resultado negativo foi guardado
+em `benchmark-before-cache.json`. Nao extrapolar para SLA, latencia de
+rede, modelo/GPU, UI completa ou uso concorrente em producao.
+
+**E4.3.3b conclui o consumidor web no escopo automatizado, nao encerra E4.**
+Pendentes: aceite fisico de instalacao/autenticacao e memoria/canais, otimizacao
+futura do scanner de lembretes Windows sem perda de cobertura, comparacao em
+ambiente real e demais partes de E4/E5 conforme roteiro de `next-scope.md`.
+Testes omitiram explicitamente modelos reais/integracoes/slow; mais de 571 mil
+avisos de dependencias permanecem para triagem. Commit/push desta entrega
+devem ser registrados apos confirmacao de envio; ate la, sem ativar
+servidores nem tocar na instalacao corrente.

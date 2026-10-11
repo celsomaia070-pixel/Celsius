@@ -41,6 +41,12 @@ const state = {
   agendaItems: [],
   agendaVisible: false,
   agendaRefreshTimer: null,
+  agendaDialogSequence: 0,
+  agendaPage: {
+    offset: 0, limit: 50, hasMore: false, filteredCount: null, metrics: null,
+    loading: false, loaded: false, error: "", sequence: 0, controller: null,
+    timer: null, legacy: false,
+  },
   reminderItems: new Map(),
   reminderBeepTimer: null,
   audioContext: null,
@@ -192,6 +198,10 @@ const elements = {
   agendaAdd: document.querySelector("#agenda-add"),
   agendaSearch: document.querySelector("#agenda-search"),
   agendaStatusFilter: document.querySelector("#agenda-status-filter"),
+  agendaPrevious: document.querySelector("#agenda-previous"),
+  agendaNext: document.querySelector("#agenda-next"),
+  agendaPageLabel: document.querySelector("#agenda-page-label"),
+  agendaCancelRead: document.querySelector("#agenda-cancel-read"),
   agendaDialog: document.querySelector("#agenda-dialog"),
   agendaForm: document.querySelector("#agenda-form"),
   agendaDialogTitle: document.querySelector("#agenda-dialog-title"),
@@ -843,6 +853,7 @@ function showView(view) {
       (relationshipsActive || ["customers", "suppliers"].includes(previousView))) {
     resetRelationshipView();
   }
+  if (previousView === "agenda" && !agendaActive) resetAgendaView();
   const moduleActive = agendaActive || documentsActive || relationshipsActive || inventoryActive || productsActive || quotesActive || reportsActive || casesActive;
   elements.chatStage.hidden = moduleActive || adminActive;
   elements.composerBand.hidden = moduleActive || adminActive;
@@ -1168,6 +1179,7 @@ function matchesAgendaFilters(item) {
 function agendaStatusSelect(item) {
   const select = document.createElement("select");
   select.className = "agenda-status-select";
+  select.disabled = state.currentUser?.role === "viewer";
   select.setAttribute("aria-label", `Status de ${item.title}`);
   for (const status of ["Agendado", "Confirmado", "Concluido", "Remarcar", "Cancelado"]) {
     const option = document.createElement("option");
@@ -1177,15 +1189,21 @@ function agendaStatusSelect(item) {
     select.append(option);
   }
   select.addEventListener("change", async () => {
+    if (state.currentUser?.role === "viewer" || state.activeView !== "agenda") return;
+    const user = state.currentUser;
     const previous = item.status;
+    const current = () => user === state.currentUser && state.activeView === "agenda" &&
+      state.agendaVisible;
     try {
       await api(`/agenda/${encodeURIComponent(item.id)}`, {
         method: "PATCH",
         json: { status: select.value },
       });
+      if (!current()) return;
       showToast("Status atualizado.");
       await loadAgenda();
     } catch (error) {
+      if (!current()) return;
       select.value = previous;
       showToast(error.message, "error");
     }
@@ -1194,13 +1212,24 @@ function agendaStatusSelect(item) {
 }
 
 function renderAgenda() {
-  const items = state.agendaItems.filter(matchesAgendaFilters);
+  const page = state.agendaPage;
+  const items = state.agendaItems;
   elements.agendaList.replaceChildren();
-  elements.agendaEmpty.hidden = items.length > 0;
-  const activeCount = state.agendaItems.filter(
-    (item) => !["Concluido", "Cancelado"].includes(item.status),
-  ).length;
-  elements.agendaSummary.textContent = `${activeCount} ${activeCount === 1 ? "compromisso ativo" : "compromissos ativos"} · ${state.agendaItems.length} no total`;
+  elements.agendaEmpty.hidden = items.length > 0 || page.loading || !page.loaded;
+  const totals = page.metrics;
+  if (totals) {
+    const activeCount = totals.active;
+    elements.agendaSummary.textContent = `${activeCount} ${activeCount === 1 ? "compromisso ativo" : "compromissos ativos"} · ${totals.total} no total`;
+  } else {
+    elements.agendaSummary.textContent = page.error || (page.loading ? "Consultando agenda..." : "Agenda local");
+  }
+  const first = items.length ? page.offset + 1 : 0;
+  const last = page.offset + items.length;
+  const extent = page.filteredCount != null ? ` de ${page.filteredCount}` : (page.hasMore ? " (há mais)" : "");
+  elements.agendaPageLabel.textContent = page.error || (page.loading ? "Buscando..." : page.loaded ? `Mostrando ${first}–${last}${extent}` : "");
+  elements.agendaPrevious.disabled = page.loading || !page.loaded || page.offset === 0;
+  elements.agendaNext.disabled = page.loading || !page.loaded || !page.hasMore;
+  elements.agendaCancelRead.hidden = !page.loading;
 
   for (const item of items) {
     const row = document.createElement("tr");
@@ -1257,15 +1286,142 @@ function renderAgenda() {
   }
 }
 
-async function loadAgenda() {
-  if (!state.agendaVisible) return;
+function invalidateAgendaRead() {
+  const page = state.agendaPage;
+  clearTimeout(page.timer);
+  page.timer = null;
+  page.sequence += 1;
+  page.controller?.abort();
+  page.controller = null;
+  page.loading = false;
+}
+
+function resetAgendaView({ clearReminders = false } = {}) {
+  invalidateAgendaRead();
+  state.agendaDialogSequence += 1;
+  Object.assign(state.agendaPage, {
+    offset: 0, hasMore: false, filteredCount: null, metrics: null,
+    loading: false, loaded: false, error: "", legacy: false,
+  });
+  state.agendaItems = [];
+  elements.agendaSearch.value = "";
+  elements.agendaStatusFilter.value = "";
+  if (elements.agendaDialog.open) elements.agendaDialog.close();
+  elements.agendaSave.disabled = false;
+  if (clearReminders) {
+    state.reminderItems.clear();
+    renderAgendaReminder();
+  }
+  renderAgenda();
+}
+
+function cancelAgendaRead() {
+  invalidateAgendaRead();
+  state.agendaItems = [];
+  Object.assign(state.agendaPage, {
+    hasMore: false, filteredCount: null, metrics: null,
+    loaded: false, error: "Consulta cancelada.",
+  });
+  renderAgenda();
+}
+
+function scheduleAgendaSearch() {
+  invalidateAgendaRead();
+  Object.assign(state.agendaPage, {
+    offset: 0, loading: true, loaded: false, hasMore: false,
+    filteredCount: null, metrics: null, error: "",
+  });
+  state.agendaItems = [];
+  renderAgenda();
+  state.agendaPage.timer = setTimeout(() => loadAgenda({ offset: 0 }), 200);
+}
+
+function legacyAgendaPage(data, offset, limit) {
+  const all = data.items || [];
+  const filtered = all.filter(matchesAgendaFilters);
+  return {
+    items: filtered.slice(offset, offset + limit),
+    has_more: offset + limit < filtered.length,
+    filtered_count: filtered.length,
+    metrics: {
+      total: all.length,
+      active: all.filter((item) => !["Concluido", "Cancelado"].includes(item.status)).length,
+    },
+  };
+}
+
+async function loadAgenda({ offset = state.agendaPage.offset } = {}) {
+  if (!state.agendaVisible || state.activeView !== "agenda") return;
+  invalidateAgendaRead();
+  const page = state.agendaPage;
+  const sequence = page.sequence;
+  const user = state.currentUser;
+  const controller = new AbortController();
+  Object.assign(page, {
+    offset, controller, loading: true, loaded: false, error: "",
+    hasMore: false, filteredCount: null, metrics: null,
+  });
+  state.agendaItems = [];
+  renderAgenda();
+  const current = () => page.sequence === sequence && state.currentUser === user &&
+    state.agendaVisible && state.activeView === "agenda" && !controller.signal.aborted;
+  const params = new URLSearchParams({
+    search: elements.agendaSearch.value.trim(),
+    status: elements.agendaStatusFilter.value,
+    limit: String(page.limit), offset: String(offset),
+    count_matches: String(Boolean(elements.agendaSearch.value.trim() || elements.agendaStatusFilter.value)),
+  });
+  const deadline = setTimeout(() => {
+    if (!current()) return;
+    cancelAgendaRead();
+    page.error = "A consulta excedeu o prazo. Atualize para tentar novamente.";
+    renderAgenda();
+  }, 31000);
   try {
-    const data = await api("/agenda");
+    let data;
+    if (!page.legacy) {
+      try {
+        data = await api(`/agenda/view?${params}`, { signal: controller.signal });
+      } catch (error) {
+        if (!current()) return;
+        if (![404, 405].includes(error.status)) throw error;
+        // Frontend novo pode chegar antes de um servidor legado ser reiniciado.
+        page.legacy = true;
+      }
+    }
+    if (!current()) return;
+    if (page.legacy) {
+      const full = await api("/agenda", { signal: controller.signal });
+      if (!current()) return;
+      data = legacyAgendaPage(full, offset, page.limit);
+    }
+    if (!current()) return;
     state.agendaItems = data.items || [];
+    Object.assign(page, {
+      hasMore: Boolean(data.has_more), filteredCount: data.filtered_count ?? null,
+      metrics: data.metrics, loading: false, loaded: true, error: "",
+    });
     renderAgenda();
   } catch (error) {
-    showToast(`Agenda: ${error.message}`, "error");
+    if (!current()) return;
+    state.agendaItems = [];
+    Object.assign(page, {
+      loading: false, loaded: false, metrics: null,
+      hasMore: false, filteredCount: null, error: error.message,
+    });
+    if (error.status === 403 && elements.agendaDialog.open) elements.agendaDialog.close();
+    renderAgenda();
+  } finally {
+    clearTimeout(deadline);
+    if (page.sequence === sequence) {
+      if (!current()) resetAgendaView();
+      else page.controller = null;
+    }
   }
+}
+
+function refreshAgendaIfIdle() {
+  if (!state.agendaPage.loading) loadAgenda();
 }
 
 function defaultAgendaDate() {
@@ -1276,6 +1432,8 @@ function defaultAgendaDate() {
 }
 
 function openAgendaDialog(item = null) {
+  if (state.currentUser?.role === "viewer" || state.activeView !== "agenda") return;
+  state.agendaDialogSequence += 1;
   elements.agendaForm.reset();
   elements.agendaId.value = item?.id || "";
   elements.agendaDialogTitle.textContent = item ? "Editar compromisso" : "Novo compromisso";
@@ -1294,6 +1452,12 @@ function openAgendaDialog(item = null) {
 
 async function saveAgendaItem(event) {
   event.preventDefault();
+  if (state.currentUser?.role === "viewer" || state.activeView !== "agenda") return;
+  const user = state.currentUser;
+  const dialogSequence = state.agendaDialogSequence;
+  const current = () => user === state.currentUser && state.activeView === "agenda" &&
+    state.agendaVisible && elements.agendaDialog.open &&
+    dialogSequence === state.agendaDialogSequence;
   const eventId = elements.agendaId.value;
   const payload = {
     title: elements.agendaTitle.value.trim(),
@@ -1312,27 +1476,36 @@ async function saveAgendaItem(event) {
       method: eventId ? "PATCH" : "POST",
       json: payload,
     });
+    if (!current()) return;
     elements.agendaDialog.close();
     await loadAgenda();
+    if (user !== state.currentUser || state.activeView !== "agenda") return;
     await loadDueReminders();
-    showToast(eventId ? "Compromisso atualizado." : "Compromisso criado.");
+    if (user === state.currentUser) showToast(eventId ? "Compromisso atualizado." : "Compromisso criado.");
   } catch (error) {
-    showToast(error.message, "error");
+    if (current()) showToast(error.message, "error");
   } finally {
-    elements.agendaSave.disabled = false;
+    if (dialogSequence === state.agendaDialogSequence && user === state.currentUser) {
+      elements.agendaSave.disabled = false;
+    }
   }
 }
 
 async function deleteAgendaItem(item) {
+  if (state.currentUser?.role === "viewer" || state.activeView !== "agenda") return;
   if (!window.confirm(`Excluir o compromisso "${item.title}"?`)) return;
+  const user = state.currentUser;
+  const current = () => user === state.currentUser && state.activeView === "agenda" &&
+    state.agendaVisible;
   try {
     await api(`/agenda/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    if (!current()) return;
     state.reminderItems.delete(item.id);
     renderAgendaReminder();
     await loadAgenda();
-    showToast("Compromisso excluido.");
+    if (current()) showToast("Compromisso excluido.");
   } catch (error) {
-    showToast(error.message, "error");
+    if (current()) showToast(error.message, "error");
   }
 }
 
@@ -4603,13 +4776,26 @@ function bindEvents() {
   });
   elements.agendaRefresh.addEventListener("click", loadAgenda);
   elements.agendaAdd.addEventListener("click", () => openAgendaDialog());
-  elements.agendaSearch.addEventListener("input", renderAgenda);
-  elements.agendaStatusFilter.addEventListener("change", renderAgenda);
+  elements.agendaSearch.addEventListener("input", scheduleAgendaSearch);
+  elements.agendaStatusFilter.addEventListener("change", () => loadAgenda({ offset: 0 }));
+  elements.agendaPrevious.addEventListener("click", () => {
+    if (!state.agendaPage.loading) loadAgenda({ offset: Math.max(0, state.agendaPage.offset - state.agendaPage.limit) });
+  });
+  elements.agendaNext.addEventListener("click", () => {
+    if (state.agendaPage.hasMore && !state.agendaPage.loading) {
+      loadAgenda({ offset: state.agendaPage.offset + state.agendaPage.limit });
+    }
+  });
+  elements.agendaCancelRead.addEventListener("click", cancelAgendaRead);
   elements.agendaForm.addEventListener("submit", saveAgendaItem);
   elements.agendaClose.addEventListener("click", () => elements.agendaDialog.close());
   elements.agendaCancel.addEventListener("click", () => elements.agendaDialog.close());
   elements.agendaDialog.addEventListener("click", (event) => {
     if (event.target === elements.agendaDialog) elements.agendaDialog.close();
+  });
+  elements.agendaDialog.addEventListener("close", () => {
+    state.agendaDialogSequence += 1;
+    elements.agendaSave.disabled = false;
   });
   elements.agendaAlertDismiss.addEventListener("click", acknowledgeAgendaReminders);
   elements.documentsRefresh.addEventListener("click", loadDocuments);
@@ -5309,6 +5495,7 @@ async function saveProfilePassword(event) {
 function showLoginScreen() {
   state.relationshipAccessSuspended = true;
   resetRelationshipView();
+  resetAgendaView({ clearReminders: true });
   state.authToken = "";
   state.currentUser = null;
   renderUserIdentity(null);
@@ -5704,7 +5891,7 @@ async function initialize() {
   await Promise.all([loadAgenda(), loadDueReminders(), loadDocuments(), loadInventory(), loadProducts()]);
   await loadNotifications();
   state.agendaRefreshTimer = window.setInterval(() => {
-    if (state.activeView === "agenda") loadAgenda();
+    if (state.activeView === "agenda") refreshAgendaIfIdle();
     if (state.activeView === "documents" || state.documentItems.some((item) => item.status === "Processando")) {
       loadDocuments();
     }

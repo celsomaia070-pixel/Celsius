@@ -271,6 +271,38 @@ class BusinessRecordService:
                 check_control()
                 return result
 
+    def read_agenda_page(
+        self,
+        *,
+        search: str = "",
+        status: str = "",
+        start: date | None = None,
+        end: date | None = None,
+        include_done: bool = True,
+        limit: int = 50,
+        offset: int = 0,
+        count_matches: bool = False,
+    ):
+        from core.agenda_pages import read_agenda_page
+        from core.operation_control import cancellable_lock
+        from core.query_page import controlled_query
+
+        require_sources("agenda")
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+            self._check_legacy_signature()
+            with controlled_query(connection):
+                return read_agenda_page(
+                    connection,
+                    search=search,
+                    status=status,
+                    start=start,
+                    end=end,
+                    include_done=include_done,
+                    limit=limit,
+                    offset=offset,
+                    count_matches=count_matches,
+                )
+
     def get(self, record_id: str) -> BusinessRecord | None:
         self._scope_filter()
         self._check_legacy_signature()

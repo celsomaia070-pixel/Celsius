@@ -2348,3 +2348,69 @@ itens ou índices globais silenciosamente; validar status, ordenação, WAL e AC
 Roteiro em `next-scope.md` do pacote. E1 na instalação ativa e E5 permanecem
 pendentes. Não houve commit, push, reinício do Celsius, carga de modelo nem
 alteração de WhatsApp, configuração e bases empresariais reais.
+
+## E4.3.3b — pagina SQL e consumidor web da agenda (11/10/2026, aceite automatizado)
+
+**Base:** branch `agent/consolida-web-seguranca`, HEAD inicial `7d94dcaac03ed41f717b96e028a964a6534f4e91`,
+depois do push confirmado de E4.3.2b.3b (`02895d3`) e E4.3.3a
+(`7d94dca`). Snapshot de 8 arquivos e hashes iniciais de 358 fontes,
+37 rascunhos e .env conferidos em
+`.tmp/enterprise-plan/E433b-agenda-pages-20261011`.
+No fechamento tecnico, conservar esse pacote e os arquivos preexistentes nao
+rastreados, sem estagiar rascunhos nem evidencias privadas.
+
+**Implementacao:** `core/agenda_pages.py` introduz consulta SQL por pagina com
+parser de datas historicas (UDF local por leitura com LRU maximo 4096) e SELECT
+parametrizado limitado a modulo agenda, datas civis inclusivas, status e
+busca case-insensitive literal. LIMIT + 1 devolve `has_more` sem
+desserializar colecao toda; pagina, indicadores globais e total filtrado
+opcional sao lidos no mesmo snapshot WAL. `AgendaService.list_events_page`
+reaproveita `require_sources("agenda")` do armazenamento, ACL da conta e
+cancelamento cooperativo. Novo `GET /api/v1/agenda/view`: limit 1..200,
+offset >= 0, filtros `search`, `status`, `start`, `end`,
+`include_done` e `count_matches`; `controlled_read` com cancelamento
+HTTP. `GET /api/v1/agenda` original segue retornando lista completa.
+
+**Interface:** 50 compromissos por pagina com busca 200 ms, cancelamento,
+timeout 31 s, navegacao, resumo global, atualizacao depois de escrita,
+respostas tardias ignoradas, fallback unico 404/405, permissão viewer sem
+mutacao e limpeza de formularios/lembretes no logout. Sequencia por dialogo
+impede salvamento antigo de fechar formulario novo. A consulta de lembretes
+na janela PySide6 Windows permanece completa para nao perder eventos antigos;
+nao declarar esse consumidor como paginado.
+
+**Testes:** suíte final Python 3.14.4 (sem `slow`, `integration`,
+`real_model`): **3.034 aprovados, 3 pulados, 10 excluidos, zero erros**,
+**76,06%** cobertura e **397,30 segundos**; processo retornou codigo 0.
+28 testes Node passaram, zero falhas; regressões HTML/DOM e busca,
+cancelamento, logout, fallback 404/405, 403, viewer e formulario concorrente.
+Ruff, formato e `git diff --check`, `node --check` sem erros.
+Chromium real/headless com HTML+CSS+JS reais, API de 10 mil compromissos
+sinteticos interceptada: 5 requisicoes, capturas desktop e 390 px,
+zero erros de pagina e sem rolagem horizontal. HTTP TestClient provou
+paginacao, contrato legado e 422 para limites/datas invalidos;
+teste WAL com escritor concorrente manteve mesma versao de indicadores/pagina.
+Suíte geral gerou **571.009 avisos** (majoritariamente de bibliotecas);
+monitorar dependencias sem apresentar isso como falhas.
+
+**Benchmark reproduzivel:** `benchmark.py` e `benchmark-results.json` no
+pacote, SQLite temporario 10 mil agendamentos e formatos mistos, 3
+amostras alternadas. IDs e ordem iguais aos da consulta antiga;
+mediana de 50 itens **260,174 ms** antes versus **52,048 ms** com
+pagina SQL/cache por pedido (aprox. 80% menos); tracemalloc
+**11.184.923 bytes** antes vs **165.178 bytes** depois.
+Versao inicial paginada sem cache foi mais lenta:
+**256,889 → 347,628 ms**, registrada separadamente. Medicao nao e SLA
+de UI, LLM, rede, GPU, carga real, p95 ou concorrencia pesada.
+
+**Checkpoint:** `full-suite-final.xml`, `full-suite-final.log`,
+`coverage-final.json`, `node-final.log`, `browser-acceptance.json`,
+`benchmark-results.json` e screenshots locais; consolidacao prevista em
+`data/enterprise_baselines/e433b-agenda-pages-acceptance-2026-10-11.json`.
+Somente apos hashes e evidencias conferidas executar commit/push seletivos.
+
+**Pendencias:** ativacao fisica e permissao/autenticacao de usuarios reais,
+scanner de lembretes Windows sem materializacao completa, fallback legado
+ainda transfere colecao inteira, indices cronologicos futuros, testes de
+uso pesado, E1 fisico, E4 restante e E5. Nao alterar modelos, .env,
+canais, WhatsApp, bancos de usuario ou serviços ativos por este recorte.
