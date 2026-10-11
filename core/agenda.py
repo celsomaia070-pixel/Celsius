@@ -135,13 +135,18 @@ class AgendaService:
 
     def due_reminders(self, *, now: datetime | None = None) -> list[AgendaEvent]:
         now = now or datetime.now()
-        return [
-            event
-            for event in self.list_events()
-            if event.status in ACTIVE_AGENDA_STATUSES
-            and not event.reminder_sent_at
-            and event.reminder_at <= now <= event.starts_at + timedelta(hours=12)
-        ]
+        events = []
+        for record in self.record_service.list_due_agenda_records(now):
+            check_control()
+            event = self._event_from_record(record)
+            if (
+                event is not None
+                and event.status in ACTIVE_AGENDA_STATUSES
+                and not event.reminder_sent_at
+                and event.reminder_at <= now <= event.starts_at + timedelta(hours=12)
+            ):
+                events.append(event)
+        return sorted(events, key=lambda event: event.starts_at)
 
     def mark_reminded(self, event_id: str, *, when: datetime | None = None) -> bool:
         record = self.record_service.get(event_id)

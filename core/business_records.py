@@ -303,6 +303,18 @@ class BusinessRecordService:
                     count_matches=count_matches,
                 )
 
+    def list_due_agenda_records(self, now: datetime) -> list[BusinessRecord]:
+        """Seleciona apenas avisos vencidos elegíveis, sem limitar quantidade."""
+        from core.agenda_reminders import read_due_agenda_records
+        from core.operation_control import cancellable_lock
+        from core.query_page import controlled_query
+
+        require_sources("agenda")
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+            self._check_legacy_signature()
+            with controlled_query(connection):
+                return read_due_agenda_records(connection, now=now)
+
     def get(self, record_id: str) -> BusinessRecord | None:
         self._scope_filter()
         self._check_legacy_signature()

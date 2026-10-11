@@ -1251,3 +1251,61 @@ enviados; 37 rascunhos preexistentes, bases, .env, modelos, logs e evidencias
 privadas ficaram fora. Sem aceite fisico nem alteracao da instalacao ativa.
 Primeiro pendente: validacao fisica do fluxo com conta real e plano E4
 remanescente; nao antecipar E5 ou encerramento empresarial do produto.
+
+### E4.3.3c — lembretes sem lista completa em Python (11/10/2026, validação automatizada concluída)
+
+Seguindo E4.3.3b, o scanner de lembretes Windows, a API e os demais consumidores
+continuam chamando `AgendaService.due_reminders`. A leitura agora usa
+`BusinessRecordService.list_due_agenda_records` e um predicado SQLite local
+sobre o modulo `agenda`, avaliando a mesma antecedencia em minutos, status,
+marcador de envio, momento de inicio e tolerancia ate 12h depois do evento.
+O predicado e validado novamente na camada de dominio antes da entrega do
+alerta. Datas DD/MM/AAAA, ISO, DD/MM/AA, somente HH:MM e demais formatos
+legados usam o mesmo parser. Status e marcadores aceitam espacos Unicode do
+`str.strip()` Python, nao apenas ASCII. O parser usa cache limitado a
+4096 entradas e descartado ao fim da consulta.
+
+Nao ha `LIMIT`, janela arbitraria de dias ou corte por antecedencia:
+compromissos de longo prazo com lembretes antecipados seguem elegiveis.
+Somente avisos devidos sao convertidos em `BusinessRecord` no Python;
+o SQLite continua verificando linhas candidatas, sem indice persistente.
+A funcao original de marcar enviado, a permissao explicita
+`acesse agenda`, a ACL do principal, os locks cancelaveis e a transacao
+WAL permanecem. Nenhuma migracao, alteracao de configuracao, modelo,
+pareamento, reinicio de serviço ou acesso aos dados empresariais reais.
+
+Pacote privado `.tmp/enterprise-plan/E433c-reminders-20261011`: snapshot
+inicial de 4 arquivos, manifesto anterior com 362 fontes e os mesmos
+37 rascunhos. Produção alterada: `core/agenda.py`,
+`core/business_records.py`; novo `core/agenda_reminders.py`;
+regressoes novas `tests/test_agenda_reminders_sql.py`.
+Cobertura focada: equivalencia integral de IDs/ordem da regra antiga,
+fronteiras inclusivas, antecedencia de 2 anos, status invalido,
+Unicode/NBSP, sent_at, marcação, cancelamento, permissões e escritor WAL.
+Ruff aprovado e bateria focada de 36 testes aprovada na versao final.
+28 testes de UI JavaScript permanecem aprovados, sem mudança no frontend.
+
+Benchmark SQLite real temporario com 10 mil eventos sinteticos e 100 alertas
+devidos, tres execucoes por caminho: mesmos IDs e ordem; mediana
+**255,766 ms anterior → 41,477 ms novo**, reducao aproximada de 84%
+nesse cenário. Pico tracemalloc **11.274.081 → 138.758 bytes**.
+Nao inferir latencia de janela, som, entrega celular/WhatsApp, modelo,
+p95 nem SLA empresarial a partir dessas medidas.
+
+**A E4 inteira continua em andamento.** Aceite fisico da instalacao
+original e fluxo de notificacao visual/sonora, inclusive multiplas contas,
+ainda pendente; nao declarar que lembretes foram provados no desktop normal.
+Depois deste fechamento automatizado, proximo fluxo empresarial isolado
+prioritario e orcamentos tipados/Decimal com totais e PDF reconciliados,
+conforme matriz E4. E5 so apos contratos de E4 pertinentes.
+
+**Aceite automatizado final:** suite Python 3.14.4 repetida apos
+compatibilidade Unicode, codigo de saida 0:
+**3.040 aprovados, 3 pulados, 10 excluidos, 76,10% de cobertura,
+384,71 s**, zero falhas. Node: **28 aprovados, zero falhas**.
+Ruff e `git diff --check` passaram. Avisos da suite: **575.419**;
+acompanhar deprecacoes sem tratá-las como falhas. Evidencia completa em
+`.tmp/enterprise-plan/E433c-reminders-20261011`; relatorio privado
+`data/enterprise_baselines/e433c-reminders-acceptance-2026-10-11.json`.
+Ativacao fisica, alerta/beep em tela real, integracoes e ambiente de
+produção nao executados; E4 permanece parcial.

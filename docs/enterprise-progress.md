@@ -2424,3 +2424,60 @@ ao HEAD local. Somente 13 arquivos pertinentes ao checkpoint entraram no
 commit; documentos recebem esta anotacao posterior separadamente. Nenhuma
 mudanca executada na instalacao em uso, dados, .env, pareamentos ou modelos.
 Proxima retomada: aceite fisico E1 e E4, e demais itens do plano na ordem.
+
+## E4.3.3c — scanner de lembretes seletivo em SQL (11/10/2026, validação automatizada concluída)
+
+**Base:** HEAD inicial `63c44529865b38ec95045afcbb5f133d54202814`,
+branch `agent/consolida-web-seguranca`; snapshots previos de
+`core/agenda.py`, `core/business_records.py` e documentos do plano.
+`initialize.py` confirmou hashes das 362 fontes de E4.3.3b, .env e
+37 rascunhos anteriores, sem alterar modelo, banco real ou instalacao.
+
+**Implementacao:** `core/agenda_reminders.py` registra UDFs temporarias
+para datas legadas, elegibilidade e janela temporal dos avisos na conexao
+SQLite do modulo `agenda`. Usa data civil local capturada por leitura e
+cache LRU local limitado a 4096 entradas, sem memoria privada compartilhada.
+Predicado reproduz `status` ativo, marcador `lembrete_enviado_em` em branco,
+`starts_at - lembrete_minutos <= now <= starts_at + 12h`, inclusive
+extremos. Campos com espaços Unicode seguem `str.strip()`, evitando
+perda de alertas de registros antigos. Nenhum LIMIT e nenhuma janela de dias
+artificial; elegibilidade de antecedencias de anos preservada. SELECT ordena
+por data/hora e desempate estavel; desserializa apenas alertas devidos.
+`AgendaService.due_reminders` reconfere as mesmas condicoes antes de
+retornar. `mark_reminded`, avisos na janela Windows e API permanecem com
+o contrato anterior. `list_agenda_in_range` e `/agenda/view` inalterados.
+
+**Integridade:** módulo/conta/escopo `acesse agenda` continuam filtrados no
+servico; `controlled_query` e lock cancelavel preservados. SQLite/WAL
+testado com escritor concorrente e resposta da consulta antiga comparada,
+sem omitir ou duplicar aviso. Testes para datas DMY, ISO, ano curto, apenas
+HH:MM, limiares inclusivos, meses, status/recibo, espaços NBSP e
+lembrança marcada. A versao final passou 36 testes direcionados,
+Ruff check e format; 28 testes Node sem mudanças regressivas.
+
+**Benchmark:** `benchmark.py` e `benchmark-results.json`, 10 mil
+registros de agenda ficticios, 100 devidos e formatos mistos; tres amostras
+alternadas por caminho. IDs/ordem identicos ao codigo anterior.
+Mediana **255,766 → 41,477 ms**; tracemalloc pico
+**11.274.081 → 138.758 bytes**. Somente SQLite local; sem Qt,
+canais, modelo, dados reais, percentis ou SLA.
+
+**Etapas de fechamento:** reunir JUnit/coverage/log da suíte final,
+manifests de SHA-256 e o relatório privado
+`data/enterprise_baselines/e433c-reminders-acceptance-2026-10-11.json`,
+consolidar evidencia e publicar apenas os quatro arquivos de
+codigo/testes mais estes dois textos, preservando todos os rascunhos.
+Não encerrar E1 na instalacao ativa nem E4 integralmente; proximo fluxo
+proposto e orcamentos com validacao de totais e PDF, depois contratos E5.
+
+**Resultado final (11/10/2026):** suite geral, apos ajuste de Unicode
+e repeticao completa, retornou codigo 0: **3.040 testes Python
+aprovados, 3 pulados, 10 excluidos, zero erros/falhas**, cobertura
+**76,10%**, duracao **384,71 s**, **575.419 warnings**.
+28 testes Node existentes passaram, zero falhas. `ruff check`,
+`ruff format --check`, `git diff --check` aprovados.
+`full-suite-final.log`, `full-suite-final.xml`, `coverage-final.json`,
+`node-regression.log`, `benchmark-results.json` e relatórios
+privados/manifesto permanecem no pacote; não entram no Git.
+Lembretes físicos, cargas multiusuário e notificacoes externas não testados
+e continuam pendentes de aceite com a instalação real.
