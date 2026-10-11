@@ -2414,3 +2414,13 @@ scanner de lembretes Windows sem materializacao completa, fallback legado
 ainda transfere colecao inteira, indices cronologicos futuros, testes de
 uso pesado, E1 fisico, E4 restante e E5. Nao alterar modelos, .env,
 canais, WhatsApp, bancos de usuario ou serviços ativos por este recorte.
+
+**Publicacao verificada em 11/10/2026:** commit funcional
+`8cef1be67d6a4cebce6cd12ec2b822c3a16f045c`, branch
+`agent/consolida-web-seguranca`, origin
+`https://github.com/celsomaia070-pixel/Celsius.git`.
+O push retornou `7d94dca..8cef1be` e `ls-remote` confirmou hash idêntico
+ao HEAD local. Somente 13 arquivos pertinentes ao checkpoint entraram no
+commit; documentos recebem esta anotacao posterior separadamente. Nenhuma
+mudanca executada na instalacao em uso, dados, .env, pareamentos ou modelos.
+Proxima retomada: aceite fisico E1 e E4, e demais itens do plano na ordem.

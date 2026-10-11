@@ -1242,3 +1242,12 @@ Testes omitiram explicitamente modelos reais/integracoes/slow; mais de 571 mil
 avisos de dependencias permanecem para triagem. Commit/push desta entrega
 devem ser registrados apos confirmacao de envio; ate la, sem ativar
 servidores nem tocar na instalacao corrente.
+
+**Registro de publicacao (11/10/2026):** E4.3.3b publicada na branch
+`agent/consolida-web-seguranca` do repositorio Celsius, commit de codigo
+`8cef1be67d6a4cebce6cd12ec2b822c3a16f045c` confirmado por
+`git ls-remote origin`. Os 13 arquivos seletivos foram commitados e
+enviados; 37 rascunhos preexistentes, bases, .env, modelos, logs e evidencias
+privadas ficaram fora. Sem aceite fisico nem alteracao da instalacao ativa.
+Primeiro pendente: validacao fisica do fluxo com conta real e plano E4
+remanescente; nao antecipar E5 ou encerramento empresarial do produto.
