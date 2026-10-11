@@ -2622,3 +2622,11 @@ prova de interface real com API sintética e hash de três fontes.
 Manifests/snapshots privados em `.tmp/enterprise-plan/E44b-quote-editor-20261011`;
 nenhum deles será estagiado no Git. Aceite físico Qt, atualização
 de clientes legados sem revision e PDF/DOCX continuam pendentes.
+
+**Checkpoint publicado:** commit funcional E4.4b.1
+`7ade613c488929d6cd03e2f92f439081715f3603` confirmado
+no origin da branch `agent/consolida-web-seguranca`.
+Todos os 13 arquivos estagiados pertencem ao escopo; artefatos
+privados e 37 rascunhos permaneceram fora da publicação.
+Próxima fase isolada: E4.4c, exportação PDF/DOCX reconciliada e
+autorizada, sem substituir automaticamente o texto livre legado.

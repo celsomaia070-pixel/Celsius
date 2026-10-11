@@ -1438,3 +1438,10 @@ dois screenshots, zero erros. Ruff check/format e diff-check aprovados.
 Evidências e hashes no pacote `.tmp/enterprise-plan/E44b-quote-editor-20261011`;
 aceite privado `data/enterprise_baselines/e44b1-quote-editor-acceptance-2026-10-11.json`.
 Ainda não é validação da instalação real nem conclusão da UI nativa Qt.
+
+**Publicação verificada (11/10/2026):** E4.4b.1 publicada no commit
+`7ade613c488929d6cd03e2f92f439081715f3603`, branch
+`agent/consolida-web-seguranca`. O hash remoto foi comparado ao local
+após `git push`; 13 arquivos seletivos, sem .env, modelos, bancos
+nem os 37 rascunhos preexistentes. E4.4b.2 Qt e E4.4c documentos
+seguem pendentes.
