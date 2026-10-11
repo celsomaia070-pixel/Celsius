@@ -215,6 +215,60 @@ class BusinessWorkflowService:
         except QuoteExportError as exc:
             raise WorkflowError(str(exc)) from exc
 
+    def quote_export_history(self, quote_id: str, *, limit: int = 50, offset: int = 0) -> dict:
+        from core.module_tool_access import require_sources
+        from core.quote_export_lifecycle import quote_history
+        from core.resource_access import current_principal, require_module
+
+        require_sources(MODULE_QUOTES)
+        require_module(MODULE_QUOTES, "read")
+        quote = self._quote_item(self._record(quote_id, MODULE_QUOTES, "Orcamento"))
+        snapshot = (
+            self.preview_quote(quote_id)
+            if quote["reconciled"]
+            else {"reconciled": False, "revision": quote["revision"]}
+        )
+        return quote_history(
+            self.settings.data_dir,
+            quote_id,
+            owner_id=current_principal().id,
+            current=snapshot,
+            limit=limit,
+            offset=offset,
+        )
+
+    def audit_quote_export_inventory(self, *, limit: int = 50, offset: int = 0) -> dict:
+        from core.module_tool_access import require_sources
+        from core.quote_export_lifecycle import audit_quote_exports
+        from core.resource_access import current_principal, require_module
+
+        require_sources(MODULE_QUOTES)
+        require_module(MODULE_QUOTES, "read")
+        principal = current_principal()
+        if principal.role != "admin" and not principal.system:
+            raise PermissionError("Inventario global restrito ao administrador.")
+
+        def resolve(quote_id):
+            record = self.record_service.get(quote_id)
+            if record is None or record.module_id != MODULE_QUOTES:
+                return None
+            try:
+                item = self._quote_item(record)
+                return (
+                    self.preview_quote(quote_id)
+                    if item["reconciled"]
+                    else {"reconciled": False, "revision": item["revision"]}
+                )
+            except (WorkflowError, ValueError):
+                return {"reconciled": False}
+
+        return audit_quote_exports(
+            self.settings.data_dir,
+            resolver=resolve,
+            limit=limit,
+            offset=offset,
+        )
+
     def delete_quote(self, quote_id: str, *, revision: int | None = None) -> bool:
         self._record(quote_id, MODULE_QUOTES, "Orcamento")
         try:

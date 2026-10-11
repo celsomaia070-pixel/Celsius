@@ -1641,3 +1641,83 @@ e 37 rascunhos mantidos fora do repositório. A instalação
 em uso não foi reiniciada nem validada fisicamente neste recorte.
 Próximo checkpoint candidato: E4.4d — ciclo de vida e retenção
 de exportações, sem excluir documentos sem política aprovada.
+
+### E4.4d.1 — inventário e histórico não destrutivo de exportações (11/10/2026, aceite automatizado concluído)
+
+Implementação **estritamente não destrutiva** do ciclo de vida PDF/DOCX
+dos orçamentos, após E4.4c e E4.4b.2. Política técnica versionada
+`docs/quote-export-retention-v1.md` e constante
+`core.quote_export_lifecycle.RETENTION_POLICY_V1`:
+`version=1`, `mode=preserve_all`, `automatic_deletion=false`,
+`automatic_deduplication=false`, `expiry_days=null`. **Não existe
+rotina/endpoint de apagar exportações nem tarefa automática de limpeza.**
+A mudança não migra bases, não reescreve manifestos antigos, não reabre
+modelos e não aciona serviços externos.
+
+`core/quote_export_lifecycle.py` lê manifestos existentes com limites de
+tamanho e varredura (`MAX_SCAN=1000`, `MAX_FOLDERS=250`), valida UUID,
+hashes, proprietário, pasta da proposta e extensão, rejeita links
+simbólicos e resume estados: atual, revisão anterior, hash do snapshot
+divergente, origem excluída, arquivo ausente, conteúdo adulterado,
+origem legada não conciliada, manifesto inválido, documento sem
+manifesto, caminho inseguro ou leitura incompleta. A checagem de
+`current` usa **exatamente `preview_quote` e `snapshot_digest` do
+exportador** — e não a projeção `_quote_item` de listagem — evitando
+falso positivo de snapshot alterado. Sinaliza duplicatas só se
+proposta, proprietário, formato, hash do snapshot e hash dos bytes
+coincidem; **não deduplica fisicamente** nem oferece download de versão
+anterior. A classificação dos dados não equivale a autorização para
+remover. Resultado limitado devolve `truncated=true` e não pode ser
+interpretado como varredura completa.
+
+`BusinessWorkflowService.quote_export_history` exige
+`require_sources("quotes")` e `quotes:read`, confere existência da
+proposta, restringe manifestos ao proprietário da sessão, respeita grant
+explícito se vinculado e retorna histórico paginado.
+`audit_quote_export_inventory` consulta globalmente apenas com papel
+`admin` ou `system` autorizado; só nele aparecem órfãos e manifestos
+sem dono confiável. A API oferece apenas **GET**:
+`/api/v1/quotes/{quote_id}/exports/history` e
+`/api/v1/quotes/exports/audit`, com `limit=1..100` e
+`offset=0..10000`. Não expõe caminhos reais de arquivos.
+
+O painel web passa a ter ícone próprio de **Histórico** por proposta,
+para usuário autorizado inclusive viewer; mostra os estados em um
+diálogo com texto seguro e o remove ao trocar de módulo/sessão.
+O editor PySide6 passa a ter botão **Histórico**, usando o mesmo serviço
+e permissões de leitura. Capturas Chromium com API sintética interceptada
+confirmaram diálogos nas larguras 1366 e 390 px, duas revisões, fechamento
+ao sair da tela, e zero erros; janela Qt 930 px foi inspecionada offscreen
+com botão visível. Testes dirigidos incluem hash íntegro, alteração
+por integração legada sem bump, exclusão da proposta, arquivo adulterado,
+manifesto inválido, cópia duplicada, proprietário/grant, API autenticada,
+limites de scan, permissões e ausência de limpeza. **Dados reais,
+instalação ativa e modelos não foram acessados para essa inspeção.**
+
+**Pendente:** suíte final, consolidação SHA-256 de fontes/configuração/
+rascunhos e publicação seletiva. E4.4d.2 — política de retenção com
+exclusão ou deduplicação física — **não autorizada nem implementada**,
+dependente de critérios legais, aprovação do responsável, recuperação
+e testes de restauração. Aceite físico E1/E2/E4 ainda necessário.
+
+**Versionamento explícito adicional E4.4d.1:** os novos manifestos
+`core.quote_exports` incluem `retention_policy_version=1`.
+Manifestos antigos sem esse campo permanecem aceitos e identificados
+como versão `0` (não versionados); política futura desconhecida
+recebe `unsupported_policy` sem limpeza. Testes específicos
+confirmaram as três situações. Regressão focada da fonte final:
+**70 testes Python aprovados**, 33 Node, nenhum erro.
+Captura final Chromium com botão Histórico/relógio verificou
+2 consultas com API sintética, 4 screenshots, zero erro de página.
+
+**Aceite automatizado E4.4d.1 (11/10/2026):** suíte completa Python
+3.14.4 em fontes finais congeladas, com `not slow/integration/real_model`,
+retornou **código 0: 3.102 testes aprovados, 3 pulados, 10 excluídos,
+zero falhas, cobertura 76,56%, duração 407,20 s**, mais 599.391
+avisos de dependências para triagem futura. Regressões focadas
+**70 aprovadas**, Node **33/33**, Chromium real com APIs sintéticas
+2 consultas de histórico, quatro capturas desktop/móvel e zero erro
+de página; Qt offscreen inspecionado em 930 px. Ruff check,
+formatação e diff-check aprovados. Evidências, JUnit e hashes no
+pacote privado `.tmp/enterprise-plan/E44d-export-lifecycle-20261011`.
+Não se declara saneamento/expurgo físico ou qualquer exclusão aprovada.

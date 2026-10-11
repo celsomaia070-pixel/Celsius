@@ -163,8 +163,9 @@ class QuoteDialog(QDialog):
         self.delete = QPushButton("Excluir")
         self.pdf = QPushButton("Exportar PDF")
         self.docx = QPushButton("Exportar DOCX")
+        self.history_button = QPushButton("Histórico")
         self.close_button = QPushButton("Fechar")
-        for button in (self.new, self.save, self.delete, self.pdf, self.docx):
+        for button in (self.new, self.save, self.delete, self.pdf, self.docx, self.history_button):
             actions.addWidget(button)
         actions.addStretch()
         actions.addWidget(self.close_button)
@@ -185,6 +186,7 @@ class QuoteDialog(QDialog):
         self.delete.clicked.connect(self._delete_quote)
         self.pdf.clicked.connect(lambda: self._export("pdf"))
         self.docx.clicked.connect(lambda: self._export("docx"))
+        self.history_button.clicked.connect(self._show_history)
         self.close_button.clicked.connect(self.accept)
         self.add_line.clicked.connect(self._add_line)
         self.remove_line.clicked.connect(self._remove_line)
@@ -302,6 +304,7 @@ class QuoteDialog(QDialog):
         self.delete.setEnabled(writable and bool(self._record_id))
         self.pdf.setEnabled(executable and self._was_structured and bool(self._record_id))
         self.docx.setEnabled(executable and self._was_structured and bool(self._record_id))
+        self.history_button.setEnabled(available and bool(self._record_id))
         self.add_line.setEnabled(writable and self.structured.isChecked())
         self.remove_line.setEnabled(writable and self.structured.isChecked())
         for widget in (
@@ -606,3 +609,43 @@ class QuoteDialog(QDialog):
             if temp_path is not None:
                 temp_path.unlink(missing_ok=True)
         self.feedback.setText(f"Documento {kind.upper()} salvo no caminho escolhido.")
+
+    def _show_history(self):
+        if not self._record_id or self._principal_id != current_principal().id:
+            return
+        try:
+            require_sources("quotes")
+            require_module("quotes", "read")
+            report = self.service.quote_export_history(self._record_id, limit=50)
+        except (WorkflowError, PermissionError, ValueError) as exc:
+            self.feedback.setText(f"Histórico indisponível: {exc}")
+            return
+        names = {
+            "current": "Atual e íntegro",
+            "stale_revision": "Versão anterior",
+            "stale_snapshot": "Fonte alterada sem nova revisão",
+            "missing_file": "Documento ausente",
+            "tampered": "Documento alterado",
+            "unsafe_link": "Caminho inseguro",
+            "unreadable_file": "Arquivo ilegível",
+            "unreconciled_source": "Fonte não conciliada",
+            "requires_manual_verification": "Revisão manual necessária",
+            "unsupported_policy": "Política futura desconhecida",
+        }
+        details = []
+        for item in report["items"]:
+            status = names.get(item["status"], "Revisão manual necessária")
+            suffix = " · duplicata" if item.get("duplicate_of") else ""
+            details.append(
+                f"{item['format'].upper()} · revisão {item['revision']} "
+                f"· {item['created_at'][:19]} · {status}{suffix}"
+            )
+        if not details:
+            details.append("Nenhum documento exportado para esta conta.")
+        if report["truncated"] or report["next_offset"] is not None:
+            details.append("Histórico parcial; consulte o inventário paginado.")
+        QMessageBox.information(
+            self,
+            "Histórico de exportações",
+            "Retenção v1: preservar tudo. Sem exclusão automática.\n\n" + "\n".join(details),
+        )

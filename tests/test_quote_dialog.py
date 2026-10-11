@@ -345,3 +345,53 @@ def test_delete_checks_authorization_before_revision_to_avoid_leak(setup_quotes)
     ):
         records.delete(quote["id"], expected_quote_revision="0")
     assert records.get(quote["id"]) is not None
+
+
+def test_qt_history_is_read_only_and_available_to_viewer(setup_quotes, monkeypatch):
+    _, _, service = setup_quotes
+    quote = service.save_quote(
+        {
+            "titulo": "Historico Qt",
+            "line_items": [{"description": "Item", "quantity": "1", "unit_price": "9,99"}],
+        }
+    )
+    service.export_quote(quote["id"], output_format="pdf", revision=quote["revision"])
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+    with bind_principal(Principal("viewer", "viewer")):
+        dialog = QuoteDialog(workflow_service=service)
+        dialog.entries.setCurrentRow(0)
+        assert dialog.history_button.isEnabled()
+        assert not dialog.save.isEnabled()
+        dialog._show_history()
+        dialog.close()
+    assert len(messages) == 1
+    assert "Retenção v1" in messages[0][1]
+    assert "Atual e íntegro" not in messages[0][1]  # Outra conta não vê exportações locais.
+
+
+def test_qt_history_displays_current_documents_for_owner(setup_quotes, monkeypatch):
+    _, _, service = setup_quotes
+    quote = service.save_quote(
+        {
+            "titulo": "Historico local",
+            "line_items": [{"description": "Item", "quantity": "1", "unit_price": "8,88"}],
+        }
+    )
+    service.export_quote(quote["id"], output_format="pdf", revision=quote["revision"])
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        lambda _parent, title, message: messages.append(message),
+    )
+    dialog = QuoteDialog(workflow_service=service)
+    dialog.entries.setCurrentRow(0)
+    dialog._show_history()
+    assert messages and "Atual e íntegro" in messages[0]
+    assert "PDF" in messages[0]
+    dialog.close()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -166,6 +166,37 @@ def export_quote(quote_id: str, payload: QuoteExportRequest, request: Request) -
     except WorkflowError as exc:
         raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
     return {"ok": True, "export": result, "local_only": True}
+
+
+@router.get("/quotes/exports/audit")
+def audit_quote_export_inventory(
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=10000),
+) -> dict:
+    try:
+        inventory = request.app.state.workflow_service.audit_quote_export_inventory(
+            limit=limit, offset=offset
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"ok": True, "inventory": inventory, "local_only": True}
+
+
+@router.get("/quotes/{quote_id}/exports/history")
+def quote_export_history(
+    quote_id: str,
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=10000),
+) -> dict:
+    try:
+        history = request.app.state.workflow_service.quote_export_history(
+            quote_id, limit=limit, offset=offset
+        )
+    except WorkflowError as exc:
+        raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
+    return {"ok": True, "history": history, "local_only": True}
 
 
 @router.get("/quotes/{quote_id}/exports/{export_id}")

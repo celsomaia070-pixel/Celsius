@@ -2829,3 +2829,79 @@ de execução/modelos/configurações fora do Git.
 Este registro de publicação entra em commit documental separado.
 O aceite físico da UI PySide6 e a política de retenção
 das exportações continuam pendentes; não declarar E4 completa.
+
+## E4.4d.1 — histórico e retenção conservadora de exportações (11/10/2026, aceite automatizado concluído)
+
+**Base imutável:** HEAD `b0805df822653e8eb00511939084f4e015b6da0a`,
+`agent/consolida-web-seguranca`. Preflight do pacote privado
+`.tmp/enterprise-plan/E44d-export-lifecycle-20261011` confirmou
+372 fontes, 37 rascunhos preexistentes e hashes de configurações
+(inclusive .env); snapshots de sete arquivos prévios. Nada alterado
+nos dados comerciais existentes nem no catálogo real.
+
+**Política técnica v1:** `docs/quote-export-retention-v1.md`.
+`preserve_all`, expiração indefinida, sem exclusão e sem
+deduplicação física automática. O histórico é somente leitura,
+com UUID/hashes/dono/revisão e estados verificáveis; o inventário
+administrativo inclui órfãos após excluir a proposta, manifestos
+inválidos e arquivos sem pareamento. Somente documentos da própria
+conta aparecem no histórico particular. `truncated` impede
+afirmações de completude de inventário quando se atinge limite.
+Links simbólicos não são seguidos e caminhos reais não são expostos
+pela API. Versões antigas continuam retidas em disco mas indisponíveis
+para download de snapshot/revisão atualizada.
+
+**Serviços:** `BusinessWorkflowService.quote_export_history`,
+`audit_quote_export_inventory`, duas rotas GET paginadas
+`/api/v1/quotes/{quote_id}/exports/history` e
+`/api/v1/quotes/exports/audit`; a segunda exige admin e ACL
+`quotes:read`. Sem POST/DELETE nem job de retenção.
+`core/quote_export_lifecycle.py` valida metadados sem migrá-los.
+Usa `preview_quote` igual ao usado na exportação, após a
+bateria inicial detectar divergência quando se usava `_quote_item`.
+A regressão agora assegura classificação `current` correta.
+
+**Interfaces:** `ui/quote_dialog.py` possui botão Histórico para
+conta com permissão read, inclusive viewer; `app.js` possui
+ícone de relógio, diálogo com `textContent` e descarte de UI ao
+trocar de módulo/sessão. Sem botão de limpeza. Teste em Chromium
+real com HTML/CSS/JS da aplicação e API fictícia interceptada
+validou criar proposta, exportar, consultar histórico com revisão
+atual e anterior, fechar e abrir no móvel 390 px, zero erros:
+`browser-acceptance.json`, `history-desktop.png`,
+`history-mobile.png`. Captura Qt compacta `desktop-native-quote-compact.png`
+mostrou botão Histórico sem corte.
+
+**Aceite focado inicial:** 61 testes Python aprovados, zero falhas,
+33 Node JS aprovados, zero erros. Casos de contrato:
+histórico preserva conteúdo, arquivo órfão mantém bytes, corrupção e
+manifestos inválidos são triagem, duplicata não é apagada, limite de
+varredura é declarado, principal e grant impedem exposição.
+Resultado definitivo da suíte geral ainda pendente.
+
+**Limites:** sem retenção destrutiva, SLA de varredura real,
+avaliação humana da interface Qt, backup/restore físico ou revisão
+jurídico-contratual dos prazos. Não marcar remoção ou deduplicação
+como concluída.
+
+**Rastreabilidade de versões:** `core.quote_exports.create_quote_export`
+salva `retention_policy_version=1` em novos manifestos.
+`core.quote_export_lifecycle` reconhece manifestos pré-E4.4d
+sem o campo como v0 (histórico preservado), v1 como vigente e
+versões futuras como `unsupported_policy` (conferência manual).
+Nenhum manifesto preexistente foi regravado. Nova regressão
+cobre v0, v1, 999 e garantia de arquivo intacto.
+Bateria focada final: **70 testes Python**, zero falhas;
+Node 33/33; Chromium real, APIs fictícias, 4 capturas, sem JS errors.
+
+**Aceite definitivo de E4.4d.1:** suite completa sobre código congelado
+`full-suite-final.xml`, `full-suite-final.log` e
+`coverage-final.json`: **3.102 aprovados, 3 pulados, 10 excluídos,
+zero falhas, 76,56% cobertura, 407,20 s**, processo 0,
+599.391 avisos para avaliação futura. Regressões dirigidas
+**70/70** e Node **33/33**, Chromium APIs fictícias validou consulta
+histórico duas vezes, quatro imagens, zero erros, Qt offscreen 930 px.
+`ruff check`, `ruff format --check`, `git diff --check` limpos.
+As 37 fontes pessoais/rascunhos e hashes prévios permanecem
+para conferência final; exportação real e política destrutiva não
+foram executadas.

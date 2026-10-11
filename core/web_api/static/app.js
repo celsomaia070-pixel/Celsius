@@ -589,6 +589,7 @@ const svg = {
   edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6"/></svg>',
   download: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>',
+  history: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7M3 3v5h5M12 7v5l3 2"/></svg>',
   reindex: '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3M20 5v4M15 17h6v-6M20 17a8 8 0 0 1-14 2"/></svg>',
   plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   minus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>',
@@ -2736,6 +2737,7 @@ function renderQuotes() {
       workflowTextCell(item.valid_until ? formatShortDate(item.valid_until) : "Sem validade", item.expired ? "Vencida" : ""),
       workflowStatusCell(statusLabel, tone),
       workflowActions(
+        documentActionButton({ icon: svg.history, label: `Histórico de exportações de ${item.title}`, handler: () => showQuoteExportHistory(item) }),
         ...(state.currentUser?.role === "viewer" ? [] : [
           documentActionButton({ icon: svg.edit, label: `Editar ${item.title}`, handler: () => openQuoteDialog(item) }),
           documentActionButton({ icon: svg.trash, label: `Excluir ${item.title}`, className: "delete-action", handler: () => deleteQuote(item) }),
@@ -2878,6 +2880,11 @@ function quoteToggleStructured() {
 }
 
 function resetQuoteEditor() {
+  const history = document.querySelector("#quote-export-history-dialog");
+  if (history) {
+    if (history.open) history.close();
+    history.remove();
+  }
   state.quoteDialogSequence += 1;
   state.quoteEditor = { rows: [], revision: null, user: null, previousValue: "" };
   elements.quoteStructured.checked = false;
@@ -3008,6 +3015,77 @@ async function exportQuote(item, outputFormat) {
       error.status === 409 ? "Orçamento atualizado em outra sessão. Recarregue antes de exportar." : error.message,
       "error"
     );
+  }
+}
+
+const quoteExportStatuses = Object.freeze({
+  current: "Atual e íntegro",
+  stale_revision: "Versão anterior",
+  stale_snapshot: "Fonte alterada sem nova revisão",
+  orphan_quote: "Proposta excluída",
+  missing_file: "Documento ausente",
+  tampered: "Documento alterado",
+  unreadable_file: "Arquivo ilegível",
+  unsafe_link: "Caminho inseguro",
+  unreconciled_source: "Fonte sem conciliação",
+  requires_manual_verification: "Verificação manual necessária",
+  invalid_manifest: "Manifesto inválido",
+  untracked_document: "Documento sem manifesto",
+  unsupported_policy: "Política futura desconhecida",
+});
+
+async function showQuoteExportHistory(item) {
+  if (!state.quotesVisible || state.activeView !== "quotes") return;
+  const user = state.currentUser;
+  const current = () => user === state.currentUser &&
+    state.quotesVisible && state.activeView === "quotes";
+  try {
+    const response = await api(`/quotes/${encodeURIComponent(item.id)}/exports/history?limit=50`);
+    if (!current()) return;
+    const history = response.history;
+    const previous = document.querySelector("#quote-export-history-dialog");
+    if (previous) {
+      if (previous.open) previous.close();
+      previous.remove();
+    }
+    const dialog = document.createElement("dialog");
+    dialog.id = "quote-export-history-dialog";
+    dialog.setAttribute("aria-label", "Histórico de documentos da proposta");
+    dialog.style.maxWidth = "min(94vw, 700px)";
+    dialog.style.maxHeight = "80vh";
+    dialog.style.overflow = "auto";
+    const heading = document.createElement("h2");
+    heading.textContent = `Histórico de exportações — ${item.number || item.title}`;
+    const policy = document.createElement("p");
+    policy.textContent = "Retenção v1: preservar todos os documentos. Sem exclusão automática.";
+    const list = document.createElement("ol");
+    if (!history.items.length) {
+      const empty = document.createElement("li");
+      empty.textContent = "Nenhum documento exportado para esta conta.";
+      list.append(empty);
+    }
+    for (const entry of history.items) {
+      const row = document.createElement("li");
+      const date = String(entry.created_at || "").slice(0, 19).replace("T", " ");
+      const status = quoteExportStatuses[entry.status] || "Análise manual necessária";
+      row.textContent = `${entry.format.toUpperCase()} · revisão ${entry.revision} · ${date} · ${status}`;
+      if (entry.duplicate_of) row.textContent += " · conteúdo duplicado";
+      list.append(row);
+    }
+    const more = document.createElement("p");
+    if (history.truncated || history.next_offset !== null) {
+      more.textContent = "Existem mais registros. Consulte o inventário paginado.";
+    }
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Fechar";
+    close.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    dialog.append(heading, policy, list, more, close);
+    document.body.append(dialog);
+    dialog.showModal();
+  } catch (error) {
+    if (current()) showToast(`Histórico indisponível: ${error.message}`, "error");
   }
 }
 

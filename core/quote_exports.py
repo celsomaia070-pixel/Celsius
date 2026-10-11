@@ -16,6 +16,7 @@ from core.json_persistence import atomic_write_json
 from core.resource_access import current_principal, require_module
 
 _EXPORT_ID = re.compile(r"[0-9a-f]{32}\Z")
+RETENTION_POLICY_VERSION = 1
 
 
 class QuoteExportError(ValueError):
@@ -116,6 +117,7 @@ def create_quote_export(
             "snapshot_sha256": digest,
             "file_sha256": byte_sha,
             "created_at": datetime.now().isoformat(),
+            "retention_policy_version": RETENTION_POLICY_VERSION,
         }
         os.replace(temp_name, final)
         temp_name = None
