@@ -2914,3 +2914,108 @@ Artefatos de teste, modelos, bases reais, .env, screenshots e
 37 rascunhos locais continuam privados. Este registro será
 publicado em commit documental separado. A eventual política
 de eliminação E4.4d.2 ainda não foi implementada.
+
+## E4.4d.2 — simulador administrativo e travas de descarte (11/10/2026, aceite automatizado concluído)
+
+**Preflight:** base local HEAD
+`da950ebd9a464e839449f18fe893832bb56beacb`
+na branch `agent/consolida-web-seguranca`, 374 SHA-256 de
+fontes, 37 arquivos/rascunhos locais, hashes de configuração
+incluindo .env preservados. Snapshots privados em
+`.tmp/enterprise-plan/E44d2-retention-simulation-20261011`.
+Nenhum PDF/DOCX, base real ou execução do aplicativo original
+foi alterado durante o desenvolvimento.
+
+**Módulo:** `core/quote_retention_simulation.py` calcula
+simulação de revisão por idade e estado, com prazo hipotético
+obrigatório, opção separada para duplicatas, casos de
+integridade suspeita classificados como investigação manual,
+sem `apply`. Snapshot/fingerprint não aprova descarte.
+`core/workflows.py` conecta esse motor ao inventário de
+`quotes` já restrito ao administrador; o schema de API
+proíbe campos adicionais como `execute:true`.
+Todas as respostas mantêm `execution_enabled=false`,
+`can_apply=false`, `destructive_actions=[]`.
+
+**Responsividade:** UI web recebeu botão administrativo,
+modal com prazo, opção de revisar duplicatas, resumo e
+paginação, carregamento com AbortController 31s e descarte
+de respostas atrasadas após troca de módulo/conta. Captura
+de Chromium real com APIs inteiramente sintéticas validou
+1366x900, 390x844 e 320x640, três requisições simuladas,
+paginação, cancelamento de chamada pendente, acesso viewer
+e zero erros de página. A inspeção visual confirmou rolagem
+vertical em 320 px, sem transbordamento horizontal.
+O editor Qt recebeu botão de simulação e
+`ui/retention_dialog.py` usa worker em thread, contexto
+de autorização propagado, interface ainda utilizável em
+varredura lenta; teste de tempo comprova que o click não
+bloqueia, e capturas offscreen Qt com Arial local mostram
+620 e 320 px e botão no editor de 930 px.
+
+**Segurança:** nenhuma operação de exclusão/move foi criada.
+Testes consideram metadados malformados, status comprometido,
+idade inválida/futura, duplicatas, quantidade limitada,
+permissões, auth, HTTP 422 para `execute`, 405 para
+métodos não permitidos e ausência de rota `apply`.
+Backup/restore ensaiado somente sobre arquivos *sintéticos*
+temporários, com hashes idênticos restaurados — não equivale
+à aprovação do backup de produção.
+Política proposta em `docs/quote-export-retention-v2-draft.md`;
+v1 `preserve_all` continua a única política executável.
+
+**Aceite de automação ainda pendente:** suíte completa
+congelada, evidência Node e Chromium, JUnit/cobertura,
+integridade do pacote e commit/push seletivos.
+Retenção destrutiva ficará fora deste checkpoint até
+homologação das condições legais/operacionais e autorizações
+que só a organização responsável pode fornecer.
+
+**Refinamento E4.4d.2 antes do fechamento:** teste de valor
+extremo Qt identificou oportunidade de bloquear `int`
+gigante na janela; `QLineEdit` ganhou `QIntValidator`,
+`maxLength=5` e proteção `isascii/isdecimal`.
+Revisão do `preview_sha256` passou a fixar o dia UTC
+(mantendo `as_of` com horário completo), para comparações
+estáveis no mesmo dia se o lote/resultado não mudar.
+Regressões adicionais verificaram campo enorme, digest
+repetível em dois horários do mesmo dia, e digest diferente
+quando os hashes ou parâmetros mudam. A primeira suíte
+geral foi iniciada antes dessas correções e é tratada apenas
+como pré-validação; aceite definitivo exige uma segunda suíte
+sobre a fonte congelada corrigida.
+
+**Hardening final E4.4d.2, 11/10/2026 noite:** API inicialmente
+aceitava `min_age_days:true` como `1` por coerção
+Pydantic, demonstrado por teste que falhou (HTTP 200 em vez
+de 422). Corrigido em `core/web_api/workflows.py` com validação
+estrita em prazo, limite, offset e duplicatas; 422 confirmado
+para boolean, string ou decimal inadequado. Motor
+`quote_retention_simulation` passou a mandar estados futuros
+desconhecidos para `manual_investigation` e incluir
+metadados completos no `preview_sha256` para detectar
+mudança intradiária de timestamp sem alteração de idade/decisão.
+**67 testes direcionados passaram** após correção, Ruff limpo.
+Os logs da suíte anterior 3.131 aprovados estão guardados
+como pré-validação; aceite final requer suíte geral
+`full-suite-verified.xml/.log` e `coverage-verified.json`
+geradas sobre o código corrigido e congelado.
+Nenhuma regra destrutiva foi acrescentada ou autorizada.
+
+**Aceite definitivo E4.4d.2 (código corrigido e congelado):**
+`full-suite-verified.xml`, `full-suite-verified.log`,
+`coverage-verified.json`: **3.134 passed, 3 skipped,
+10 deselected, zero falhas, 76,61% coverage, 414,92 s**,
+processo retornou zero; 607.177 avisos de dependências.
+Regressões direcionadas **67/67**, Node JS **33/33**.
+Chromium real com interceptação de API fictícia: três
+viewports (1366, 390 e 320), três requisições, paginação,
+abort/cancel na mudança de tela, viewer, zero page errors.
+Qt offscreen com worker responsivo e fontes Arial:
+janelas 930, 620, 320 px; usuário real/instalação física
+continuam sem aceite e exigem verificação dedicada.
+Ruff check/format, sintaxe JS e `git diff --check` sem erro.
+Alterações documentadas no rascunho v2 sem aprovação
+de prazo de retenção. **Nenhum PDF/DOCX real excluído**;
+simulação e backup/restauração comprovados somente
+em ambiente sintético.

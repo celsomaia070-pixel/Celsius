@@ -6,7 +6,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.workflows import QuoteConflictError, WorkflowError
 
@@ -38,6 +38,15 @@ class QuoteRequest(BaseModel):
 class QuoteExportRequest(BaseModel):
     output_format: str = Field(pattern="^(pdf|docx)$")
     revision: int = Field(ge=0, le=2147483647)
+
+
+class QuoteRetentionPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    min_age_days: int = Field(strict=True, ge=1, le=36500)
+    include_duplicate_review: bool = Field(default=False, strict=True)
+    limit: int = Field(default=50, strict=True, ge=1, le=100)
+    offset: int = Field(default=0, strict=True, ge=0, le=10000)
 
 
 class CaseRequest(BaseModel):
@@ -166,6 +175,21 @@ def export_quote(quote_id: str, payload: QuoteExportRequest, request: Request) -
     except WorkflowError as exc:
         raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
     return {"ok": True, "export": result, "local_only": True}
+
+
+@router.post("/quotes/exports/retention/preview")
+def preview_quote_retention(payload: QuoteRetentionPreviewRequest, request: Request) -> dict:
+    """Retorna apenas uma simulacao, sem comando de execucao ou descarte."""
+    try:
+        preview = request.app.state.workflow_service.simulate_quote_retention(
+            min_age_days=payload.min_age_days,
+            include_duplicate_review=payload.include_duplicate_review,
+            limit=payload.limit,
+            offset=payload.offset,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"ok": True, "preview": preview, "local_only": True}
 
 
 @router.get("/quotes/exports/audit")

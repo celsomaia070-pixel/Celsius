@@ -373,6 +373,18 @@ const elements = {
   quotesSummary: document.querySelector("#quotes-summary"),
   quotesRefresh: document.querySelector("#quotes-refresh"),
   quotesAdd: document.querySelector("#quotes-add"),
+  retentionOpen: document.querySelector("#quotes-retention"),
+  retentionDialog: document.querySelector("#retention-dialog"),
+  retentionForm: document.querySelector("#retention-form"),
+  retentionDays: document.querySelector("#retention-days"),
+  retentionDuplicates: document.querySelector("#retention-duplicates"),
+  retentionSubmit: document.querySelector("#retention-submit"),
+  retentionClose: document.querySelector("#retention-close"),
+  retentionStatus: document.querySelector("#retention-status"),
+  retentionResults: document.querySelector("#retention-results"),
+  retentionPrev: document.querySelector("#retention-prev"),
+  retentionNext: document.querySelector("#retention-next"),
+  retentionPage: document.querySelector("#retention-page"),
   quotesTotal: document.querySelector("#quotes-total"),
   quotesSent: document.querySelector("#quotes-sent"),
   quotesApproved: document.querySelector("#quotes-approved"),
@@ -865,6 +877,7 @@ function showView(view) {
   }
   if (previousView === "agenda" && !agendaActive) resetAgendaView();
   if (previousView === "quotes" && !quotesActive) {
+    closeRetentionPreview();
     resetQuoteEditor();
     state.quoteLoadSequence += 1;
     state.quoteItems = [];
@@ -2708,9 +2721,140 @@ function workflowActions(...buttons) {
   return cell;
 }
 
+const retentionState = { requestId: 0, controller: null, timeout: null, offset: 0, user: null };
+
+function cancelRetentionRequest() {
+  retentionState.requestId += 1;
+  if (retentionState.controller) retentionState.controller.abort();
+  if (retentionState.timeout !== null) window.clearTimeout(retentionState.timeout);
+  retentionState.controller = null;
+  retentionState.timeout = null;
+  elements.retentionSubmit.disabled = false;
+  elements.retentionPrev.disabled = true;
+  elements.retentionNext.disabled = true;
+}
+
+function closeRetentionPreview() {
+  cancelRetentionRequest();
+  if (elements.retentionDialog.open) elements.retentionDialog.close();
+  elements.retentionResults.replaceChildren();
+  retentionState.user = null;
+}
+
+function openRetentionPreview() {
+  if (state.currentUser?.role !== "admin" || !state.quotesVisible || state.activeView !== "quotes") return;
+  closeRetentionPreview();
+  retentionState.user = state.currentUser;
+  retentionState.offset = 0;
+  closeSidebar();
+  elements.retentionForm.reset();
+  elements.retentionStatus.textContent = "Informe um prazo hipotético. Nenhum arquivo será alterado.";
+  elements.retentionPage.textContent = "Nenhuma página carregada";
+  elements.retentionDialog.showModal();
+  elements.retentionDays.focus();
+}
+
+function renderRetentionPreview(preview) {
+  const results = elements.retentionResults;
+  results.replaceChildren();
+  const summary = document.createElement("p");
+  const c = preview.counts;
+  summary.textContent = `Lote: ${preview.items.length} documento(s). Revisar prazo: ${c.review_retention}; duplicatas: ${c.review_duplicate}; investigação: ${c.manual_investigation}; preservar: ${c.hold}.`;
+  results.append(summary);
+  const notice = document.createElement("p");
+  notice.textContent = preview.truncated
+    ? "Inventário parcial: os resultados NÃO representam todos os documentos."
+    : "Lote verificado; isto NÃO autoriza exclusão.";
+  results.append(notice);
+  const list = document.createElement("ul");
+  const labels = {
+    review_retention: "Rever prazo",
+    review_duplicate: "Rever duplicata",
+    manual_investigation: "Investigar",
+    hold: "Preservar",
+  };
+  for (const item of preview.items) {
+    const line = document.createElement("li");
+    const kind = item.format ? item.format.toUpperCase() : "Documento";
+    const age = item.age_days === null ? "idade desconhecida" : `${item.age_days} dias`;
+    line.textContent = `${kind} · ${item.status || "sem status"} · ${age} · ${labels[item.decision] || "Investigar"}`;
+    list.append(line);
+  }
+  if (!preview.items.length) {
+    const line = document.createElement("li");
+    line.textContent = "Nenhum documento neste lote.";
+    list.append(line);
+  }
+  results.append(list);
+  const blocks = document.createElement("p");
+  blocks.textContent = "Descarte bloqueado. Pendências: " + preview.missing_prerequisites.join("; ") + ".";
+  results.append(blocks);
+  elements.retentionPage.textContent = `Página ${Math.floor(preview.offset / preview.limit) + 1}`;
+  elements.retentionPrev.disabled = preview.offset === 0;
+  elements.retentionNext.disabled = preview.next_offset === null;
+}
+
+async function runRetentionPreview(offset) {
+  if (state.currentUser?.role !== "admin" ||
+      state.currentUser !== retentionState.user || !state.quotesVisible ||
+      state.activeView !== "quotes" || !elements.retentionDialog.open) return;
+  const raw = elements.retentionDays.value.trim();
+  if (!/^\d{1,5}$/.test(raw) || Number(raw) < 1 || Number(raw) > 36500) {
+    elements.retentionStatus.textContent = "Informe um prazo hipotético entre 1 e 36500 dias.";
+    return;
+  }
+  cancelRetentionRequest();
+  const requestId = retentionState.requestId;
+  const user = retentionState.user;
+  const controller = new AbortController();
+  retentionState.controller = controller;
+  retentionState.offset = offset;
+  const isCurrent = () => retentionState.requestId === requestId &&
+    retentionState.user === user && state.currentUser === user &&
+    state.activeView === "quotes" && state.quotesVisible &&
+    elements.retentionDialog.open;
+  retentionState.timeout = window.setTimeout(() => controller.abort(), 31000);
+  elements.retentionSubmit.disabled = true;
+  elements.retentionStatus.textContent = "Simulando retenção local. Aguarde...";
+  elements.retentionResults.replaceChildren();
+  try {
+    const data = await api("/quotes/exports/retention/preview", {
+      method: "POST",
+      json: {
+        min_age_days: Number(raw),
+        include_duplicate_review: elements.retentionDuplicates.checked,
+        limit: 50, offset,
+      },
+      signal: controller.signal,
+    });
+    if (!isCurrent()) return;
+    if (!data.preview || data.preview.execution_enabled !== false ||
+        data.preview.can_apply !== false || data.preview.mode !== "simulation_only") {
+      throw new Error("Resposta de simulação inválida ou execução indevida.");
+    }
+    renderRetentionPreview(data.preview);
+    elements.retentionStatus.textContent = "Simulação concluída, sem alterações em documentos.";
+  } catch (error) {
+    if (isCurrent()) elements.retentionStatus.textContent =
+      controller.signal.aborted ? "Simulação demorou demais; tente novamente." :
+      `Não foi possível simular: ${error.message}`;
+  } finally {
+    if (retentionState.controller === controller) {
+      window.clearTimeout(retentionState.timeout);
+      retentionState.timeout = null;
+      retentionState.controller = null;
+      elements.retentionSubmit.disabled = false;
+    }
+  }
+}
+
 function renderQuotes() {
   const items = state.quoteItems;
   elements.quotesAdd.disabled = state.currentUser?.role === "viewer";
+  elements.retentionOpen.hidden = state.currentUser?.role !== "admin";
+  if (state.currentUser?.role !== "admin" && elements.retentionDialog.open) {
+    closeRetentionPreview();
+  }
   const approved = items.filter((item) => item.status === "Aprovado");
   const approvedValue = approved.reduce((sum, item) => sum + Number(item.value_number || 0), 0);
   elements.quotesTotal.textContent = String(items.length);
@@ -5164,6 +5308,15 @@ function bindEvents() {
   });
   elements.quotesRefresh.addEventListener("click", loadQuotes);
   elements.quotesAdd.addEventListener("click", () => openQuoteDialog());
+  elements.retentionOpen.addEventListener("click", openRetentionPreview);
+  elements.retentionClose.addEventListener("click", closeRetentionPreview);
+  elements.retentionDialog.addEventListener("close", cancelRetentionRequest);
+  elements.retentionForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    runRetentionPreview(0);
+  });
+  elements.retentionPrev.addEventListener("click", () => runRetentionPreview(Math.max(0, retentionState.offset - 50)));
+  elements.retentionNext.addEventListener("click", () => runRetentionPreview(retentionState.offset + 50));
   elements.quotesFilter.addEventListener("input", renderQuotes);
   elements.quotesStatusFilter.addEventListener("change", renderQuotes);
   elements.quoteForm.addEventListener("submit", saveQuote);

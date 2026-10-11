@@ -269,6 +269,24 @@ class BusinessWorkflowService:
             offset=offset,
         )
 
+    def simulate_quote_retention(
+        self,
+        *,
+        min_age_days: int,
+        include_duplicate_review: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict:
+        """Somente simulacao administrativa, sem apagar ou mover arquivos."""
+        from core.quote_retention_simulation import simulate_retention
+
+        inventory = self.audit_quote_export_inventory(limit=limit, offset=offset)
+        return simulate_retention(
+            inventory,
+            min_age_days=min_age_days,
+            include_duplicate_review=include_duplicate_review,
+        )
+
     def delete_quote(self, quote_id: str, *, revision: int | None = None) -> bool:
         self._record(quote_id, MODULE_QUOTES, "Orcamento")
         try:

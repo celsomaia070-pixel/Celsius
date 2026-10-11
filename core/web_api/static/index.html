@@ -558,6 +558,7 @@
           <div class="module-toolbar">
             <div><h2 id="quotes-heading">Orcamentos</h2><p id="quotes-summary">Carregando propostas comerciais...</p></div>
             <div class="module-actions">
+              <button class="retention-open" id="quotes-retention" type="button" hidden>Simular retenção</button>
               <button class="icon-button" id="quotes-refresh" type="button" aria-label="Atualizar orcamentos" title="Atualizar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/></svg></button>
               <button class="primary-command" id="quotes-add" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Novo orcamento</span></button>
             </div>
@@ -574,6 +575,30 @@
           </div>
           <div class="workflow-table-wrap"><table class="workflow-table"><thead><tr><th>Proposta</th><th>Cliente</th><th>Valor / margem</th><th>Validade</th><th>Status</th><th><span class="visually-hidden">Acoes</span></th></tr></thead><tbody id="quotes-list"></tbody></table><div class="workflow-empty" id="quotes-empty" hidden><strong>Nenhum orcamento encontrado</strong><span>Crie uma proposta ou ajuste os filtros.</span></div></div>
         </section>
+
+        <dialog class="workflow-dialog retention-dialog" id="retention-dialog" aria-labelledby="retention-heading">
+          <div class="retention-header">
+            <h2 id="retention-heading">Simulação de retenção</h2>
+            <p>Nenhum arquivo será excluído, movido ou deduplicado.</p>
+          </div>
+          <form id="retention-form">
+            <label for="retention-days">Prazo hipotético de guarda (dias)</label>
+            <input id="retention-days" type="number" min="1" max="36500" step="1" required placeholder="Informe um prazo a estudar">
+            <label class="retention-check"><input type="checkbox" id="retention-duplicates"> Incluir duplicatas na revisão manual</label>
+            <div class="retention-actions">
+              <button class="primary-command" type="submit" id="retention-submit">Simular</button>
+              <button type="button" id="retention-close">Fechar</button>
+            </div>
+          </form>
+          <p id="retention-status" role="status" aria-live="polite">Aguardando um prazo para a simulação.</p>
+          <div id="retention-results" class="retention-results" aria-live="polite"></div>
+          <div class="retention-pagination">
+            <button id="retention-prev" type="button" disabled>Anterior</button>
+            <span id="retention-page">Nenhuma página carregada</span>
+            <button id="retention-next" type="button" disabled>Próxima</button>
+          </div>
+          <p class="retention-warning">Execução bloqueada: ainda são necessárias aprovação formal, backup testado, restauração e autorização independente.</p>
+        </dialog>
 
         <section class="workflow-view" id="reports-view" aria-labelledby="reports-heading" hidden>
           <div class="module-toolbar">

@@ -1731,3 +1731,85 @@ reais, PDFs/DOCXs, .env, modelos ou rascunhos. Próximo checkpoint
 seguro: aceite físico do histórico/auditoria e definição formal de
 retentiva v2, condicionada a backup/restore e aprovação, **sem
 ativação de expurgo enquanto não houver política aprovada**.
+
+### E4.4d.2 — simulação e bloqueios da retenção executável (11/10/2026, aceite automatizado concluído)
+
+A política v1 **preserve_all continua ativa e imutável**;
+`docs/quote-export-retention-v2-draft.md` descreve uma política
+v2 **proposta, não aprovada**. Não existe código/rota/job de
+exclusão, quarentena operacional ou deduplicação física em
+produção. O usuário pode informar prazo hipotético e pedir
+uma revisão **somente leitura** do lote administrativo.
+
+`core/quote_retention_simulation.py` implementa as categorias
+`review_retention`, `review_duplicate`, `manual_investigation`,
+`hold`, cruzando estado do arquivo, carimbo de tempo e
+`duplicate_of`. Formatos íntegros atuais não são candidatos a
+remoção; arquivo suspeito jamais é apontado para descarte.
+O `preview_sha256` identifica o resultado para comparação,
+não é token de execução. Invariantes de saída:
+`mode=simulation_only`, `can_apply=false`,
+`execution_enabled=false`, `destructive_actions=[]`.
+Condições obrigatórias de aprovação, backup comprovado,
+restauração, dupla autorização, locks e aceite físico seguem
+sem preenchimento automático.
+
+`BusinessWorkflowService.simulate_quote_retention` reusa
+o inventário E4.4d.1 com autenticação de administrador e
+`quotes:read`, e expõe apenas
+`POST /api/v1/quotes/exports/retention/preview`
+com schema Pydantic estrito (sem campos `execute` ou
+`purge`), prazo 1..36500, limit 1..100, offset 0..10000.
+Varredura por páginas: `truncated=true` se há mais dados;
+não declarar lote como inventário completo. Não expõe
+caminhos físicos nem modifica arquivos.
+
+UI web `Simular retenção` em Orçamentos, visível só a
+admin, modal responsivo para 1366, 390, 320 px, carregamento,
+abort na troca de módulo/conta, limite 31s, navegação por
+páginas, aviso de bloqueios, `textContent` contra HTML
+malicioso. Qt: novo diálogo em worker `ThreadPoolExecutor`
+com `copy_context()`, QTimer para atualizar a interface,
+cancelamento no fechamento; telas 620 e 320 px e editor 930 px.
+Testes Chromium reais usam somente APIs fictícias.
+Exercício de recuperação com documentos fictícios valida
+hash SHA-256 após restauração, sem tocar backup real.
+**Não há SLA de produção nem ensaio físico nesta etapa.**
+
+**Pendente para etapa destrutiva futura:** prazo legal/contratual
+aprovado, retenção por classe, comprovação de backup/restore
+físico, quarentena reversível com bloqueio de concorrência,
+dupla aprovação e aceite de usuário. Não classificar
+E4.4d.2 como autorização para exclusão real.
+
+**Revisão técnica adicional E4.4d.2 (11/10/2026 à noite):**
+a partir dos 3.131 testes do aceite prévio, nova revisão detectou
+coerção de `true` para idade `1` no Pydantic.
+`QuoteRetentionPreviewRequest` passou a validar todos os tipos
+de entrada com `strict=True`; novos testes rejeitam números
+como strings, booleans em campos numéricos e decimais em offsets.
+Também foi fechada classificação de estado desconhecido para
+`manual_investigation` e o `preview_sha256` passou a
+absorver todos os metadados do lote, inclusive timestamp alterado
+sem mudança de categoria/idade arredondada.
+**67 testes direcionados aprovados** após as correções,
+sem falhas; suíte geral definitiva separada em
+`full-suite-verified.xml/.log` e `coverage-verified.json`.
+As evidências antigas de 3.131 aprovados não substituem
+o novo teste sobre as fontes finais.
+
+**Aceite automatizado E4.4d.2, 11/10/2026:** após o
+endurecimento de contrato e fingerprint, a suíte Python
+3.14.4 final retornou **código 0: 3.134 aprovados, 3 pulados,
+10 excluídos, zero falhas, cobertura 76,61%, 414,92 s**
+e 607.177 avisos (pendência de triagem).
+**67 testes dirigidos** passaram; 33/33 regressões JavaScript,
+Chromium real com API 100% sintética: 1366×900,
+390×844 e 320×640, requisições paginadas, cancelamento,
+controle de admin e zero erros de página. Qt offscreen com
+Arial local: 930, 620 e 320 px, worker não bloqueante.
+Ruff, formatação, JS syntax e diff-check aprovados.
+A política ativa continua **v1 preserve_all**; não foi criado
+qualquer caminho de execução destrutiva, backup real ou descarte.
+Artefatos e relatório no checkpoint privado
+`.tmp/enterprise-plan/E44d2-retention-simulation-20261011`.

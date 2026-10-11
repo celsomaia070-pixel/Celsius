@@ -164,8 +164,17 @@ class QuoteDialog(QDialog):
         self.pdf = QPushButton("Exportar PDF")
         self.docx = QPushButton("Exportar DOCX")
         self.history_button = QPushButton("Histórico")
+        self.retention_button = QPushButton("Simular retenção")
         self.close_button = QPushButton("Fechar")
-        for button in (self.new, self.save, self.delete, self.pdf, self.docx, self.history_button):
+        for button in (
+            self.new,
+            self.save,
+            self.delete,
+            self.pdf,
+            self.docx,
+            self.history_button,
+            self.retention_button,
+        ):
             actions.addWidget(button)
         actions.addStretch()
         actions.addWidget(self.close_button)
@@ -187,6 +196,7 @@ class QuoteDialog(QDialog):
         self.pdf.clicked.connect(lambda: self._export("pdf"))
         self.docx.clicked.connect(lambda: self._export("docx"))
         self.history_button.clicked.connect(self._show_history)
+        self.retention_button.clicked.connect(self._show_retention)
         self.close_button.clicked.connect(self.accept)
         self.add_line.clicked.connect(self._add_line)
         self.remove_line.clicked.connect(self._remove_line)
@@ -305,6 +315,8 @@ class QuoteDialog(QDialog):
         self.pdf.setEnabled(executable and self._was_structured and bool(self._record_id))
         self.docx.setEnabled(executable and self._was_structured and bool(self._record_id))
         self.history_button.setEnabled(available and bool(self._record_id))
+        self.retention_button.setVisible(current_principal().role == "admin")
+        self.retention_button.setEnabled(available and current_principal().role == "admin")
         self.add_line.setEnabled(writable and self.structured.isChecked())
         self.remove_line.setEnabled(writable and self.structured.isChecked())
         for widget in (
@@ -649,3 +661,18 @@ class QuoteDialog(QDialog):
             "Histórico de exportações",
             "Retenção v1: preservar tudo. Sem exclusão automática.\n\n" + "\n".join(details),
         )
+
+    def _show_retention(self):
+        if current_principal().role != "admin":
+            self.feedback.setText("Simulação restrita ao administrador.")
+            return
+        try:
+            require_sources("quotes")
+            require_module("quotes", "read")
+        except PermissionError as exc:
+            self.feedback.setText(f"Simulação indisponível: {exc}")
+            return
+        from ui.retention_dialog import RetentionPreviewDialog
+
+        dialog = RetentionPreviewDialog(workflow_service=self.service, parent=self)
+        dialog.exec()

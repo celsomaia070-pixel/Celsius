@@ -395,3 +395,88 @@ def test_qt_history_displays_current_documents_for_owner(setup_quotes, monkeypat
     assert messages and "Atual e íntegro" in messages[0]
     assert "PDF" in messages[0]
     dialog.close()
+
+
+def test_retention_dialog_remains_responsive_during_slow_simulation(setup_quotes, app, monkeypatch):
+    import time
+
+    from ui.retention_dialog import RetentionPreviewDialog
+    from core.quote_retention_simulation import simulate_retention
+
+    _, _, service = setup_quotes
+    call_log = []
+
+    def slow_simulation(*, min_age_days, include_duplicate_review, limit, offset):
+        call_log.append((min_age_days, include_duplicate_review, limit, offset))
+        time.sleep(0.35)
+        return simulate_retention(
+            {
+                "items": [],
+                "scanned": 0,
+                "status_counts": {},
+                "truncated": False,
+                "next_offset": None,
+                "limit": limit,
+                "offset": offset,
+            },
+            min_age_days=min_age_days,
+        )
+
+    monkeypatch.setattr(service, "simulate_quote_retention", slow_simulation)
+    dialog = RetentionPreviewDialog(workflow_service=service)
+    dialog.days.setText("90")
+    dialog.resize(320, 390)
+    dialog.show()
+    app.processEvents()
+    before = time.perf_counter()
+    dialog._simulate()
+    assert time.perf_counter() - before < 0.20
+    assert dialog._running
+    assert not dialog.simulate.isEnabled()
+    assert dialog.close_button.isEnabled()
+    assert "Analisando" in dialog.status.text()
+    future = dialog._future
+    assert future is not None
+    future.result(timeout=3)
+    dialog._poll()
+    assert not dialog._running
+    assert dialog.simulate.isEnabled()
+    assert "concluída" in dialog.status.text()
+    assert "DESCARTE BLOQUEADO" in dialog.result.toPlainText()
+    assert call_log == [(90, False, 50, 0)]
+    dialog.reject()
+
+
+def test_qt_retention_admin_only_and_requires_hypothetical_days(setup_quotes, app):
+    from ui.retention_dialog import RetentionPreviewDialog
+
+    _, _, service = setup_quotes
+    with bind_principal(Principal("viewer", "viewer")):
+        quote_dialog = QuoteDialog(workflow_service=service)
+        assert not quote_dialog.retention_button.isVisible()
+        quote_dialog.close()
+        retention_dialog = RetentionPreviewDialog(workflow_service=service)
+        retention_dialog.days.setText("90")
+        retention_dialog._simulate()
+        assert "administrativa" in retention_dialog.status.text()
+        retention_dialog.close()
+    retention_dialog = RetentionPreviewDialog(workflow_service=service)
+    retention_dialog._simulate()
+    assert "prazo" in retention_dialog.status.text()
+    retention_dialog.days.setText("0")
+    retention_dialog._simulate()
+    assert "36500" in retention_dialog.status.text()
+    retention_dialog.close()
+
+
+def test_qt_retention_rejects_massive_invalid_input_without_freezing(setup_quotes):
+    from ui.retention_dialog import RetentionPreviewDialog
+
+    _, _, service = setup_quotes
+    dialog = RetentionPreviewDialog(workflow_service=service)
+    dialog.days.setText("9" * 6000)
+    assert len(dialog.days.text()) <= 5
+    dialog._simulate()
+    assert not dialog._running
+    assert "36500" in dialog.status.text()
+    dialog.close()
