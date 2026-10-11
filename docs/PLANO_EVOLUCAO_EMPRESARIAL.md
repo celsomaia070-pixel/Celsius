@@ -1534,3 +1534,99 @@ com testes e documentos; evidências, bancos, .env, modelos,
 PDFs e DOCXs de teste ficaram fora do commit. A implantação
 física e a política de histórico/retenção de exportações ainda
 exigem aceite próprio.
+
+### E4.4b.2 — editor Qt nativo para propostas (11/10/2026, aceite automatizado concluído)
+
+Após o fechamento automatizado E4.4c, o desktop agora trata **apenas**
+`quotes` em `ModernChatWindow._show_module_records_dialog` com
+`ui.quote_dialog.QuoteDialog`. Todos os outros módulos permanecem no
+`ModuloRegistrosDialog` genérico. O Qt não grava diretamente
+`BusinessRecord.fields` para propostas: listagem de 50 por página via
+`BusinessRecordService.search_page`, leitura tipada em
+`BusinessWorkflowService._quote_item`, salvamento/atualização
+em `BusinessWorkflowService.save_quote`, e documentos pelo mesmo
+`export_quote/quote_export_file` validado na E4.4c.
+
+O formulário PySide6 nativo possui número, título, cliente, validade ISO,
+responsável, etapa, margem, notas, texto legado e opção de itens
+estruturados (descrição, quantidade até três casas e valor em centavos).
+Os subtotais e o total usam **`core.quote_lines.calculate_lines`
+e `Decimal`**, sem replicar contas monetárias em Qt.
+Em modo estruturado o total é somente leitura; a proposta já
+estruturada não volta silenciosamente ao modo legado. O formulário
+legado continua editável sem conversão automática. A interface tem
+busca com debounce 250 ms, páginas de 50, confirmação antes de descartar
+edições, mensagens de validação, scrollbar de formulário, layout em
+930–1080 px e captura visual isolada com fonte Arial carregada
+explicitamente no Qt offscreen (necessária apenas para a captura,
+sem alterar fontes/configuração do cliente).
+
+A leitura exige `require_sources("quotes")` e `quotes:read`; salvar
+ou excluir exige `quotes:write`, exportar exige `quotes:execute`.
+Papel `viewer` não tem ações de mutação. A edição envia `revision`
+ao serviço e respeita CAS de E4.4b.1. A exclusão Qt agora também envia
+a revisão e `BusinessRecordService.delete(expected_quote_revision=...)`
+verifica **dentro de `BEGIN IMMEDIATE`** que ela não mudou antes
+de apagar. A chamada legada `delete(record_id)` sem `revision`
+continua permitida, intencionalmente, por compatibilidade com outros
+consumidores; não declarar proteção universal de exclusão.
+
+PDF/DOCX são produzidos pelo backend de E4.4c, sem LLM, e copiados
+apenas para caminho escolhido pelo usuário via diálogo de salvamento.
+A cópia é feita primeiro em arquivo temporário do destino, com flush
+e fsync, seguida de nova verificação de acesso e integridade
+e `os.replace`, sem deixar um documento parcialmente gravado se houver
+falha. O arquivo original só é substituído após essas verificações.
+O usuário deve salvar o orçamento estruturado antes de exportar.
+
+Pacote e baseline isolados:
+`.tmp/enterprise-plan/E44b2-native-quotes-20261011`.
+Preflight confirmou HEAD `143276e`, 370 hashes-fonte do checkpoint
+E4.4c, 37 rascunhos e configuração preservados; snapshots das
+fontes preexistentes. Código modificado somente em
+`core/business_records.py`, `core/workflows.py`, `ui/window.py`;
+novo `ui/quote_dialog.py` e `tests/test_quote_dialog.py`.
+89 testes direcionados e regressões empresariais passaram.
+Capturas de desktop 1080x700 e compacta 930x690 usam dados fictícios
+em banco isolado. Nenhum serviço, banco real, modelo, .env, canal,
+pareamento, cliente físico ou exportação de documento real foi alterado.
+
+**Pendente:** suíte completa, JUnit/cobertura, verificação SHA-256 final
+e commit/push seletivos. **E4 ainda não está integralmente concluída**:
+aceite humano da interface na instalação real, política de histórico/
+retenção de exportações (E4.4d), reconciliação dos demais módulos
+e aprovações físicas E1/E2 continuam separados. Não antecipar E5.
+
+**Endurecimento de permissão de E4.4b.2:** dentro do
+`BusinessRecordService.delete`, verificar o grant de fonte e
+`quotes:write` **antes** de comparar `expected_quote_revision`.
+Isso impede que uma conta sem permissão diferencie uma revisão
+válida de uma ultrapassada. Caso de regressão reproduzido com
+principal viewer e revisão incorreta; **89 testes focados aprovados**.
+Uma primeira suíte completa pré-ajuste passou (3.089, cobertura 76,49%),
+mas não vale como aceite da fonte definitiva; a segunda suíte tem
+JUnit/log/cobertura final separados.
+
+**Distinção entre navegação e grant:** o diálogo reutiliza
+`require_sources("quotes")` com sua semântica existente. Havendo
+um contexto de acesso de turno vinculado, acesso negado ou grant
+insuficiente impede a leitura; sem contexto vinculado, navegação
+local segue a permissão da conta `quotes:read`, como nos demais
+módulos Qt. Clicar no menu não cria grant explícito nem
+aumenta permissões. O fluxo de `acesse orcamentos` diz respeito
+à autorização de ferramentas e turnos do assistente; não se
+afirma que ele seja sempre solicitado ao abrir o módulo no desktop.
+
+**Aceite automatizado final de E4.4b.2 (11/10/2026):**
+após a correção de autorização da exclusão, a segunda suíte
+Python 3.14.4 completou com **código 0: 3.090 testes aprovados,
+3 pulados, 10 excluídos, zero falhas, 76,49% de cobertura,
+395,26 s** e 593.739 avisos (principalmente dependências).
+**89 testes focados aprovados**, 33 Node aprovados, zero erros;
+Ruff, formatação e `git diff --check` aprovados. Qt real
+renderizado em modo offscreen com duas capturas visuais,
+banco inteiramente fictício. Evidências, manifesto de
+integridade e relatório privado estão em
+`.tmp/enterprise-plan/E44b2-native-quotes-20261011`.
+O aceite não implica funcionamento certificado em instalação
+física, acessibilidade completa ou multiusuário real.

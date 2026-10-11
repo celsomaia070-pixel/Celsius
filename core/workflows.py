@@ -215,9 +215,16 @@ class BusinessWorkflowService:
         except QuoteExportError as exc:
             raise WorkflowError(str(exc)) from exc
 
-    def delete_quote(self, quote_id: str) -> bool:
+    def delete_quote(self, quote_id: str, *, revision: int | None = None) -> bool:
         self._record(quote_id, MODULE_QUOTES, "Orcamento")
-        deleted = self.record_service.delete(quote_id)
+        try:
+            deleted = self.record_service.delete(
+                quote_id, expected_quote_revision=str(revision) if revision is not None else None
+            )
+        except ValueError as exc:
+            if "outra sessao" in str(exc):
+                raise QuoteConflictError(str(exc)) from exc
+            raise
         if deleted:
             self._publish("quotes.changed", "deleted", {"id": quote_id})
         return deleted

@@ -395,7 +395,7 @@ class BusinessRecordService:
         record_write(self.settings, module_id, "save_record", "committed", value=record)
         return record
 
-    def delete(self, record_id: str) -> bool:
+    def delete(self, record_id: str, *, expected_quote_revision: str | None = None) -> bool:
         from contextlib import ExitStack
 
         from core.transaction_audit import audit_operation, current_operation
@@ -411,6 +411,11 @@ class BusinessRecordService:
             from core.resource_access import require_module
 
             require_module(record.module_id, "write")
+            if expected_quote_revision is not None:
+                if record.module_id != "quotes":
+                    raise ValueError("Versao condicional somente para orcamentos.")
+                if record.fields.get("versao", "0") != expected_quote_revision:
+                    raise ValueError("Orcamento foi alterado por outra sessao; recarregue.")
             context.enter_context(audit_operation(record.module_id, "delete"))
             connection.set_audit_operation(current_operation())
             connection.execute("DELETE FROM business_records WHERE id = ?", (record_id,))

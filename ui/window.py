@@ -1780,11 +1780,16 @@ class ModernChatWindow(QMainWindow):
         dialog.exec()
 
     def _show_module_records_dialog(self, module_id: str):
-        from ui.dialogs import ModuloRegistrosDialog
+        if module_id == "quotes":
+            from ui.quote_dialog import QuoteDialog
 
-        dialog = ModuloRegistrosDialog(
-            module_id, scheme=scheme_from_name(self._theme_mode.value), parent=self
-        )
+            dialog = QuoteDialog(scheme=scheme_from_name(self._theme_mode.value), parent=self)
+        else:
+            from ui.dialogs import ModuloRegistrosDialog
+
+            dialog = ModuloRegistrosDialog(
+                module_id, scheme=scheme_from_name(self._theme_mode.value), parent=self
+            )
         dialog.exec()
 
     # Configurações

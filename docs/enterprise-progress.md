@@ -2716,3 +2716,105 @@ do recorte, sem dados ou artefatos privados, foram publicados.
 O registro deste hash entra em checkpoint documental separado;
 próxima fase é E4.4b.2 Qt e/ou E4.4d política de ciclo de vida,
 sem apagar arquivos reais automaticamente.
+
+## E4.4b.2 — editor de orçamentos PySide6 (11/10/2026, aceite automatizado concluído)
+
+**Base protegida:** HEAD inicial `143276eaec9c56be9107c2eda567fcb22def1ceb`
+na branch `agent/consolida-web-seguranca`, após E4.4c validada e
+publicada. `initialize.py` comprovou hashes das 370 fontes anteriores
+e 37 rascunhos/arquivos locais, incluindo .env, e preservou snapshots
+de `ui/window.py`, `core/workflows.py` e dos documentos do plano.
+Não estagiar artefatos da pasta `.tmp` no Git.
+
+**Entrega nativa:** `ui/quote_dialog.py` implementa QDialog
+dedicado para `quotes`, integrado somente em `ui/window.py`.
+Listagem `search_page` limitada a 50 com pesquisa, paginação e
+recarregamento tipado usando `BusinessWorkflowService._quote_item`;
+campos número, cliente, título, validade, responsável, status, margem,
+texto de itens/observações; itemização Qt por QTableWidget. Função
+`calculate_lines` do backend Python Decimal é a única fonte de
+subtotal e total — não há cálculo concorrente em float na janela.
+Itens estruturados armazenados não podem ser convertidos
+implicitamente para legado, mas orçamento antigo ainda permite
+edição sem alterar seu tipo e campos. Confirmação para abandonar
+alterações não salvas, feedback de erros, preview de total,
+bloqueio de execução para viewer, pré-checagem do grant explícito
+`acesse orcamentos` e permissões `quotes` em cada operação.
+
+**Concorrência:** salvar proposta usa revision de E4.4b.1; a nova
+exclusão Qt envia `revision` e
+`BusinessRecordService.delete(expected_quote_revision)`
+usa comparação transacional sob `BEGIN IMMEDIATE`. Se outra
+sessão alterar o orçamento, a exclusão é recusada sem perda silenciosa.
+API e demais clientes legados que não enviam revision
+**continuam editando/excluindo sem CAS** por compatibilidade:
+não estender a promessa de proteção além do novo editor.
+
+**Exportação Qt:** botões PDF/DOCX para proposta estruturada e
+autorizada; chamam o mesmo exportador reconciliado/validado E4.4c.
+A cópia escolhida pelo usuário usa temporário na pasta destino,
+`fsync`, revalidação de acesso/arquivo/revisão e `os.replace`.
+Teste de falha no segundo check confirma que o destino existente
+permanece intacto e o temporário é removido.
+
+**Evidências focadas:** **89 aprovados** em
+`tests/test_quote_dialog.py`, `test_quote_revision.py`,
+`test_quote_lines.py`, `test_quote_exports.py`,
+`test_workflows.py`, `test_business_records.py` e
+`test_resource_access.py`, sem falhas; Ruff check/format aprovados.
+Teste real de widgets Qt com `QT_QPA_PLATFORM=offscreen` confirmou
+página 50/4, viewer sem mutação, falta de acesso explícito,
+edição estruturada em R$ 3.602,61, preservação de legado,
+conflito em salvamento e exclusão, geração PDF/DOCX e exportação
+atômica com erro simulado. Capturas
+`desktop-native-quote.png` (1080x700) e
+`desktop-native-quote-compact.png` (930x690) foram conferidas;
+na primeira captura sem fonte explícita, glyphs Qt ficaram como
+quadrados. O script `visual_acceptance.py` passou a carregar
+Arial **apenas no ambiente offscreen do teste** e a segunda captura
+ficou legível. Layout de formulário usa scroll vertical, descrição
+com largura flexível; não declarar isso como sessão real de usuário.
+
+**Limites:** não executado desktop físico normal, modelos, dados
+de clientes, acessos móveis, PDF em cliente real, nem carga
+multiusuário humana. `get_workflow_service` é inicializado somente
+quando a janela de módulo é solicitada. O código do PySide6 original
+e as demais telas permanecem sem alterações. E4.4d,
+E1 físico e E5 continuam pendentes.
+
+**A fechar:** suíte Python geral sobre fontes congeladas, hash
+do código, arquivos anteriores e .env, baseline de aceitação privado,
+commit/push seletivo e confirmação `git ls-remote`.
+
+**Segurança pós-revisão:** a checagem de `require_sources` e
+`require_module("quotes","write")` foi movida para antes da
+comparação de `expected_quote_revision` no DELETE transacional.
+Teste isolado garante PermissionError de viewer mesmo passando
+revisão errada (sem vazamento de estado); bateria focal final
+**89 aprovações**, zero falhas.
+A primeira suíte geral pré-ajuste resultou em 3.089 aprovados,
+3 skipped, 10 excluded, zero falhas e 76,49% cobertura. Como o código
+mudou após essa execução, o aceite final depende da segunda
+suíte `full-suite-final.xml/log` e `coverage-final.json`.
+
+**Nota de escopo do acesso Qt:** ao navegar localmente sem
+`current_access` vinculado, `require_sources` usa a semântica
+existente de autorização por principal, e não exige artificialmente
+um novo comando `acesse`. Com `current_access` de turno ativo,
+a decisão/grant são respeitados; navegação não cria grant.
+Os testes cobrem permissão viewer e contextos explicitamente
+negado/autorizado, mas não mudam a política global do projeto.
+
+**Resultado final E4.4b.2:** suíte final no código congelado após
+endurecimento de permissão: `full-suite-final.xml`,
+`full-suite-final.log`, `coverage-final.json`.
+**3.090 aprovados, 3 skipped, 10 deselected, zero falhas,
+76,49% de cobertura, 395,26 s**, processo retornou zero,
+593.739 avisos registrados para triagem futura.
+Regressões direcionadas: **89 aprovados**; Node **33/33**.
+Verificação `ruff check`, `ruff format --check` e
+`git diff --check` sem erros. Evidências de imagem Qt
+`desktop-native-quote.png` e
+`desktop-native-quote-compact.png`, com captura offscreen
+e fonte local. O teste na instalação real permanece
+pendente e não faz parte da aceitação automatizada.
