@@ -1630,3 +1630,14 @@ integridade e relatório privado estão em
 `.tmp/enterprise-plan/E44b2-native-quotes-20261011`.
 O aceite não implica funcionamento certificado em instalação
 física, acessibilidade completa ou multiusuário real.
+
+**Publicação confirmada E4.4b.2:** commit funcional
+`af705b956e74083b1b7945ebab3feba46d960e90` enviado
+para `origin/agent/consolida-web-seguranca`. `git ls-remote`
+confirmou hash igual ao HEAD local. Publicados apenas 7 arquivos
+de código, testes e documentação; .env, modelos, bases,
+arquivos de exportação, screenshots, logs, artefatos locais
+e 37 rascunhos mantidos fora do repositório. A instalação
+em uso não foi reiniciada nem validada fisicamente neste recorte.
+Próximo checkpoint candidato: E4.4d — ciclo de vida e retenção
+de exportações, sem excluir documentos sem política aprovada.

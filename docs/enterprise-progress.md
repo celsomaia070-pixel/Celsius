@@ -2818,3 +2818,14 @@ Verificação `ruff check`, `ruff format --check` e
 `desktop-native-quote-compact.png`, com captura offscreen
 e fonte local. O teste na instalação real permanece
 pendente e não faz parte da aceitação automatizada.
+
+**Publicação GitHub E4.4b.2:** `git push` confirmou
+`143276e..af705b9`. Commit completo
+`af705b956e74083b1b7945ebab3feba46d960e90`,
+branch `agent/consolida-web-seguranca`, verificado
+remotamente com `git ls-remote`. Apenas 7 fontes/docs/testes
+da etapa, com 37 rascunhos anteriores intactos e dados
+de execução/modelos/configurações fora do Git.
+Este registro de publicação entra em commit documental separado.
+O aceite físico da UI PySide6 e a política de retenção
+das exportações continuam pendentes; não declarar E4 completa.
