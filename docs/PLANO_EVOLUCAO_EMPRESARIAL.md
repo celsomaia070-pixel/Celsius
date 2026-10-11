@@ -1445,3 +1445,83 @@ Ainda não é validação da instalação real nem conclusão da UI nativa Qt.
 após `git push`; 13 arquivos seletivos, sem .env, modelos, bancos
 nem os 37 rascunhos preexistentes. E4.4b.2 Qt e E4.4c documentos
 seguem pendentes.
+
+### E4.4c — exportação local de propostas reconciliadas (11/10/2026, validação automatizada concluída)
+
+A partir do contrato E4.4a e da revisão transacional E4.4b.1, apenas uma
+proposta com `itens_estruturados` e subtotal/valor integralmente
+reconciliados pode produzir PDF ou DOCX. A exportação usa exatamente o
+snapshot retornado por `preview_quote`: descrição, quantidade,
+preço, subtotal, total em string Decimal, moeda BRL, número e revisão.
+O SHA-256 canônico desse snapshot é registrado no documento e no manifesto;
+um SHA-256 adicional é calculado sobre os bytes produzidos. Não é
+permitido fabricar valores a partir do texto legado ou de resposta de LLM.
+
+`POST /api/v1/quotes/{id}/export` exige `revision` da proposta e
+`output_format` `pdf`/`docx`, além das permissões do módulo
+(`acesse orcamentos` e direito de execução da conta). A solicitação
+com revisão ultrapassada retorna HTTP 409. O arquivo é gerado em caminho
+temporário isolado, revalidado contra o registro atual depois de renderizar
+e publicado por substituição atômica, com identificador UUID imprevisível,
+metadado local e hash do conteúdo; conflito remove os temporários.
+`GET /api/v1/quotes/{id}/exports/{export_id}` revalida a
+permissão de leitura, titular da exportação, revisão atual e SHA-256
+do arquivo antes de devolver o download. Revisão alterada, arquivo
+adulterado ou exportação de outra conta são recusados. O documento
+é local e não há envio para sistemas externos.
+
+A tela de orçamentos apresenta Exportar PDF/DOCX somente para propostas
+reconciliadas e contas com edição permitida; obtém o arquivo pelo
+endpoint autenticado, descarta respostas tardias após troca de conta/tela
+e mostra erro de conflito quando o orçamento mudou.
+
+**Evidência direcionada:** 42 testes Python passaram, incluindo PDF/DOCX
+gerados e lidos de volta, presença de subtotais/total/versão/hash,
+bloqueio de legado, alterações concorrentes durante renderização,
+bytes adulterados, download de outra conta, viewer sem execução,
+API 201/422/409 e PDF multipágina com cem itens. 33 testes Node
+existentes passaram, zero falhas, e Chromium real com HTML/CSS/JS e
+API sintética interceptada acionou Exportar PDF e realizou o download,
+sem erro de página. Visual de PDF com 100 itens inspecionado em
+primeira/última páginas: **cinco páginas**, total e hash legíveis
+e sem página final vazia; DOCX conferido por leitura dos parágrafos.
+Estas evidências não são teste físico com autenticação real nem SLA.
+
+Pacote isolado `.tmp/enterprise-plan/E44c-quote-documents-20261011`,
+snapshot inicial de 7 arquivos, 368 fontes e os 37 rascunhos anteriores
+verificados sem alterar .env, modelos, instalação, dados ou canais.
+Arquivos de produção: novo `core/quote_exports.py`, alterações em
+`core/workflows.py`, `core/web_api/workflows.py`,
+`core/web_api/static/app.js`; novo
+`tests/test_quote_exports.py`. Documentação deste checkpoint é
+parte do commit seletivo; logs, PNGs e PDF/DOCX sintéticos permanecem
+apenas na pasta privada de evidências.
+
+**Limites de E4:** E4.4c entrega exportação coerente no escopo automatizado,
+não conclui fluxo Qt nativo, E1 físico, política empresarial de histórico e
+retenção de exportações nem demais módulos E4; E5 permanece após E4.
+A leitura integral de arquivos para SHA-256 e a geração de PDF de 100
+itens têm custo ainda não comprovado como SLA. A exportação já emitida
+para revisão antiga é intencionalmente indisponível no download depois
+da revisão; uma estratégia de histórico assinado exige outra etapa.
+
+**Reforço final da integridade:** o endpoint de download também compara
+o SHA-256 do snapshot atual com o manifesto da exportação; a revisão
+numérica sozinha não basta quando algum integrador legado altera campos
+sem atualizar `versao`. Duas regressões adicionais comprovam a
+recusa desse arquivo e a rejeição de identificador de exportação inválido
+ou de orçamento excluído. Total de **42 testes dirigidos aprovados**.
+A política de versões legadas permanece aberta em E4; o exportador recusa
+fornecer documento cuja fonte atual já não corresponda ao snapshot.
+
+**Aceite automatizado definitivo E4.4c (11/10/2026):** segunda
+suíte completa após os dois novos controles de integridade, Python 3.14.4,
+retornou **código 0: 3.077 aprovados, 3 pulados, 10 excluídos,
+zero falhas, cobertura 76,28%, duração 399,01 s**, com
+587.006 avisos de dependências para acompanhamento.
+Node: **33 aprovados, zero falhas**; Chromium com API sintética
+e download validado; PDF multipágina (5 páginas) examinado visualmente.
+Ruff e `git diff --check` sem erros. Logs, JUnit, screenshots e
+manifestos ficam apenas no pacote privado
+`.tmp/enterprise-plan/E44c-quote-documents-20261011`.
+Nenhuma exportação de negócio real nem envio de PDF/DOCX ao GitHub.

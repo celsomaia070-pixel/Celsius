@@ -172,6 +172,49 @@ class BusinessWorkflowService:
             "reconciled": True,
         }
 
+    def export_quote(self, quote_id: str, *, output_format: str, revision: int) -> dict:
+        from core.quote_exports import QuoteExportError, create_quote_export
+        from core.resource_access import require_module
+
+        require_sources(MODULE_QUOTES)
+        require_module(MODULE_QUOTES, "execute")
+        snapshot = self.preview_quote(quote_id)
+        if revision != snapshot["revision"]:
+            raise QuoteConflictError("Orcamento alterado antes da exportacao; recarregue.")
+        try:
+            result = create_quote_export(
+                data_dir=self.settings.data_dir,
+                quote_id=quote_id,
+                snapshot=snapshot,
+                output_format=output_format,
+                revalidate=lambda: self.preview_quote(quote_id),
+            )
+        except QuoteExportError as exc:
+            if "alterado" in str(exc):
+                raise QuoteConflictError(str(exc)) from exc
+            raise WorkflowError(str(exc)) from exc
+        self._publish(
+            "quotes.exported",
+            "generated",
+            {"id": quote_id, "revision": revision, "format": output_format},
+        )
+        return result
+
+    def quote_export_file(self, quote_id: str, export_id: str) -> Path:
+        from core.quote_exports import QuoteExportError, resolve_quote_export, snapshot_digest
+
+        current = self.preview_quote(quote_id)
+        try:
+            return resolve_quote_export(
+                data_dir=self.settings.data_dir,
+                quote_id=quote_id,
+                export_id=export_id,
+                current_revision=current["revision"],
+                current_snapshot_sha256=snapshot_digest(current),
+            )
+        except QuoteExportError as exc:
+            raise WorkflowError(str(exc)) from exc
+
     def delete_quote(self, quote_id: str) -> bool:
         self._record(quote_id, MODULE_QUOTES, "Orcamento")
         deleted = self.record_service.delete(quote_id)

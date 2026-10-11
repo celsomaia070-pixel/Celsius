@@ -2630,3 +2630,79 @@ Todos os 13 arquivos estagiados pertencem ao escopo; artefatos
 privados e 37 rascunhos permaneceram fora da publicação.
 Próxima fase isolada: E4.4c, exportação PDF/DOCX reconciliada e
 autorizada, sem substituir automaticamente o texto livre legado.
+
+## E4.4c — PDFs e DOCXs reconciliados com snapshot e autorização (11/10/2026, validação automatizada concluída)
+
+**Base local:** `agent/consolida-web-seguranca`, HEAD inicial
+`2f0c2683e7a436d6e040c55141208c43c410d778` após E4.4b.1
+publicada. `initialize.py` confirmou 368 hashes prévios, 37
+rascunhos e configuração, e salvou cópias de 7 arquivos em
+`.tmp/enterprise-plan/E44c-quote-documents-20261011/snapshots`.
+Nenhum banco empresarial, arquivo de modelo, configuração, canal ou
+serviço ativo foi alterado.
+
+**Implementação:** `core/quote_exports.py` gera documento exclusivamente
+do snapshot validado de `preview_quote`, com cada quantidade/preço/
+subtotal e total exato armazenado (sem LLM para matemática). SHA-256
+canônico em JSON ordenado identifica o snapshot; hash independente
+identifica os bytes do PDF/DOCX. Gerador existente `GeradorRelatorio`
+renderiza em arquivo temporário; a operação revalida revisão e digest
+depois da renderização e antes da publicação atômica `os.replace`.
+Conflitos deixam nenhuma exportação parcial publicada. Arquivos
+ficam dentro de `settings.data_dir/quote_exports/<digest-id>/<uuid>.pdf/docx`,
+e manifesto privado de mesmo UUID registra `owner_id`, revisão,
+hash do snapshot, hash do arquivo e horário.
+A leitura confirma a titularidade, ACL, revisão atual e integridade
+de conteúdo. Legados com apenas `itens` livre não exportam valor
+reconciliado; propostas alteradas exigem nova exportação.
+
+**HTTP/UI:** POST `/api/v1/quotes/{id}/export` aceita
+`{output_format, revision}`, exige autorização da proposta e
+`quotes:execute`, responde 409 para versão desatualizada;
+GET `/api/v1/quotes/{id}/exports/{export_id}` verifica o arquivo
+e responde com MIME correto. UI web adiciona Exportar PDF/DOCX apenas
+aos orçamentos com `reconciled=true`, baixa pela sessão autenticada,
+restringe papel viewer e desconsidera resposta atrasada após troca de
+conta ou módulo. Nenhum envio externo foi introduzido.
+
+**Testes focados concluídos:** 42 pytest passaram em
+`test_quote_exports.py`, `test_quote_revision.py`,
+`test_quote_lines.py`, `test_workflows.py`, zero falhas;
+Ruff e format check passam. 33 testes de interface Node continuam
+passando, com `node --check` da aplicação. Real Chromium/headless,
+HTML/CSS/JS reais mas API interceptada: criação de proposta de
+R$ 3.602,61, exportação PDF e download disparado com nome certo,
+duas screenshots e nenhum erro. PDF e DOCX sintéticos foram
+gerados na pasta isolada, extraídos via `pypdf` e `python-docx`
+para comparar valores e hash. PDF de 100 itens renderizado com
+`pypdfium2`: após corrigir última página quase vazia e quebra
+do SHA, **cinco páginas**, primeira e última inspecionadas.
+Não declarar ainda aceite físico/integração real/qualidade gráfica
+final sem aprovação do usuário.
+
+**Pendente de fechamento:** suíte geral definitiva, JUnit e cobertura,
+manifesto SHA-256 de fontes selecionadas, registro de aceite privado
+`data/enterprise_baselines/e44c-quote-exports-acceptance-2026-10-11.json`,
+commit e push seletivos; preservar os 37 rascunhos e evidências locais.
+
+**Pendências posteriores:** E4.4b.2 editor nativo Qt, aceite humano/físico,
+retenção/versionamento histórico de PDFs, tratamento de órfãos,
+demais fluxos de E4 e E1 ativo. E5 apenas depois dos contratos E4.
+
+**Integridade final ampliada:** para fazer download, exigir além do dono,
+revisão e SHA-256 de bytes, a igualdade do
+`snapshot_sha256` com `preview_quote` atual. Assim, mudança por
+cliente legado sem incremento de revisão também invalida o arquivo.
+`test_quote_exports.py` acrescentou dois cenários de recusa:
+fonte divergente na mesma revisão e export_id inválido/orçamento apagado.
+Bateria dirigida do código final: **42 aprovados**, zero falhas.
+
+**Resultado da suíte definitiva E4.4c:** repetida sobre código final
+com comparação do hash de snapshot no download; `full-suite-final.log`,
+`full-suite-final.xml` e `coverage-final.json`: processo **0**,
+**3.077 testes aprovados, 3 skipped, 10 deselected,
+zero falhas, 76,28% cobertura, 399,01 s**, 587.006 avisos.
+Node **33/33** e Chromium API sintética aprovado anteriormente
+com mesmas fontes web; 42 testes dirigidos final aprovados.
+Os testes da instalação física, renderização visual completa de DOCX,
+serviços externos e cargas empresariais reais continuam pendentes.

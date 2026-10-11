@@ -35,6 +35,11 @@ class QuoteRequest(BaseModel):
     notes: str = Field(default="", max_length=5_000)
 
 
+class QuoteExportRequest(BaseModel):
+    output_format: str = Field(pattern="^(pdf|docx)$")
+    revision: int = Field(ge=0, le=2147483647)
+
+
 class CaseRequest(BaseModel):
     title: str = Field(min_length=1, max_length=240)
     customer: str = Field(default="", max_length=180)
@@ -146,6 +151,35 @@ def preview_quote(quote_id: str, request: Request) -> dict:
     except WorkflowError as exc:
         raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
     return {"ok": True, "preview": preview, "local_only": True}
+
+
+@router.post("/quotes/{quote_id}/export", status_code=status.HTTP_201_CREATED)
+def export_quote(quote_id: str, payload: QuoteExportRequest, request: Request) -> dict:
+    try:
+        result = request.app.state.workflow_service.export_quote(
+            quote_id,
+            output_format=payload.output_format,
+            revision=payload.revision,
+        )
+    except QuoteConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except WorkflowError as exc:
+        raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
+    return {"ok": True, "export": result, "local_only": True}
+
+
+@router.get("/quotes/{quote_id}/exports/{export_id}")
+def download_quote_export(quote_id: str, export_id: str, request: Request):
+    try:
+        path = request.app.state.workflow_service.quote_export_file(quote_id, export_id)
+    except WorkflowError as exc:
+        raise _error(exc, not_found=True) from exc
+    media_type = (
+        "application/pdf"
+        if path.suffix == ".pdf"
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    return FileResponse(path, media_type=media_type, filename=path.name)
 
 
 @router.delete("/quotes/{quote_id}")

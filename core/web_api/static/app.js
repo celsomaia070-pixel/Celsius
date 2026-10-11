@@ -2739,6 +2739,10 @@ function renderQuotes() {
         ...(state.currentUser?.role === "viewer" ? [] : [
           documentActionButton({ icon: svg.edit, label: `Editar ${item.title}`, handler: () => openQuoteDialog(item) }),
           documentActionButton({ icon: svg.trash, label: `Excluir ${item.title}`, className: "delete-action", handler: () => deleteQuote(item) }),
+          ...(item.reconciled ? [
+            documentActionButton({ icon: svg.download, label: `Exportar PDF de ${item.title}`, handler: () => exportQuote(item, "pdf") }),
+            documentActionButton({ icon: svg.download, label: `Exportar DOCX de ${item.title}`, handler: () => exportQuote(item, "docx") }),
+          ] : []),
         ]),
       ),
     );
@@ -2971,6 +2975,40 @@ async function deleteQuote(item) {
     await loadQuotes();
     showToast("Orcamento removido.");
   } catch (error) { showToast(error.message, "error"); }
+}
+
+async function exportQuote(item, outputFormat) {
+  if (!item.reconciled || state.currentUser?.role === "viewer" ||
+      state.activeView !== "quotes") return;
+  const user = state.currentUser;
+  const revision = item.revision;
+  const current = () => user === state.currentUser &&
+    state.activeView === "quotes" && state.quotesVisible;
+  try {
+    const generated = await api(`/quotes/${encodeURIComponent(item.id)}/export`, {
+      method: "POST", json: { output_format: outputFormat, revision },
+    });
+    if (!current()) return;
+    const data = generated.export;
+    if (!data || data.revision !== revision || data.format !== outputFormat) {
+      throw new Error("Exportação não corresponde à proposta selecionada.");
+    }
+    const blob = await apiBinary(data.download_url.replace(/^\/api\/v1/, ""));
+    if (!current()) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    const number = String(item.number || "proposta").replace(/[^a-zA-Z0-9_-]/g, "-");
+    link.download = `orcamento-${number}.${outputFormat}`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (current()) showToast("Proposta exportada com total reconciliado.");
+  } catch (error) {
+    if (current()) showToast(
+      error.status === 409 ? "Orçamento atualizado em outra sessão. Recarregue antes de exportar." : error.message,
+      "error"
+    );
+  }
 }
 
 function renderReports() {
