@@ -2550,3 +2550,13 @@ ainda parciais. Não declarar orçamento PDF reconciliado nesta etapa.
 Evidências `full-suite.log`, `full-suite.xml`, `coverage.json`,
 `node-regression.log`, `benchmark-results.json`; consolidação
 privada `data/enterprise_baselines/e44a-quotes-acceptance-2026-10-11.json`.
+
+**Publicação verificada:** `git push` retornou
+`6117185..550bba2`; `git ls-remote origin` confirmou HEAD
+`550bba2ea32abe710cfa139b964c78b287fb11d5` em
+`agent/consolida-web-seguranca`. Só seis arquivos de código,
+testes e documentação do E4.4a entraram no commit funcional,
+sem rascunhos ou dados locais. Esta anotação entra em commit
+documental independente. Próxima retomada em `next-scope.md`
+do pacote `E44a-quote-lines-20261011`, iniciando por editor
+visual/versão concorrente, sem alegar PDF reconciliado agora.

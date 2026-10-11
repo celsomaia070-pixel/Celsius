@@ -1366,3 +1366,12 @@ E4.4c deve produzir PDF/DOCX a partir do mesmo snapshot validado,
 verificando valor e acesso ao arquivo sem usar texto de LLM como
 contabilidade. E1 físico, demais módulos E4 e E5 permanecem pendentes.
 Nenhuma instalação/modelo/configuração global/dado real alterado.
+
+**Publicação E4.4a confirmada (11/10/2026):** commit funcional
+`550bba2ea32abe710cfa139b964c78b287fb11d5`, branch
+`agent/consolida-web-seguranca`, hash remoto conferido com
+`git ls-remote origin`. Seis arquivos do pacote publicados;
+37 rascunhos, dados privados, `.env` e modelos não incluídos.
+Primeiro pendente de implementação: **E4.4b — editor de itens e
+versão/concorrência de propostas**, seguido de E4.4c PDF/DOCX
+reconciliados. Aceite físico e E4 total permanecem pendentes.
