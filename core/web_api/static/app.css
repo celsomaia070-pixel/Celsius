@@ -1227,6 +1227,21 @@ body[data-theme="dark"] .moon-icon {
   padding: 16px 0;
 }
 
+.relationships-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.relationships-pagination > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.relationships-pagination button:disabled { opacity: .5; cursor: default; }
+.relationship-pinned { background: var(--primary-soft); }
+
 .relationships-filters input,
 .relationships-filters select,
 .relationship-form-grid input,

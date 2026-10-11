@@ -51,6 +51,14 @@ const state = {
   suppliersVisible: false,
   relationshipKind: "customers",
   relationshipItems: [],
+  relationshipPage: {
+    offset: 0, limit: 50, hasMore: false, filteredCount: null, metrics: null,
+    loading: false, loaded: false, error: "", sequence: 0, controller: null,
+    timer: null, pin: null, legacy: false,
+  },
+  relationshipDialogKind: "",
+  relationshipDialogSequence: 0,
+  relationshipAccessSuspended: false,
   inventoryVisible: false,
   inventoryItems: [],
   inventoryMovements: [],
@@ -248,6 +256,10 @@ const elements = {
   relationshipsProfileHeading: document.querySelector("#relationships-profile-heading"),
   relationshipsList: document.querySelector("#relationships-list"),
   relationshipsEmpty: document.querySelector("#relationships-empty"),
+  relationshipsPrevious: document.querySelector("#relationships-previous"),
+  relationshipsNext: document.querySelector("#relationships-next"),
+  relationshipsPageLabel: document.querySelector("#relationships-page-label"),
+  relationshipsCancelRead: document.querySelector("#relationships-cancel-read"),
   relationshipDialog: document.querySelector("#relationship-dialog"),
   relationshipForm: document.querySelector("#relationship-form"),
   relationshipDialogTitle: document.querySelector("#relationship-dialog-title"),
@@ -603,7 +615,9 @@ async function api(path, options = {}) {
       return api(path, { ...options, retryAuth: false });
     }
     if (response.status === 401) showLoginScreen();
-    throw new Error(data.error || data.detail || `Erro HTTP ${response.status}`);
+    const error = new Error(data.error || data.detail || `Erro HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
@@ -793,6 +807,7 @@ async function saveMemory(event) {
 }
 
 function showView(view) {
+  const previousView = state.activeView;
   const agendaActive = view === "agenda" && state.agendaVisible;
   const documentsActive = view === "documents" && state.documentsVisible;
   const customersActive = view === "customers" && state.customersVisible;
@@ -824,6 +839,10 @@ function showView(view) {
                   : adminActive
                     ? "admin"
                     : "chat";
+  if (previousView !== state.activeView &&
+      (relationshipsActive || ["customers", "suppliers"].includes(previousView))) {
+    resetRelationshipView();
+  }
   const moduleActive = agendaActive || documentsActive || relationshipsActive || inventoryActive || productsActive || quotesActive || reportsActive || casesActive;
   elements.chatStage.hidden = moduleActive || adminActive;
   elements.composerBand.hidden = moduleActive || adminActive;
@@ -1667,8 +1686,8 @@ async function deleteDocument(item) {
   }
 }
 
-function relationshipConfig() {
-  const customers = state.relationshipKind === "customers";
+function relationshipConfig(kind = state.relationshipKind) {
+  const customers = kind === "customers";
   return customers
     ? {
         singular: "cliente",
@@ -1692,37 +1711,58 @@ function matchesRelationshipFilters(item) {
 }
 
 function renderRelationshipMetrics() {
-  const items = state.relationshipItems;
-  const customers = state.relationshipKind === "customers";
-  const active = items.filter((item) => (item.status || "Ativo") !== "Inativo").length;
-  const contactable = items.filter((item) => item.phone || item.email || item.contact).length;
-  const profiled = items.filter((item) => (customers ? item.segment : item.category)).length;
-  elements.relationshipsTotal.textContent = String(items.length);
-  elements.relationshipsActive.textContent = String(active);
-  elements.relationshipsContactable.textContent = String(contactable);
-  elements.relationshipsProfiled.textContent = String(profiled);
+  const metrics = state.relationshipPage.metrics;
+  elements.relationshipsTotal.textContent = String(metrics?.total ?? "—");
+  elements.relationshipsActive.textContent = String(metrics?.active ?? "—");
+  elements.relationshipsContactable.textContent = String(metrics?.contactable ?? "—");
+  elements.relationshipsProfiled.textContent = String(metrics?.profiled ?? "—");
 }
 
 function renderRelationships() {
+  const kind = state.relationshipKind;
   const config = relationshipConfig();
   const customers = state.relationshipKind === "customers";
-  const items = state.relationshipItems.filter(matchesRelationshipFilters);
+  const page = state.relationshipPage;
+  const items = [...state.relationshipItems];
+  const pin = page.pin;
+  if (page.loaded && pin && matchesRelationshipFilters(pin) &&
+      !items.some((item) => item.id === pin.id)) items.push(pin);
   elements.relationshipsHeading.textContent = customers ? "Clientes" : "Fornecedores";
-  elements.relationshipsSummary.textContent = `${state.relationshipItems.length} ${config.plural} armazenados localmente`;
+  elements.relationshipsSummary.textContent = page.loading ? "Consultando cadastros locais..."
+    : page.error || (page.metrics ? `${page.metrics.total} ${config.plural} armazenados localmente`
+      : "Cadastros locais");
   elements.relationshipsAdd.querySelector("span").textContent = `Novo ${config.singular}`;
   elements.relationshipsProfileHeading.textContent = config.profileHeading;
   elements.relationshipsProfiledLabel.textContent = config.profileMetric;
   renderRelationshipMetrics();
+  elements.relationshipsView.setAttribute("aria-busy", String(page.loading));
+  elements.relationshipsCancelRead.hidden = !page.loading;
+  elements.relationshipsPrevious.disabled = page.loading || page.offset === 0;
+  elements.relationshipsNext.disabled = page.loading || !page.hasMore;
+  const count = state.relationshipItems.length;
+  const range = count ? `${page.offset + 1}–${page.offset + count}` : "Nenhum resultado nesta página";
+  elements.relationshipsPageLabel.textContent = page.loading ? "Carregando..." : page.error ||
+    (page.loaded ? `${range}${page.filteredCount === null ? "" : ` de ${page.filteredCount}`}` : "");
   elements.relationshipsList.replaceChildren();
-  elements.relationshipsEmpty.hidden = items.length > 0;
+  elements.relationshipsEmpty.hidden = page.loading || items.length > 0;
+  elements.relationshipsEmpty.querySelector("strong").textContent = page.error ? "Consulta interrompida"
+    : page.metrics?.total === 0 ? "Nenhum cadastro ainda" : "Nenhum cadastro nesta página";
+  elements.relationshipsEmpty.querySelector("span").textContent = page.error
+    ? "Atualize para tentar novamente."
+    : page.offset > 0 ? "Volte à página anterior ou ajuste os filtros." : "Crie um registro ou ajuste os filtros.";
+  elements.relationshipsAdd.disabled = state.currentUser?.role === "viewer";
 
   for (const item of items) {
     const row = document.createElement("tr");
+    if (pin && item.id === pin.id && !state.relationshipItems.some((entry) => entry.id === pin.id)) {
+      row.className = "relationship-pinned";
+    }
 
     const primaryCell = document.createElement("td");
     primaryCell.className = "relationship-primary";
     const name = document.createElement("strong");
     name.textContent = item.name;
+    if (row.className === "relationship-pinned") name.textContent += " · salvo fora desta página";
     const documentText = document.createElement("span");
     documentText.textContent = item.document || "Documento nao informado";
     primaryCell.append(name, documentText);
@@ -1760,38 +1800,175 @@ function renderRelationships() {
       documentActionButton({
         icon: svg.edit,
         label: `Editar ${item.name}`,
-        handler: () => openRelationshipDialog(item),
+        handler: () => openRelationshipDialog(item, kind),
       }),
       documentActionButton({
         icon: svg.trash,
         label: `Excluir ${item.name}`,
         className: "delete-action",
-        handler: () => deleteRelationship(item),
+        handler: () => deleteRelationship(item, kind),
       }),
     );
     actionsCell.append(actions);
+    if (state.currentUser?.role === "viewer") {
+      actions.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+    }
     row.append(primaryCell, contactCell, profileCell, statusCell, actionsCell);
     elements.relationshipsList.append(row);
   }
 }
 
-async function loadRelationships() {
-  const visible = state.relationshipKind === "customers"
-    ? state.customersVisible
-    : state.suppliersVisible;
-  if (!visible) return;
+function relationshipViewActive(kind = state.relationshipKind) {
+  return !state.relationshipAccessSuspended && state.activeView === kind &&
+    (kind === "customers" ? state.customersVisible : state.suppliersVisible);
+}
+
+function refreshRelationshipsIfIdle() {
+  // O polling não deve reiniciar uma leitura legítima a cada 15 segundos.
+  if (!state.relationshipPage.loading) loadRelationships();
+}
+
+function invalidateRelationshipRead() {
+  const page = state.relationshipPage;
+  clearTimeout(page.timer);
+  page.timer = null;
+  page.sequence += 1;
+  page.controller?.abort();
+  page.controller = null;
+  page.loading = false;
+}
+
+function resetRelationshipView() {
+  invalidateRelationshipRead();
+  Object.assign(state.relationshipPage, {
+    offset: 0, hasMore: false, filteredCount: null, metrics: null, loaded: false,
+    error: "", pin: null, legacy: false,
+  });
+  state.relationshipItems = [];
+  elements.relationshipsFilter.value = "";
+  elements.relationshipsStatusFilter.value = "";
+  closeRelationshipDialog();
+  renderRelationships();
+}
+
+function cancelRelationshipRead() {
+  invalidateRelationshipRead();
+  state.relationshipItems = [];
+  Object.assign(state.relationshipPage, {
+    hasMore: false, filteredCount: null, metrics: null, loaded: false,
+    error: "Consulta cancelada.", pin: null,
+  });
+  renderRelationships();
+}
+
+function scheduleRelationshipSearch() {
+  invalidateRelationshipRead();
+  Object.assign(state.relationshipPage, {
+    offset: 0, loading: true, loaded: false, error: "", pin: null, hasMore: false,
+    metrics: null, filteredCount: null,
+  });
+  state.relationshipItems = [];
+  renderRelationships();
+  state.relationshipPage.timer = setTimeout(() => loadRelationships(), 200);
+}
+
+function legacyRelationshipView(data, kind, offset, limit) {
+  const items = data.items || [];
+  const filtered = items.filter(matchesRelationshipFilters);
+  return {
+    items: filtered.slice(offset, offset + limit), has_more: offset + limit < filtered.length,
+    filtered_count: filtered.length,
+    metrics: {
+      total: items.length,
+      active: items.filter((item) => (item.status || "Ativo") !== "Inativo").length,
+      contactable: items.filter((item) => item.phone || item.email || item.contact).length,
+      profiled: items.filter((item) => kind === "customers" ? item.segment : item.category).length,
+    },
+  };
+}
+
+async function loadRelationships({ offset = state.relationshipPage.offset } = {}) {
+  const kind = state.relationshipKind;
+  if (!relationshipViewActive(kind)) return;
+  invalidateRelationshipRead();
+  const page = state.relationshipPage;
+  const sequence = page.sequence;
+  const user = state.currentUser;
+  const controller = new AbortController();
+  Object.assign(page, {
+    offset, controller, loading: true, loaded: false, error: "", metrics: null,
+    hasMore: false, filteredCount: null,
+  });
+  state.relationshipItems = [];
+  renderRelationships();
+  const current = () => page.sequence === sequence && state.currentUser === user &&
+    state.relationshipKind === kind && relationshipViewActive(kind) && !controller.signal.aborted;
+  const params = new URLSearchParams({
+    search: elements.relationshipsFilter.value.trim(), status: elements.relationshipsStatusFilter.value,
+    limit: String(page.limit), offset: String(offset),
+  });
+  // A sequência protege também contra servidores que ignoram o abort do navegador.
+  const deadline = setTimeout(() => {
+    if (!current()) return;
+    cancelRelationshipRead();
+    page.error = "A consulta excedeu o prazo. Atualize para tentar novamente.";
+    renderRelationships();
+  }, 31000);
   try {
-    const data = await api(`/${state.relationshipKind}`);
+    let data;
+    if (!page.legacy) {
+      try {
+        data = await api(`/${kind}/view?${params}`, { signal: controller.signal });
+      } catch (error) {
+        if (!current()) return;
+        if (![404, 405].includes(error.status)) throw error;
+        // Assets podem atualizar antes do reinício do servidor instalado.
+        page.legacy = true;
+      }
+    }
+    if (!current()) return;
+    if (page.legacy) {
+      const all = await api(`/${kind}`, { signal: controller.signal });
+      if (!current()) return;
+      data = legacyRelationshipView(all, kind, offset, page.limit);
+    }
+    if (!current()) return;
     state.relationshipItems = data.items || [];
+    Object.assign(page, {
+      metrics: data.metrics, hasMore: Boolean(data.has_more), loaded: true,
+      filteredCount: data.filtered_count ?? null, loading: false,
+    });
     renderRelationships();
   } catch (error) {
-    showToast(`${relationshipConfig().plural}: ${error.message}`, "error");
+    if (!current()) return;
+    state.relationshipItems = [];
+    Object.assign(page, { loading: false, loaded: false, error: error.message, pin: null });
+    renderRelationships();
+    if (error.status === 403) closeRelationshipDialog();
+  } finally {
+    clearTimeout(deadline);
+    if (page.sequence === sequence) {
+      if (!current()) resetRelationshipView();
+      else page.controller = null;
+    }
   }
 }
 
-function openRelationshipDialog(item = null) {
-  const config = relationshipConfig();
-  const customers = state.relationshipKind === "customers";
+function closeRelationshipDialog() {
+  state.relationshipDialogSequence += 1;
+  state.relationshipDialogKind = "";
+  elements.relationshipDialog.close();
+  elements.relationshipForm.reset();
+  elements.relationshipSave.disabled = false;
+  elements.relationshipSave.textContent = "Salvar cadastro";
+}
+
+function openRelationshipDialog(item = null, kind = state.relationshipKind) {
+  if (!relationshipViewActive(kind) || state.currentUser?.role === "viewer") return;
+  closeRelationshipDialog();
+  state.relationshipDialogKind = kind;
+  const config = relationshipConfig(kind);
+  const customers = kind === "customers";
   elements.relationshipForm.reset();
   elements.relationshipId.value = item?.id || "";
   elements.relationshipDialogTitle.textContent = `${item ? "Editar" : "Novo"} ${config.singular}`;
@@ -1827,7 +2004,14 @@ function openRelationshipDialog(item = null) {
 
 async function saveRelationship(event) {
   event.preventDefault();
-  const customers = state.relationshipKind === "customers";
+  const kind = state.relationshipDialogKind;
+  if (!kind || !relationshipViewActive(kind) || elements.relationshipSave.disabled ||
+      state.currentUser?.role === "viewer") return;
+  const sequence = state.relationshipDialogSequence;
+  const user = state.currentUser;
+  const current = () => sequence === state.relationshipDialogSequence &&
+    state.currentUser === user && relationshipViewActive(kind) && state.relationshipKind === kind;
+  const customers = kind === "customers";
   const id = elements.relationshipId.value;
   const payload = {
     name: elements.relationshipName.value.trim(),
@@ -1856,30 +2040,45 @@ async function saveRelationship(event) {
   elements.relationshipSave.disabled = true;
   elements.relationshipSave.textContent = "Salvando";
   try {
-    await api(`/${state.relationshipKind}${id ? `/${encodeURIComponent(id)}` : ""}`, {
+    const data = await api(`/${kind}${id ? `/${encodeURIComponent(id)}` : ""}`, {
       method: id ? "PATCH" : "POST",
       json: payload,
     });
-    elements.relationshipDialog.close();
+    if (!current()) return;
+    closeRelationshipDialog();
+    state.relationshipPage.pin = data.item || null;
     await loadRelationships();
-    showToast(`${relationshipConfig().singular} salvo localmente.`);
+    if (state.currentUser === user && relationshipViewActive(kind)) {
+      showToast(`${relationshipConfig(kind).singular} salvo localmente.`);
+    }
   } catch (error) {
-    showToast(error.message, "error");
+    if (current()) {
+      showToast(error.message, "error");
+      if (error.status === 403) closeRelationshipDialog();
+    }
   } finally {
-    elements.relationshipSave.disabled = false;
-    elements.relationshipSave.textContent = "Salvar cadastro";
+    if (current()) {
+      elements.relationshipSave.disabled = false;
+      elements.relationshipSave.textContent = "Salvar cadastro";
+    }
   }
 }
 
-async function deleteRelationship(item) {
-  const config = relationshipConfig();
+async function deleteRelationship(item, kind = state.relationshipKind) {
+  if (!relationshipViewActive(kind) || state.currentUser?.role === "viewer") return;
+  const user = state.currentUser;
+  const config = relationshipConfig(kind);
   if (!window.confirm(`Excluir o ${config.singular} "${item.name}"?`)) return;
   try {
-    await api(`/${state.relationshipKind}/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    await api(`/${kind}/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    if (state.currentUser !== user || !relationshipViewActive(kind) || state.relationshipKind !== kind) return;
+    if (state.relationshipPage.pin?.id === item.id) state.relationshipPage.pin = null;
     await loadRelationships();
-    showToast(`${config.singular} removido.`);
+    if (state.currentUser === user && relationshipViewActive(kind) && state.relationshipKind === kind) {
+      showToast(`${config.singular} removido.`);
+    }
   } catch (error) {
-    showToast(error.message, "error");
+    if (state.currentUser === user && relationshipViewActive(kind)) showToast(error.message, "error");
   }
 }
 
@@ -4430,15 +4629,28 @@ function bindEvents() {
   elements.documentsDialog.addEventListener("click", (event) => {
     if (event.target === elements.documentsDialog) elements.documentsDialog.close();
   });
-  elements.relationshipsRefresh.addEventListener("click", loadRelationships);
+  elements.relationshipsRefresh.addEventListener("click", () => loadRelationships());
   elements.relationshipsAdd.addEventListener("click", () => openRelationshipDialog());
-  elements.relationshipsFilter.addEventListener("input", renderRelationships);
-  elements.relationshipsStatusFilter.addEventListener("change", renderRelationships);
+  elements.relationshipsFilter.addEventListener("input", scheduleRelationshipSearch);
+  elements.relationshipsStatusFilter.addEventListener("change", scheduleRelationshipSearch);
+  elements.relationshipsPrevious.addEventListener("click", () => {
+    const page = state.relationshipPage;
+    if (!page.loading) loadRelationships({ offset: Math.max(0, page.offset - page.limit) });
+  });
+  elements.relationshipsNext.addEventListener("click", () => {
+    const page = state.relationshipPage;
+    if (!page.loading && page.hasMore) loadRelationships({ offset: page.offset + page.limit });
+  });
+  elements.relationshipsCancelRead.addEventListener("click", cancelRelationshipRead);
   elements.relationshipForm.addEventListener("submit", saveRelationship);
-  elements.relationshipClose.addEventListener("click", () => elements.relationshipDialog.close());
-  elements.relationshipCancel.addEventListener("click", () => elements.relationshipDialog.close());
+  elements.relationshipClose.addEventListener("click", closeRelationshipDialog);
+  elements.relationshipCancel.addEventListener("click", closeRelationshipDialog);
+  elements.relationshipDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeRelationshipDialog();
+  });
   elements.relationshipDialog.addEventListener("click", (event) => {
-    if (event.target === elements.relationshipDialog) elements.relationshipDialog.close();
+    if (event.target === elements.relationshipDialog) closeRelationshipDialog();
   });
   elements.inventoryRefresh.addEventListener("click", loadInventory);
   elements.inventoryAdd.addEventListener("click", () => openInventoryDialog());
@@ -5095,6 +5307,8 @@ async function saveProfilePassword(event) {
    ============================================ */
 
 function showLoginScreen() {
+  state.relationshipAccessSuspended = true;
+  resetRelationshipView();
   state.authToken = "";
   state.currentUser = null;
   renderUserIdentity(null);
@@ -5181,6 +5395,8 @@ async function handleRegister(event) {
 }
 
 async function handleLogout() {
+  state.relationshipAccessSuspended = true;
+  resetRelationshipView();
   try {
     await api("/auth/logout", { method: "POST" });
   } catch (_error) {
@@ -5192,6 +5408,7 @@ async function handleLogout() {
 }
 
 async function enterApp() {
+  state.relationshipAccessSuspended = false;
   showAppScreen();
   elements.userDropdown.hidden = true;
   elements.adminButton.hidden = true;
@@ -5492,7 +5709,7 @@ async function initialize() {
       loadDocuments();
     }
     if (state.activeView === "customers" || state.activeView === "suppliers") {
-      loadRelationships();
+      refreshRelationshipsIfIdle();
     }
     if (state.activeView === "inventory") loadInventory();
     if (state.activeView === "products_services") loadProducts();
