@@ -1525,3 +1525,12 @@ Ruff e `git diff --check` sem erros. Logs, JUnit, screenshots e
 manifestos ficam apenas no pacote privado
 `.tmp/enterprise-plan/E44c-quote-documents-20261011`.
 Nenhuma exportação de negócio real nem envio de PDF/DOCX ao GitHub.
+
+**Publicação E4.4c confirmada:** commit funcional
+`5cce8f95774bd81ee451f6c68ae3b8ec30b7c2d6` na branch
+`agent/consolida-web-seguranca`, hash comparado ao
+`git ls-remote origin`. Sete arquivos do pacote publicados
+com testes e documentos; evidências, bancos, .env, modelos,
+PDFs e DOCXs de teste ficaram fora do commit. A implantação
+física e a política de histórico/retenção de exportações ainda
+exigem aceite próprio.

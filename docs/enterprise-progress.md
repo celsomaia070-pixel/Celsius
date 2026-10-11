@@ -2706,3 +2706,13 @@ Node **33/33** e Chromium API sintética aprovado anteriormente
 com mesmas fontes web; 42 testes dirigidos final aprovados.
 Os testes da instalação física, renderização visual completa de DOCX,
 serviços externos e cargas empresariais reais continuam pendentes.
+
+**GitHub verificado:** E4.4c publicada em
+`5cce8f95774bd81ee451f6c68ae3b8ec30b7c2d6`, branch
+`agent/consolida-web-seguranca`. `git push` retornou
+`2f0c268..5cce8f9`; `git ls-remote origin` confirmou o
+mesmo SHA de `git rev-parse HEAD`. Somente sete arquivos
+do recorte, sem dados ou artefatos privados, foram publicados.
+O registro deste hash entra em checkpoint documental separado;
+próxima fase é E4.4b.2 Qt e/ou E4.4d política de ciclo de vida,
+sem apagar arquivos reais automaticamente.
