@@ -3019,3 +3019,15 @@ Alterações documentadas no rascunho v2 sem aprovação
 de prazo de retenção. **Nenhum PDF/DOCX real excluído**;
 simulação e backup/restauração comprovados somente
 em ambiente sintético.
+
+**GitHub confirmado — E4.4d.2:** `git push` retornou
+`da950eb..355edba`; HEAD local e
+`git ls-remote origin/agent/consolida-web-seguranca`
+coincidiram no SHA
+`355edbab6bb167e2f90bb9caf8c8bdeeaf1e85bc`.
+Apenas 13 fontes/docs/testes desta fase foram estagiados,
+sem documentos reais nem configurações ou arquivos pessoais.
+O registro de publicação entra em commit documental separado.
+A política produtiva permanece v1 `preserve_all` e a
+proposta v2 somente simulável. Não confundir a validação
+de responsividade sintética com homologação física do cliente.

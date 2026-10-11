@@ -1813,3 +1813,15 @@ A política ativa continua **v1 preserve_all**; não foi criado
 qualquer caminho de execução destrutiva, backup real ou descarte.
 Artefatos e relatório no checkpoint privado
 `.tmp/enterprise-plan/E44d2-retention-simulation-20261011`.
+
+**Publicação GitHub confirmada E4.4d.2 (11/10/2026):**
+commit funcional `355edbab6bb167e2f90bb9caf8c8bdeeaf1e85bc`,
+branch `agent/consolida-web-seguranca`, comparado a
+`git ls-remote origin` com SHA idêntico ao HEAD. Foram
+publicados apenas **13 arquivos** de implementação, testes e
+política v2 proposta. `.env`, modelos, dados locais, PDFs,
+DOCXs e 37 rascunhos pessoais ficaram fora do Git. O aceite
+é exclusivamente **simulação e responsividade automatizada**,
+não autorização para eliminação física nem aceite empresarial E4
+em cliente real. Backup real, restauração em cliente,
+prazos legais e aprovações independentes continuam pendentes.
