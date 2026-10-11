@@ -1309,3 +1309,10 @@ acompanhar deprecacoes sem tratá-las como falhas. Evidencia completa em
 `data/enterprise_baselines/e433c-reminders-acceptance-2026-10-11.json`.
 Ativacao fisica, alerta/beep em tela real, integracoes e ambiente de
 produção nao executados; E4 permanece parcial.
+
+**Publicação confirmada:** E4.3.3c publicada em
+`agent/consolida-web-seguranca` no commit
+`5b6efd0e4eebc61c576d7a153c37d7a7fa21cd9a`. Hash remoto
+conferido com `git ls-remote origin`; seis arquivos pertinentes
+enviados, sem rascunhos, modelos, dados, .env ou outros artefatos privados.
+A implantação normal e o aceite físico continuam explicitamente pendentes.

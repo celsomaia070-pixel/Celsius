@@ -2481,3 +2481,13 @@ aprovados, 3 pulados, 10 excluidos, zero erros/falhas**, cobertura
 privados/manifesto permanecem no pacote; não entram no Git.
 Lembretes físicos, cargas multiusuário e notificacoes externas não testados
 e continuam pendentes de aceite com a instalação real.
+
+**GitHub confirmado:** commit funcional E4.3.3c
+`5b6efd0e4eebc61c576d7a153c37d7a7fa21cd9a`, branch
+`agent/consolida-web-seguranca`. `git push` retornou
+`63c4452..5b6efd0`, `git ls-remote` confirmou o mesmo hash local.
+Publicados somente seis arquivos do escopo; 37 rascunhos e arquivos de
+execução/dados seguem preservados. Este texto de publicação entra em
+checkpoint documental separado. Próxima entrega de engenharia proposta
+pela matriz E4: orçamentos com valores/totalização determinísticos e
+reconciliação de artefato, sempre precedida de novo snapshot e testes.
