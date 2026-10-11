@@ -2491,3 +2491,62 @@ execução/dados seguem preservados. Este texto de publicação entra em
 checkpoint documental separado. Próxima entrega de engenharia proposta
 pela matriz E4: orçamentos com valores/totalização determinísticos e
 reconciliação de artefato, sempre precedida de novo snapshot e testes.
+
+## E4.4a — orçamentos tipados/Decimal e prévia de API (11/10/2026)
+
+**Base:** branch `agent/consolida-web-seguranca`, HEAD inicial
+`6117185a827cebe14f6dbb2b8da2bbd91c58d364`, pacote
+`.tmp/enterprise-plan/E44a-quote-lines-20261011`. Congelados
+5 arquivos de referência, manifesto inicial de 364 fontes, .env e
+37 rascunhos preexistentes conferidos. Nenhum banco empresarial,
+recurso de inferência, serviço ativo ou pareamento alterado.
+
+**Problema:** `quotes.valor` e `quotes.itens` legados são texto
+independente. Não havia contrato que provasse soma de uma proposta.
+**Solução incremental:** `core/quote_lines.py` valida uma lista
+opcional de `line_items` (descrição, quantidade, preço unitário),
+calcula subtotais em Decimal com arredondamento `HALF_UP` e soma
+em string exata. Não aceita dinheiro em float, NaN, Infinity, negativos
+ou mais de duas casas de preço; quantidades positivas até três
+casas e no máximo cem itens. Salva JSON canônico no campo novo
+`itens_estruturados` e `valor` reconciliado, no mesmo registro
+SQLite antigo, sem schema novo. Leitura comprova subtotais e total.
+Se estrutura armazenada divergir, rejeitar prévia/listagem em vez
+de emitir valor aparentemente válido. Texto livre legado não
+é sobrescrito nem convertido por palpite.
+
+**Contratos:** POST/PATCH de quotes aceitam `line_items` quando
+presente; `GET /quotes/{id}/preview` expõe itens e total reconciliado
+com `require_sources(quotes)`, `require_module(quotes,read)`.
+Listagens antigas preservadas, com acréscimos `total_exact`,
+`line_items` e `reconciled`. Aprovação e eventos usam serviços
+anteriores de escrita/permissão; nenhuma ação externa antecipada.
+Resumo de orçamentos aprovados soma strings exatas Decimal.
+Prévia de legado sem estrutura retorna erro explicitando falta de
+reconciliação, não inventa itens de texto livre.
+
+**Testes:** 28 regressões de contratos antigos/novos passaram,
+incluindo falha antes de escrever em total divergente, arredondamento
+da quantidade fracionária, limites e entradas maliciosas, preservar
+valor de edição de legado, persistência e atualização, corrupção de
+subtotal, equivalência do relatório de vendas, API HTTP 201/400/422/404
+e fonte/conta `acesse orcamentos`. Ruff check/format, diff check
+sem erros. Suíte geral (sem slow/integration/real_model):
+**3.063 aprovados, 3 pulados, 10 excluídos, zero falhas,
+76,19% cobertura, 375,06 segundos**, processo retornou 0,
+**580.322 warnings**. Node anterior: 28 aprovados, zero falhas,
+UI não alterada.
+
+**Medição isolada:** `benchmark.py` em pacote privado;
+100 itens sintéticos, 100 cálculos por amostra, 5 amostras.
+Mediana **57,535 ms** por 100 cálculos; total exato
+`5042.01` e pico tracemalloc `34.845 bytes`.
+Sem DB persistente, HTTP real, Qt, PDF, latência externa nem SLA.
+
+**Pendente formal:** editor web/desktop para linhas, versão e
+concorrência transacional (E4.4b); exportação PDF/DOCX conferida
+com o mesmo snapshot e acesso a arquivo (E4.4c); E1 ativo e E4
+ainda parciais. Não declarar orçamento PDF reconciliado nesta etapa.
+Evidências `full-suite.log`, `full-suite.xml`, `coverage.json`,
+`node-regression.log`, `benchmark-results.json`; consolidação
+privada `data/enterprise_baselines/e44a-quotes-acceptance-2026-10-11.json`.

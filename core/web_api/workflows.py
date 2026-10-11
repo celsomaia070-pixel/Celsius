@@ -14,6 +14,12 @@ router = APIRouter(tags=["business workflows"])
 logger = logging.getLogger(__name__)
 
 
+class QuoteLineInput(BaseModel):
+    description: str = Field(min_length=1, max_length=180)
+    quantity: str = Field(max_length=24)
+    unit_price: str = Field(max_length=60)
+
+
 class QuoteRequest(BaseModel):
     number: str = Field(default="", max_length=80)
     title: str = Field(min_length=1, max_length=180)
@@ -24,6 +30,7 @@ class QuoteRequest(BaseModel):
     responsible: str = Field(default="", max_length=180)
     status: str = Field(default="Rascunho", max_length=40)
     items: str = Field(default="", max_length=10_000)
+    line_items: list[QuoteLineInput] | None = Field(default=None, max_length=100)
     notes: str = Field(default="", max_length=5_000)
 
 
@@ -92,6 +99,13 @@ def _mapped(payload: BaseModel, mapping: dict[str, str]) -> dict[str, str]:
     return {target: values[source] for source, target in mapping.items()}
 
 
+def _quote_values(payload: QuoteRequest) -> dict:
+    data = _mapped(payload, QUOTE_MAP)
+    if payload.line_items is not None:
+        data["line_items"] = [line.model_dump() for line in payload.line_items]
+    return data
+
+
 def _error(exc: WorkflowError, *, not_found: bool = False) -> HTTPException:
     return HTTPException(status_code=404 if not_found else 400, detail=str(exc))
 
@@ -105,7 +119,7 @@ def list_quotes(request: Request, search: str = "") -> dict:
 @router.post("/quotes", status_code=status.HTTP_201_CREATED)
 def create_quote(payload: QuoteRequest, request: Request) -> dict:
     try:
-        item = request.app.state.workflow_service.save_quote(_mapped(payload, QUOTE_MAP))
+        item = request.app.state.workflow_service.save_quote(_quote_values(payload))
     except WorkflowError as exc:
         raise _error(exc) from exc
     return {"ok": True, "item": item}
@@ -114,10 +128,19 @@ def create_quote(payload: QuoteRequest, request: Request) -> dict:
 @router.patch("/quotes/{quote_id}")
 def update_quote(quote_id: str, payload: QuoteRequest, request: Request) -> dict:
     try:
-        item = request.app.state.workflow_service.save_quote(_mapped(payload, QUOTE_MAP), quote_id)
+        item = request.app.state.workflow_service.save_quote(_quote_values(payload), quote_id)
     except WorkflowError as exc:
         raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
     return {"ok": True, "item": item}
+
+
+@router.get("/quotes/{quote_id}/preview")
+def preview_quote(quote_id: str, request: Request) -> dict:
+    try:
+        preview = request.app.state.workflow_service.preview_quote(quote_id)
+    except WorkflowError as exc:
+        raise _error(exc, not_found="nao encontrado" in str(exc).lower()) from exc
+    return {"ok": True, "preview": preview, "local_only": True}
 
 
 @router.delete("/quotes/{quote_id}")

@@ -13,6 +13,7 @@ from typing import Any
 from core.business_records import BusinessRecord, BusinessRecordService, get_business_record_service
 from core.module_tool_access import report_sources, require_sources
 from core.modules import MODULE_CASES_DEADLINES, MODULE_QUOTES, MODULE_REPORTS
+from core.quote_lines import QuoteLinesError, quote_snapshot, structured_quote_fields
 from core.settings import get_settings
 from processors.report import GeradorRelatorio
 
@@ -69,7 +70,25 @@ class BusinessWorkflowService:
     def save_quote(self, values: dict[str, Any], quote_id: str = "") -> dict[str, Any]:
         existing = self._record(quote_id, MODULE_QUOTES, "Orcamento") if quote_id else None
         fields = dict(existing.fields) if existing else {}
-        fields.update(self._clean(values))
+        line_items = values.get("line_items")
+        fields.update(
+            self._clean({key: value for key, value in values.items() if key != "line_items"})
+        )
+        if line_items is not None:
+            try:
+                structured, total = structured_quote_fields(
+                    line_items, str(values.get("valor", "") or "")
+                )
+            except QuoteLinesError as exc:
+                raise WorkflowError(str(exc)) from exc
+            fields["itens_estruturados"] = structured
+            fields["valor"] = total
+        elif fields.get("itens_estruturados"):
+            try:
+                _, total = quote_snapshot(fields)
+            except QuoteLinesError as exc:
+                raise WorkflowError(str(exc)) from exc
+            fields["valor"] = total
         title = fields.get("titulo", existing.title if existing else "").strip()
         if not title:
             raise WorkflowError("Titulo do orcamento e obrigatorio.")
@@ -88,6 +107,33 @@ class BusinessWorkflowService:
         item = self._quote_item(record)
         self._publish("quotes.changed", "updated" if quote_id else "created", item)
         return item
+
+    def preview_quote(self, quote_id: str) -> dict[str, Any]:
+        from core.resource_access import require_module
+
+        require_sources(MODULE_QUOTES)
+        require_module(MODULE_QUOTES, "read")
+        record = self._record(quote_id, MODULE_QUOTES, "Orcamento")
+        try:
+            lines, total = quote_snapshot(record.fields)
+        except QuoteLinesError as exc:
+            raise WorkflowError(str(exc)) from exc
+        if total is None:
+            raise WorkflowError(
+                "Orcamento legado sem itens estruturados; nao ha total reconciliado."
+            )
+        return {
+            "id": record.id,
+            "number": record.fields.get("numero", ""),
+            "title": record.title,
+            "customer": record.fields.get("cliente", ""),
+            "status": record.fields.get("status", "Rascunho"),
+            "valid_until": record.fields.get("validade", ""),
+            "line_items": lines,
+            "total_exact": total,
+            "currency": "BRL",
+            "reconciled": True,
+        }
 
     def delete_quote(self, quote_id: str) -> bool:
         self._record(quote_id, MODULE_QUOTES, "Orcamento")
@@ -285,7 +331,7 @@ class BusinessWorkflowService:
         if "venda" in key or "orcamento" in key or "execut" in key:
             quotes = self.list_quotes()
             approved = [item for item in quotes if item["status"] == "Aprovado"]
-            total = sum((Decimal(str(item["value_number"])) for item in approved), Decimal("0"))
+            total = sum((Decimal(item["total_exact"]) for item in approved), Decimal("0"))
             sections.extend(
                 [
                     "",
@@ -339,6 +385,10 @@ class BusinessWorkflowService:
     def _quote_item(cls, record: BusinessRecord) -> dict[str, Any]:
         fields = record.fields
         value = cls._money(fields.get("valor", ""))
+        try:
+            line_items, calculated_total = quote_snapshot(fields)
+        except QuoteLinesError as exc:
+            raise WorkflowError(str(exc)) from exc
         valid_until = fields.get("validade", "")
         valid_date = cls._date(valid_until) if valid_until else None
         expired = bool(
@@ -354,6 +404,11 @@ class BusinessWorkflowService:
             "valid_until": valid_until,
             "value": fields.get("valor", ""),
             "value_number": float(value),
+            "total_exact": calculated_total
+            if calculated_total is not None
+            else format(value, ".2f"),
+            "line_items": line_items,
+            "reconciled": calculated_total is not None,
             "margin": fields.get("margem", ""),
             "responsible": fields.get("responsavel", ""),
             "status": fields.get("status", "Rascunho"),

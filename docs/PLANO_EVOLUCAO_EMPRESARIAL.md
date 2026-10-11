@@ -1316,3 +1316,53 @@ produção nao executados; E4 permanece parcial.
 conferido com `git ls-remote origin`; seis arquivos pertinentes
 enviados, sem rascunhos, modelos, dados, .env ou outros artefatos privados.
 A implantação normal e o aceite físico continuam explicitamente pendentes.
+
+### E4.4a — itens monetários estruturados e prévia reconciliada (11/10/2026)
+
+Novo recorte de E4 após E4.3.3c, **validado em testes sintéticos, não no
+piloto físico**. O orçamento antigo (`titulo`, `valor`, texto livre
+`itens`) permanece legível e editável sem migração automática. Quando
+o consumidor fornece `line_items` (descrição, quantidade de até
+3 casas, preço unitário de até 2 casas), `core/quote_lines.py`
+normaliza e calcula cada subtotal em `Decimal`, usando `ROUND_HALF_UP`
+em centavos, somando os subtotais e gravando o valor canônico
+no mesmo registro `quotes`. A soma enviada divergente é recusada
+antes da escrita. São aceitos de 1 a 100 itens e limites explícitos
+de valores; preços malformados, negativos, float, NaN e Infinity
+não entram no fluxo estruturado. Não usar `float` como fonte contábil.
+
+A estrutura fica no campo string `itens_estruturados`, preservando
+a tabela e o texto legado; leitura recompõe subtotais e confere
+`valor`. API POST/PATCH /quotes aceita `line_items` opcional
+e `GET /quotes/{id}/preview` retorna linhas e total exato somente
+com `acesse orcamentos` e permissão de leitura da conta. Resposta
+de listagem mantém campos antigos e acrescenta `total_exact`,
+`line_items` e `reconciled`. Registros legados recebem
+`reconciled=false` e a prévia de itens recusa fabricar reconciliação.
+Relatório operacional soma `total_exact` em `Decimal`, sem
+depender do número float da interface.
+
+Pacote isolado `.tmp/enterprise-plan/E44a-quote-lines-20261011`,
+snapshot inicial de 5 arquivos, 364 fontes e 37 rascunhos prévios
+conferidos. Alterações existentes: `core/workflows.py` e
+`core/web_api/workflows.py`; criados `core/quote_lines.py`
+e `tests/test_quote_lines.py`. Ruff e regressões focadas:
+**28 aprovados**; 28 testes Node de interface existentes, zero falhas.
+Suíte geral Python final sem slow/integration/modelo real:
+**3.063 aprovados, 3 pulados, 10 excluídos, zero falhas**,
+**76,19%** de cobertura, **375,06 s**, código 0;
+**580.322 avisos** de dependências a classificar.
+
+Benchmark de cálculo sintético (100 itens, 100 cálculos por amostra,
+cinco amostras): mediana **57,535 ms por lote de 100**, total
+reconciliado **5042,01**, pico tracemalloc **34.845 bytes**.
+Não mede SQLite, PDF, rede, LLM, Qt, concorrência multiusuário nem SLA.
+Evidências locais e relatório privado em
+`data/enterprise_baselines/e44a-quotes-acceptance-2026-10-11.json`.
+
+**E4.4a não encerra Orçamentos/E4:** E4.4b deve incluir editor visual,
+versão/concorrência das propostas e testes de autorização por usuário.
+E4.4c deve produzir PDF/DOCX a partir do mesmo snapshot validado,
+verificando valor e acesso ao arquivo sem usar texto de LLM como
+contabilidade. E1 físico, demais módulos E4 e E5 permanecem pendentes.
+Nenhuma instalação/modelo/configuração global/dado real alterado.
