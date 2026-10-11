@@ -2905,3 +2905,12 @@ histórico duas vezes, quatro imagens, zero erros, Qt offscreen 930 px.
 As 37 fontes pessoais/rascunhos e hashes prévios permanecem
 para conferência final; exportação real e política destrutiva não
 foram executadas.
+
+**GitHub publicado:** `b0805df..f829d1a`, commit E4.4d.1
+`f829d1a105122154b87f5705ac4e467224293413`,
+confirmado no remoto `origin/agent/consolida-web-seguranca`.
+Foram estagiados somente os onze arquivos aprovados em escopo.
+Artefatos de teste, modelos, bases reais, .env, screenshots e
+37 rascunhos locais continuam privados. Este registro será
+publicado em commit documental separado. A eventual política
+de eliminação E4.4d.2 ainda não foi implementada.

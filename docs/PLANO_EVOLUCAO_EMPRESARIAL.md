@@ -1721,3 +1721,13 @@ de página; Qt offscreen inspecionado em 930 px. Ruff check,
 formatação e diff-check aprovados. Evidências, JUnit e hashes no
 pacote privado `.tmp/enterprise-plan/E44d-export-lifecycle-20261011`.
 Não se declara saneamento/expurgo físico ou qualquer exclusão aprovada.
+
+**Publicação verificada E4.4d.1:** checkpoint funcional
+`f829d1a105122154b87f5705ac4e467224293413`,
+branch `agent/consolida-web-seguranca`, com `git ls-remote origin`
+confirmando o mesmo hash de `git rev-parse HEAD`. Onze arquivos
+seletivos (código, testes e política/documentação), sem dados
+reais, PDFs/DOCXs, .env, modelos ou rascunhos. Próximo checkpoint
+seguro: aceite físico do histórico/auditoria e definição formal de
+retentiva v2, condicionada a backup/restore e aprovação, **sem
+ativação de expurgo enquanto não houver política aprovada**.
