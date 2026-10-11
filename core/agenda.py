@@ -66,12 +66,18 @@ class AgendaService:
     ) -> list[AgendaEvent]:
         if end < start:
             raise ValueError("A data final deve ser igual ou posterior à inicial.")
-        result = []
-        for event in self.list_events(include_done=include_done):
+        records = self.record_service.list_agenda_in_range(start, end, include_done=include_done)
+        events = []
+        for record in records:
             check_control()
+            event = self._event_from_record(record)
+            if event is None:
+                continue
+            if not include_done and event.status in DONE_AGENDA_STATUSES:
+                continue
             if start <= event.starts_at.date() <= end:
-                result.append(event)
-        return result
+                events.append(event)
+        return sorted(events, key=lambda event: event.starts_at)
 
     def upcoming(self, *, now: datetime | None = None, days: int = 14) -> list[AgendaEvent]:
         now = now or datetime.now()

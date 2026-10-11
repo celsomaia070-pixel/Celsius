@@ -2258,3 +2258,93 @@ debounce, navegação, indicadores globais, seleção, erro e limpeza de dados n
 Prever fallback 404/405 para backend antigo: assets servidos podem atualizar antes do reinício
 da instalação normal. Não ativar dependência nova nem reiniciar serviço/WhatsApp sem necessidade.
 Agenda SQL/E5 ainda pendentes.
+
+## E4.3.2b.3b — consumidor web paginado (10/10/2026, validação automatizada concluída; publicação pendente)
+
+Base ce7c3bdd40f2809d34f799780fe802d63c8b28d9. Três assets web, novo
+tests/test_relationship_frontend.py e tests/js/relationships.test.cjs, estes dois registros.
+Página 50 via /view, debounce 200 ms, AbortController/sequence/contexto, cancelamento/prazo 31 s,
+indicadores globais e total filtrado opcional, controles antes da tabela. Limpeza de dados e
+formulário na troca de tela/conta/logout/erro; polling não cancela leitura longa. Mutações
+capturam kind/ID; resposta de formulário fechado não interfere no novo. Pin do registro salvo
+fora da página identificado sem inflar total. Viewer bloqueado no consumidor, backend mantém ACL.
+Fallback só 404/405 preserva instalação com backend antigo; ainda lê lista inteira nesse caminho.
+
+152 regressões relacionadas passaram antes dos últimos cenários/polling. Node final: 19 passaram.
+As 2 falhas iniciais eram método toggleAttribute ausente no fake DOM, não falha de produção.
+Novo teste cobre polling durante leitura/debounce; inspeção também corrigiu indicador de loading
+ao descartar resposta após troca de conta/disponibilidade sem evento de navegação.
+Chromium real + assets reais/API fictícia interceptada: navegação, busca, formulário/save/pin,
+troca de módulo e layout 390 px sem overflow/pageerror. Screenshots inspecionados. Primeiro
+lançamento não encontrou versão 1234; usou 1228 já instalada sem mudar dependências. Captura
+mobile aguarda fim da transição da sidebar para não interpretar frame intermediária como defeito.
+
+Benchmark real do DOM/layout + duas animation frames, três amostras alternadas: 1.829,40 →
+41,50 ms medianos. Antigo desenha 10 mil linhas, novo primeira página de 50 com métricas globais;
+navegação validada em separado. Não é SQL/rede/modelo/tempo de resposta do assistente/SLA.
+Scripts/artefatos privados .tmp/enterprise-plan/E432b-frontend-20261010; nenhum serviço normal,
+documento/conta real, WhatsApp, modelo/configuração global/dependência alterados.
+Fechamento de testes registrado em 11/10/2026: `consolidate.py` executado com Python da `.venv`,
+saída 0. `full-suite-accepted.xml`/log: **3.020 aprovados, 3 pulados, 10 excluídos, 492,22 s**;
+cobertura **75,966%**. Cenários Node finais: **19 aprovados, zero falhas**. Relatório verificou
+357 fontes e os 37 rascunhos preservados, além da configuração da máquina, antes destas duas
+edições documentais. Relatório privado em
+`data/enterprise_baselines/e432b3b-frontend-acceptance-2026-10-10.json`.
+Escopo dos testes: funções reais de UI sob DOM/fetch sintéticos, Chromium com API interceptada,
+contratos Python; não houve teste de integração da interface contra o backend/autenticação real,
+modelo, GPU, WhatsApp ou operação do usuário. A fallback 404/405 do servidor antigo continua
+transferindo a coleção completa. O arquivo da suíte registra avisos de depreciação; não afetam
+a contagem de aprovados, mas precisam acompanhamento de dependências.
+As duas documentações não pertencem ao manifesto das 357 fontes; hashes de fechamento
+são registrados separadamente sem alterar o manifesto original de código validado. Commit/push/publicação não executados,
+pois o plano exige autorização específica; instalação normal, dados, modelos, .env e canais
+intactos. Primeiro pendente técnico: **E4.3.3 — paginação SQL da agenda**, preservando formatos
+legados, intervalo inclusivo, isolamento/`acesse` e resultados estáveis. E5, aceite físico de E1
+e validação humana continuam pendentes.
+
+## E4.3.3a — filtragem SQL por datas da agenda (11/10/2026, validada no escopo)
+
+**Estado:** primeiro recorte de E4.3.3 concluído e validado; E4.3.3b, E4 e aceite físico
+ainda pendentes. Pacote local: `E433-agenda-sql-20261011` dentro de
+`.tmp/enterprise-plan`. Ponto de partida: ce7c3bdd40f2809d34f799780fe802d63c8b28d9,
+com o consumidor web E4.3.2b.3b anterior ainda sem commit. Antes da alteração,
+`initialize.py` validou 357 fontes e 37 rascunhos e copiou cinco arquivos de
+código/plano para `snapshots`; não executou migração nem tocou em bancos reais.
+
+**Arquivos deste recorte:** `core/agenda.py`, `core/business_records.py` e novo
+`tests/test_agenda_sql.py`. A consulta de intervalo inclusivo agora utiliza UDF
+local registrada na conexão SQLite para o mesmo parser de datas da agenda,
+incluindo variantes legadas/ISO, acentos e apenas HH:MM relativo ao dia atual.
+A condição parametrizada limita módulo, datas e status; resulta em ordenação
+por horário e desempate pelo mesmo contrato anterior. Somente linhas do período
+são desserializadas como registros Python. Listagem inteira antiga fica disponível
+para consumidores que ainda a exigem, sem paginação silenciosa. `acesse agenda`,
+permissões da conta e cancelamento cooperativo permanecem obrigatórios.
+Não houve alteração de schema, modelos, configuração global, dependências ou rede.
+
+**Validação:** Python 3.14.4/.venv, 5 testes novos; 134 regressões de agenda/
+autorização aprovadas em 20,52 s, zero falhas. Ruff check e format --check
+nos três Python e `git diff --check` aprovados. Execução geral sem slow,
+integration/real_model, código de saída 0: **3.025 aprovados, 3 pulados,
+10 excluídos; cobertura 75,99%; 395,78 s**. 358 fontes fixadas no manifesto
+final, 37 rascunhos e hash de .env intactos. Evidências em `full-suite.log`,
+`full-suite.xml`, `coverage.json`, `sources-final.json` e consolidação privada
+`data/enterprise_baselines/e433a-agenda-sql-acceptance-2026-10-11.json`.
+A primeira execução do consolidador reprovou apenas a interpretação de
+log PowerShell UTF-16 (não um teste do código); leitura de encoding corrigida
+no utilitário privado e consolidação aprovada, sem repetir/alterar suíte.
+
+**Medição isolada:** SQLite real temporário com 10 mil compromissos sintéticos
+em três formatos mistos, três amostras alternadas por caminho. Mesmo conjunto
+de 325 IDs e mesma ordem. Medianas anterior **255,112 ms** versus SQL
+**129,189 ms**; sem modelo, UI, rede, escritor concorrente, conta real ou SLA.
+Script e resultado em `benchmark.py` e `benchmark-results.json` no pacote.
+
+**Limitações e retomada:** o parser UDF ainda é chamado sobre todas as linhas
+candidatas; não existe índice cronológico persistente. A leitura de lista
+completa sem intervalo, lembretes e consumidores web/Windows não estão paginados.
+Primeiro pendente: **E4.3.3b — página SQL opcional e consumidores**, sem reduzir
+itens ou índices globais silenciosamente; validar status, ordenação, WAL e ACL.
+Roteiro em `next-scope.md` do pacote. E1 na instalação ativa e E5 permanecem
+pendentes. Não houve commit, push, reinício do Celsius, carga de modelo nem
+alteração de WhatsApp, configuração e bases empresariais reais.

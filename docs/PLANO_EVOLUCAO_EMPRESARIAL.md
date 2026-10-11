@@ -1112,3 +1112,74 @@ Primeiro pendente **b.3b**: ativar consumidor web paginado/cancelável,
 capturar contexto das mutações, limpar resultados atrasados no logout/troca de módulo e manter
 fallback compatível com backend antigo, pois atualização de assets precede reinício normal.
 Agenda SQL e E5 continuam pendentes.
+
+### E4.3.2b.3b — consumidor web paginado (10/10/2026, validado em testes; commit e ativação pendentes)
+
+Clientes/Fornecedores consultam /view com 50 registros, filtros literais e indicadores globais.
+Anterior/Próxima, faixa e Cancelar busca ficam antes da tabela e funcionam em largura de celular.
+Busca aguarda 200 ms, aborta a anterior e usa sequência, conta e módulo capturados para descartar
+respostas atrasadas. Mudança de tela, logout, permissão/falha e prazo limpam dados/seleção; prazo
+local 31 s acompanha limite HTTP. Polling de 15 s não reinicia consulta/debounce em andamento.
+Não cria botões de autorização dos agentes nem altera política de comando "acesse".
+
+Mutações capturam o módulo original; cancelamento do formulário não cancela a escrita autorizada,
+mas resposta antiga não fecha novo formulário nem atualiza outra tela. Registro devolvido pelo
+salvamento pode aparecer identificado fora da página sem falsear contagem/indicadores. Viewer
+não inicia mutações. Backend continua responsável por permissão/escopo em cada operação.
+Fallback apenas em 404/405 consulta servidor legado, preserva filtros/métricas e limita DOM a
+50 linhas; nesse caso ainda transfere a lista completa. Não houve reinício/ativação normal.
+
+19 regressões Node executam funções reais com fetch/DOM sintéticos; 152 testes Python relacionados
+passaram antes da ampliação final do polling/cenários Node, que será coberta na suíte ampla.
+Primeiro Node teve 2 falhas no DOM simulado (toggleAttribute ausente), corrigidas no harness.
+Chromium instalado 1228, HTML/CSS/JS reais + API interceptada com 10 mil cadastros fictícios:
+paginação, notas/acentos, total filtrado desconhecido, métricas, formulário/salvamento, pin e troca
+de módulo passaram. Desktop e 390 px inspecionados; nenhuma rolagem horizontal ou erro de página.
+Playwright esperava 1234 ausente: usou executável 1228 existente, sem instalar/alterar dependências.
+
+Medição DOM/layout e duas frames, 3 amostras alternadas: mediana **1.829,40 → 41,50 ms**.
+Antes desenha 10 mil linhas, depois a primeira página de 50 com total global; navegação validada
+separadamente. Não inclui SQL/rede/modelo/inicialização nem promete SLA. Evidência em
+`.tmp/enterprise-plan/E432b-frontend-20261010`. Em 11/10/2026, `consolidate.py` terminou
+com êxito: **3.020 testes aprovados, 3 pulados, 10 excluídos, cobertura 75,97%, 492,22 s**;
+357 fontes, configuração local e 37 rascunhos íntegros no manifesto anterior à atualização
+exclusivamente documental deste fechamento. Node: 19 aprovados; navegador Chromium real com
+API sintética interceptada, sem autenticação/backend real. Consolidado privado:
+`data/enterprise_baselines/e432b3b-frontend-acceptance-2026-10-10.json`.
+Validação automatizada fechada; commit/push não autorizados por este plano e instalação normal
+não reiniciada. Fallback legado ainda materializa lista inteira; não declarar SLA/aceite físico.
+**Primeiro pendente técnico: E4.3.3 — agenda SQL preservando datas legadas, intervalo e escopo**;
+aceite físico de E1 e E5 também pendentes. E4 permanece em andamento.
+
+### E4.3.3a — intervalo da agenda filtrado no SQL (11/10/2026, validado no escopo)
+
+Iniciada E4.3.3 sem antecipar E5/E8: consultas por intervalo civil inclusivo agora
+selecionam registros de agenda no SQLite antes de materializar os objetos Python.
+O mesmo parser local interpreta DD/MM/AAAA, ISO, ano curto, formas legadas e HH:MM
+relativo ao dia da consulta; datas inválidas não aparecem. O filtro mantém status,
+desempate, cancelamento cooperativo e a exigência de permissão/`acesse agenda`.
+Nenhuma migração de schema, índice persistente ou alteração de configuração/modelo.
+
+Pacote isolado: `E433-agenda-sql-20261011` em `.tmp/enterprise-plan`.
+Mudanças de produção limitadas a `core/agenda.py` e `core/business_records.py`;
+novo `tests/test_agenda_sql.py`. Snapshot anterior e hashes guardados.
+Cinco testes novos cobrem datas legadas, equivalência/ordem, ausência de leitura
+completa, datas dinâmicas/inválidas, entrada inválida e acesso/conta. Bateria
+relacionada: 134 aprovados, zero falhas. Ruff check/format e git diff --check
+passaram. Suíte geral sem modelo real/integração: **3.025 aprovados, 3 pulados,
+10 excluídos**, cobertura **75,99%**, **395,78 s** de pytest. Manifesto final:
+358 fontes verificadas e 37 rascunhos anteriores preservados; .env intacto.
+
+Em dados SQLite sintéticos com 10 mil registros de formatos mistos, três amostras
+por caminho, o mesmo conjunto de 325 IDs e a mesma ordem: mediana da antiga
+listagem+filtro Python **255,112 ms**; consulta SQL **129,189 ms**. Não mede
+memória nativa, concorrência real, inferência, UI, canal ou SLA. Consolidação
+privada: `data/enterprise_baselines/e433a-agenda-sql-acceptance-2026-10-11.json`.
+
+**E4.3.3 permanece parcial:** o SQL aplica uma função Python por linha candidata;
+não há índice cronológico nem página opcional na agenda. Consulta sem intervalo,
+lembretes e consumidores web/Windows ainda materializam coleção completa.
+Próximo pacote: **E4.3.3b — paginação SQL opcional e consumidores**, sem cortar
+resultados silenciosamente; validar permissões, cancelamento e escritor WAL.
+Aceite de E1 na instalação ativa e E5 ainda pendem. Sem commit/push/publicação nem
+reinício de serviços; dados reais, modelos e pareamento preservados.

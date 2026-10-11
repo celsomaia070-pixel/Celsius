@@ -3,7 +3,7 @@ import logging
 import threading
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -214,6 +214,62 @@ class BusinessRecordService:
                 records.append(BusinessRecord.from_dict(json.loads(row["payload"])))
             check_control()
             return records
+
+    def list_agenda_in_range(
+        self, start: date, end: date, *, include_done: bool = False
+    ) -> list[BusinessRecord]:
+        """Filtra datas no SQLite; so desserializa compromissos do periodo.
+
+        A funcao SQL usa o mesmo parser da agenda para preservar datas legadas,
+        incluindo horas sem data que dependem do dia desta consulta.
+        """
+        from core.agenda import DONE_AGENDA_STATUSES, parse_agenda_datetime
+        from core.operation_control import cancellable_lock, check_control
+        from core.query_page import RECORD_ORDER_SQL, controlled_query
+
+        if end < start:
+            raise ValueError("A data final deve ser igual ou posterior à inicial.")
+        require_sources("agenda")
+        reference_day = date.today()
+
+        def sql_datetime(raw):
+            parsed = parse_agenda_datetime(raw if isinstance(raw, str) else "", today=reference_day)
+            return parsed.isoformat(sep=" ") if parsed else None
+
+        timestamp = "celsius_agenda_start(json_extract(payload, '$.fields.data_hora'))"
+        where = "module_id = ? AND " + timestamp + " BETWEEN ? AND ?"
+        arguments = [
+            "agenda",
+            start.isoformat() + " 00:00:00",
+            end.isoformat() + " 23:59:59.999999",
+        ]
+        if not include_done:
+            where += (
+                " AND TRIM(COALESCE(json_extract(payload, '$.fields.status'), "
+                "'Agendado')) NOT IN (?, ?)"
+            )
+            arguments.extend(sorted(DONE_AGENDA_STATUSES))
+        with cancellable_lock(self._lock), connect(self.data_file) as connection:
+            self._check_legacy_signature()
+            with controlled_query(connection):
+                connection.create_function(
+                    "celsius_agenda_start", 1, sql_datetime, deterministic=True
+                )
+                rows = connection.execute(
+                    "SELECT payload FROM business_records WHERE "
+                    + where
+                    + " ORDER BY "
+                    + timestamp
+                    + " ASC, "
+                    + RECORD_ORDER_SQL,
+                    arguments,
+                )
+                result = []
+                for row in rows:
+                    check_control()
+                    result.append(BusinessRecord.from_dict(json.loads(row["payload"])))
+                check_control()
+                return result
 
     def get(self, record_id: str) -> BusinessRecord | None:
         self._scope_filter()
