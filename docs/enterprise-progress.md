@@ -3828,3 +3828,55 @@ Homologação humana com reconexão real do WhatsApp e repetição do
 POST por uma conexão instável permanece pendente. O recorte
 não garante exatamente uma execução depois de reiniciar o
 servidor Web nem entrega final a um destinatário.
+
+## E6.6 — Parsing defensivo de RSS e limites de coleta pública (12/10/2026)
+
+**Escopo:** completar recorte independente de robustez de pesquisa web, sem
+modificar documentos locais, módulos privados, WhatsApp ou modelos GGUF.
+
+- `core/web_rss_safety.py` impõe limite de **512 KB** por feed de notícias
+  público (Google RSS), **30 itens** de saída, **6.000 elementos** e
+  profundidade XML de **24**. A análise só aceita estrutura `rss/channel`.
+  Rejeita `DOCTYPE` e `ENTITY` (inclusive maiúsculas/mistas) antes do
+  parser XML; não busca entidades externas nem segue URLs de fontes
+  retornadas pelo XML.
+- `core.web_research._google_news` aplica timeout explícito de **8 s**,
+  leitura máxima de 512 KB e parser defensivo com checagem de
+  cancelamento. `fetch_public` exige timeout entre **1–30 s** e
+  tamanho de leitura entre **1 byte e 2 MB** antes do DNS.
+  Mantidos URL pública validada e redirecionamentos validados.
+- Feeds inválidos, com declarações proibidas, profundidade/elementos
+  excessivos ou erro de conexão são tratados como falha do provedor,
+  **não** como notícia verificada; quando todos os provedores falham,
+  o chat normal informa a indisponibilidade sem acionar GGUF para
+  inventar notícias. A política offline E6.2 permanece na entrada,
+  o cache E6.3 só guarda evidência adequada, e E6.4 continua a
+  validar as referências.
+
+**Limites:** essa proteção não representa certificação genérica para
+todo XML do produto, nem assegura integridade de TLS/DNS em ambiente
+hostil, independência de editoras, correção factual, leitura integral
+de páginas ou entrega de documentos PDF. A consulta falha
+conservadoramente em feeds que não obedecem ao perfil RSS aceito.
+Aceite com fontes online reais e recuperação documental E5
+permanecem pendentes. O PDF `Biblia.pdf` (João 4:12–33) continua
+marcado como falha e adiado.
+
+**Testes dirigidos:** **75 aprovados, 0 falhas**, incluindo payloads
+XML malformados, `DOCTYPE`/`ENTITY`, feed grande, árvore profunda,
+limites e consulta pelo Chat normal sem carregar GGUF, com mocks e
+nenhuma chamada externa real. Ruff aprovado.
+
+
+**E6.6 — fechamento automatizado definitivo (12/10/2026):**
+bateria dirigida: **75 aprovados, 0 falhas**. Regressão JS completa:
+**47/47 aprovados**. Python com filtro `-m "not slow and not integration
+and not real_model"`: **3.336 aprovados, 3 ignorados, 10 excluídos,
+0 falhas**, processo retornou **código 0** em 417,76 s.
+677.829 avisos de dependências/testes permanecem em triagem,
+não são falhas. Ruff e formato aprovados.
+Logs/JUnit, mantidos fora do versionamento:
+`.tmp/enterprise-plan/E66-rss-boundaries-20261012/full.log`,
+`full.xml`, `node.log`. Não foram feitos envios reais, alterações
+de estoque ou consulta a documentos privados. Ainda pendem testes
+de navegação com fontes reais e de desempenho em hardware de produção.

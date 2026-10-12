@@ -16,6 +16,7 @@ from core.operation_control import check_control
 from core.research_evidence_cache import VerifiedNewsCache
 from core.resource_access import current_principal
 from core.web_evidence_quality import acceptable_source_url, assess_web_evidence
+from core.web_rss_safety import MAX_RSS_BYTES, parse_public_news_rss
 
 # In-memory only. No private records and no stale response after the deadline.
 _NEWS_EVIDENCE_CACHE = VerifiedNewsCache(ttl_seconds=120, max_entries=64)
@@ -131,6 +132,10 @@ def fetch_public(url: str, *, timeout: int = 8, max_bytes: int = 2_000_000) -> t
 
     require_public_research()
     check_control()
+    if not isinstance(timeout, (int, float)) or not 1 <= timeout <= 30:
+        raise ValueError("Timeout de pesquisa fora dos limites permitidos.")
+    if not isinstance(max_bytes, int) or not 1 <= max_bytes <= 2_000_000:
+        raise ValueError("Tamanho de leitura web fora dos limites permitidos.")
     url = validate_public_http_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 CelsiusResearch/1.0"})
     with urllib.request.build_opener(_SafeRedirect()).open(request, timeout=timeout) as response:
@@ -147,20 +152,9 @@ def _google_news(topic: str, start: date, end: date) -> list[dict]:
     url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
         {"q": query, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
     )
-    _, payload = fetch_public(url)
-    rows = []
-    for item in ET.fromstring(payload).findall("./channel/item")[:30]:
-        source = item.find("source")
-        rows.append(
-            {
-                "title": item.findtext("title", ""),
-                "url": item.findtext("link", ""),
-                "body": item.findtext("description", ""),
-                "date": item.findtext("pubDate", ""),
-                "source": source.text if source is not None else "Google Notícias",
-            }
-        )
-    return rows
+    _, payload = fetch_public(url, timeout=8, max_bytes=MAX_RSS_BYTES)
+    check_control()
+    return parse_public_news_rss(payload)
 
 
 def _publication_date(value: str) -> datetime | None:
