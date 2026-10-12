@@ -3506,3 +3506,61 @@ de saída 0, 529,16 segundos. Relatórios JUnit e logs em
 Os 643.412 warnings exigem triagem separada. O comportamento de áudio
 real com o novo pedido de saldo individual ainda depende da homologação
 física pelo operador; não se deve considerar homologado sem ela.
+
+
+## Retomada do plano — aceitações reais do Chat normal e recorte E6.1 (12/10/2026)
+
+**Escopo confirmado pelo operador:** todas as homologações H2/H3 recentes ocorreram no
+**chat normal do Celsius Web**, não no modo Work. A navegação entre **duas conversas**
+em uso real foi aceita pelo operador ("funcionou"). Isto demonstra alternância
+da interface e preservação percebida do trabalho, mas não prova dois GGUF
+residentes nem paralelismo de inferência, reversão, ausência de duplicidades
+de efeitos ou p95 da carga. H2: duas baixas por voz, aprovações "autorizar"/
+"confirmar", aceitas. H3: leitura pontual de saldo via voz, aceita.
+
+**Falha humana H1 documentada, não resolvida por solicitação explícita:**
+em chat normal, "acesse documentos e faça um resumo de JOÃO 4:12–33",
+com `Biblia.pdf` indexado (PDF extenso), produziu alegação de que o
+trecho não estava disponível, citações/associações desconexas e resumo
+"baseado no conhecimento geral (não nos documentos)" sem páginas ou
+evidência extraída. **Resultado: REPROVADO** para recuperação fundamentada,
+apesar de o modelo responder. O usuário pediu EXPRESSAMENTE para adiar a
+correção da Bíblia, mas continuar o plano. O PDF e a base real não foram
+alterados. Esse aceite H1 e o gate de E5 documental continuam **abertos**,
+sem declarar E5 encerrada ou E6 apta a produção.
+
+**E6.1, fatia independente autorizada:** aprimorar comunicação de falhas
+em `core/web_research.search_news`, apenas para pesquisa pública, sem PDF
+e sem envio WhatsApp. Antes, quando DuckDuckGo e RSS Google Notícias
+falhavam simultaneamente, devolvia "Nenhuma notícia com data verificável"
+como se a busca houvesse sido concluída. A resposta agora distingue
+falha de conexão/provedores de ausência comprovável de resultados na
+janela pedida, sem expor detalhes técnicos de erro nem inventar fatos.
+Cobertura parcial é rotulada explicitamente quando um provedor falha e
+outro devolve registros verificáveis. Títulos/datas/URLs continuam
+atribuídos às fontes e a indicação de que o artigo completo não foi
+lido permanece. A rota de notícias simples preserva ausência de GGUF
+mesmo na falha, como testado em conversa simulada do canal web.
+
+**Limites deste recorte:** não implementa cache com validade, controle
+offline central de todas as ferramentas web, pesquisa de páginas completas,
+classificação aprofundada de credibilidade, garantia de entrega externa ou
+ativação da E6 como etapa final. Não houve navegação na internet real nos
+testes. E6–E9 continuam parciais/bloqueadas para produção pelo gate do PDF
+e demais homologações.
+
+
+**E6.1 — fechamento automatizado (12/10/2026):** testes focados
+`tests/test_web_research.py`, `tests/test_direct_browser.py` e
+`tests/test_browser_research.py`: **50 aprovados**, sem internet real.
+Suíte JavaScript completa: **47/47 aprovados**. Python completo
+`pytest -q -m "not slow and not integration and not real_model"`:
+**3.254 aprovados, 3 ignorados, 10 excluídos, zero falhas**, processo
+com código 0, 427,95 segundos. Os 646.046 warnings de bibliotecas
+e testes são pendência de triagem, não equivalem a reprovação.
+Ruff e diff-check aprovados. Evidência local isolada em
+`.tmp/enterprise-plan/E61-news-reliability-20261012/full.xml`,
+`full.log` e `node.log`. Teste humano dos provedores reais
+permanece pendente; não foi alterada a preferência offline, nenhuma
+mensagem a terceiros foi enviada e nenhum documento de usuário
+foi lido ou modificado neste pacote.

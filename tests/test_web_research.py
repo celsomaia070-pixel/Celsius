@@ -245,3 +245,112 @@ def test_news_analysis_consults_sources_before_model_and_pairs_tool_messages(tmp
     call = assistant["tool_calls"][0]
     assert messages[source_index]["tool_call_id"] == call["id"]
     assert json.loads(call["function"]["arguments"])["query"] == consulted[0]
+
+
+# E6.1 - providers unavailable is a transport failure, not a legitimate empty search.
+def test_news_both_providers_unavailable_reports_failure_without_inventing_results(monkeypatch):
+    from duckduckgo_search import DDGS
+
+    def unavailable(*args, **kwargs):
+        raise OSError("offline/timeout with private network details")
+
+    monkeypatch.setattr(DDGS, "news", unavailable)
+    monkeypatch.setattr(research, "_google_news", unavailable)
+    result = research.search_news("notícias de IA desta semana", today=date(2026, 10, 12))
+    assert "Não foi possível consultar as fontes de notícias" in result
+    assert "Nenhuma notícia foi verificada" in result
+    assert "Nenhuma notícia com data verificável foi encontrada" not in result
+    assert "[FONTE_WEB]" not in result
+    assert "private network details" not in result
+    assert research.news_digest(result) == result
+
+
+def test_news_empty_successful_result_is_not_a_network_error(monkeypatch):
+    from duckduckgo_search import DDGS
+
+    monkeypatch.setattr(DDGS, "news", lambda *a, **kw: [])
+    monkeypatch.setattr(research, "_google_news", lambda *a: [])
+    result = research.search_news("notícias de IA desta semana", today=date(2026, 10, 12))
+    assert "Nenhuma notícia com data verificável foi encontrada" in result
+    assert "Não foi possível consultar" not in result
+
+
+def test_news_partial_provider_failure_discloses_unverified_coverage(monkeypatch):
+    from duckduckgo_search import DDGS
+
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("secret-diagnostic-string")
+
+    monkeypatch.setattr(DDGS, "news", unavailable)
+    monkeypatch.setattr(
+        research,
+        "_google_news",
+        lambda *args: [
+            {
+                "title": "Pesquisa aplicada avançou",
+                "date": "Mon, 12 Oct 2026 12:00:00 GMT",
+                "url": "https://example.org/evidence",
+                "source": "Fonte Pública",
+                "body": "<b>Informação verificável</b>",
+            }
+        ],
+    )
+    result = research.search_news("notícias de tecnologia desta semana", today=date(2026, 10, 12))
+    assert "Cobertura parcial" in result
+    assert "DuckDuckGo" in result
+    assert "secret-diagnostic-string" not in result
+    assert "[FONTE_WEB] Pesquisa aplicada avançou" in result
+    digest = research.news_digest(result)
+    assert "Cobertura parcial" in digest
+    assert "[Fonte](https://example.org/evidence)" in digest
+
+
+def test_news_empty_primary_and_unavailable_fallback_is_not_assumed_zero_sources(monkeypatch):
+    from duckduckgo_search import DDGS
+
+    monkeypatch.setattr(DDGS, "news", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        research, "_google_news", lambda *args: (_ for _ in ()).throw(OSError("timeout"))
+    )
+    result = research.search_news("notícias de IA desta semana", today=date(2026, 10, 12))
+    assert "Nenhuma notícia com data verificável foi encontrada" in result
+
+
+def test_news_failure_in_simple_web_chat_does_not_load_model_or_fabricate_sources(
+    tmp_path, monkeypatch
+):
+    import time
+
+    from core.chat_service import ChatCoordinator
+    from core.settings import Settings
+    from core.web_api.events import EventHub
+
+    settings = Settings(base_dir=tmp_path, data_dir=tmp_path / "data")
+    monkeypatch.setattr(
+        research,
+        "search_news",
+        lambda _: "Não foi possível consultar as fontes de notícias: falha de conexão.",
+    )
+    coordinator = ChatCoordinator(
+        settings=settings,
+        event_hub=EventHub(),
+        ensure_model_ready=lambda *_: pytest.fail(
+            "O chat não deve carregar modelo em pesquisa simples"
+        ),
+    )
+    try:
+        job = coordinator.submit(
+            message="liste as notícias de IA desta semana", agent_mode="assistente"
+        )
+        expires = time.monotonic() + 10
+        while time.monotonic() < expires:
+            job = coordinator.get_job(job["id"])
+            if job["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert job["status"] == "completed", job
+        assert "Não foi possível consultar" in job["response"]
+        assert "[FONTE_WEB]" not in job["response"]
+        assert job["timings"]["model_state"] == "not_used"
+    finally:
+        coordinator.shutdown()

@@ -172,19 +172,25 @@ def search_news(query: str, *, today: date | None = None) -> str:
     start, end = news_window(query, today)
     topic = search_topic(query)
     rows = []
+    successful_providers = 0
+    failed_providers = []
     try:
         age = ((today or date.today()) - start).days
         period = "w" if age <= 7 else "m" if age <= 30 else "y"
         rows = list(DDGS(timeout=8).news(topic, region="br-pt", timelimit=period, max_results=12))
+        successful_providers += 1
     except Exception:
         check_control()
+        failed_providers.append("DuckDuckGo")
     check_control()
     accepted = _dated_news(rows, start, end)
     if len(accepted) < 3:
         try:
             accepted.extend(_dated_news(_google_news(topic, start, end), start, end))
+            successful_providers += 1
         except (OSError, ValueError, ET.ParseError):
             check_control()
+            failed_providers.append("Google Notícias")
     unique = []
     seen = set()
     sources: dict[str, int] = {}
@@ -218,6 +224,13 @@ def search_news(query: str, *, today: date | None = None) -> str:
         if len(unique) >= 8:
             break
     if not unique:
+        if not successful_providers:
+            return (
+                "Não foi possível consultar as fontes de notícias: os provedores "
+                "estão indisponíveis ou houve falha de conexão. "
+                "Nenhuma notícia foi verificada; tente novamente quando houver acesso. "
+                "Não substitua por informações supostas ou pelo conhecimento do modelo."
+            )
         return (
             f"Nenhuma notícia com data verificável foi encontrada entre {start:%d/%m/%Y} "
             f"e {end - timedelta(days=1):%d/%m/%Y}. Não substitua por notícias fora desse período."
@@ -226,6 +239,12 @@ def search_news(query: str, *, today: date | None = None) -> str:
         f"Recorte verificado: {start:%d/%m/%Y} a {end - timedelta(days=1):%d/%m/%Y}.",
         "Evidência: títulos, datas e resumos do serviço de notícias; artigos completos não foram lidos.",
     ]
+    if failed_providers:
+        lines.append(
+            "Cobertura parcial: "
+            + ", ".join(failed_providers)
+            + " indisponível(is); não foi possível conferir esse(s) provedor(es)."
+        )
     for row in unique:
         lines.append(
             f"[FONTE_WEB] {row['title']}\nPublicada em: {row['published'].isoformat()}\n"
