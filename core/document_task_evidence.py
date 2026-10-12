@@ -16,7 +16,7 @@ from core.message_intent import normalize_text
 _MAX_SOURCE_BYTES = 64 * 1024 * 1024
 _MAX_SOURCE_PAGES = 150
 _MAX_OUTPUT_BYTES = 16 * 1024 * 1024
-_QUESTION = re.compile(r"(?im)^\s*(?:quest[aã]o|pergunta)\s*0*([1-9][0-9]?)\s*[:.)\-]\s*\S")
+_QUESTION = re.compile(r"(?im)^\s*(?:(?:quest[aã]o|pergunta)\s+)?0*([1-9][0-9]?)\s*[:.)\-]\s*\S")
 _STOP = frozenset(
     [
         "como",
@@ -83,7 +83,7 @@ def requests_pdf_exam(task: dict) -> bool:
     )
 
 
-def _read_output(path: Path) -> str:
+def read_document_output(path: Path) -> str:
     if path.suffix.lower() == ".docx":
         from docx import Document
 
@@ -230,7 +230,7 @@ def validate_pdf_exam(task: dict, verification: dict, *, settings=None) -> dict:
             or artifact.get("sha256") != hashlib.sha256(output.read_bytes()).hexdigest()
         ):
             raise ValueError("Arquivo final invalido, muito grande ou alterado.")
-        content = _read_output(output)
+        content = read_document_output(output)
         if artifact.get("sha256") != hashlib.sha256(output.read_bytes()).hexdigest():
             raise ValueError("Arquivo final alterado durante a verificacao.")
     except Exception as exc:
@@ -259,3 +259,50 @@ def validate_pdf_exam(task: dict, verification: dict, *, settings=None) -> dict:
         )
     report["passed"] = not problems
     return report
+
+
+def verified_document_preview(task: dict, verification: dict, *, max_chars: int = 16_000) -> str:
+    """Return a bounded preview only from the same verified bytes as the download.
+
+    Tool prose and model claims are not used to construct the preview.
+    """
+    indexed = {
+        str(item.get("path")): item
+        for item in verification.get("artifacts", [])
+        if isinstance(item, dict) and item.get("sha256") and item.get("size_bytes")
+    }
+    for step in reversed(task.get("steps", [])):
+        if step.get("tool") != "gerar_documento_local" or step.get("status") != "succeeded":
+            continue
+        try:
+            result, _ = json.JSONDecoder().raw_decode(str(step.get("result") or "").lstrip())
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(result, dict) or result.get("written") is not True:
+            continue
+        path = result.get("output")
+        if not isinstance(path, str) or path not in indexed:
+            continue
+        source = Path(path)
+        entry = indexed[path]
+        try:
+            if (
+                source.suffix.lower() not in {".pdf", ".docx"}
+                or source.stat().st_size > _MAX_OUTPUT_BYTES
+                or hashlib.sha256(source.read_bytes()).hexdigest() != entry["sha256"]
+            ):
+                continue
+            extracted = read_document_output(source).strip()
+            if hashlib.sha256(source.read_bytes()).hexdigest() != entry["sha256"]:
+                continue
+        except Exception:
+            continue
+        if not extracted:
+            return ""
+        if len(extracted) > max_chars:
+            extracted = (
+                extracted[:max_chars].rstrip()
+                + "\n\n[Prévia limitada. Consulte o arquivo integral.]"
+            )
+        return "\n\n### Conteúdo do documento gerado\n\n" + extracted
+    return ""

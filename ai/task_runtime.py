@@ -600,8 +600,11 @@ class TaskSession:
             self.task["result"] = ""
             self.save()
             return False
+        from core.document_task_evidence import verified_document_preview
+
+        preview = verified_document_preview(self.task, self.task["verification"])
         self.task["status"] = "completed"
-        self.task["result"] = response
+        self.task["result"] = response + preview
         self.task["error"] = ""
         self.save()
         return True
@@ -893,7 +896,7 @@ def handle_task_command(
                         approval_outcome(approval[2], False)
                     detail = task.get("error") or response or "A tarefa nao foi concluida."
                     return _com_relatorio(task, detail)
-                return f"{response}\n\nTarefa {task['id']} concluida."
+                return f"{task['result'] or response}\n\nTarefa {task['id']} concluida."
             except TaskPausedError as exc:
                 if approval:
                     approval_outcome(approval[2], False)

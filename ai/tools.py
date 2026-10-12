@@ -122,11 +122,31 @@ def _validate_path(path: str) -> Path:
     return resolved
 
 
+def _long_pdf_lookup_hint(path: Path) -> str | None:
+    """Do not consume a task's entire context with arbitrary giant-PDF samples."""
+    if path.suffix.lower() != ".pdf":
+        return None
+    from pypdf import PdfReader
+
+    pages = len(PdfReader(str(path)).pages)
+    if pages <= 500:
+        return None
+    return (
+        f"PDF autorizado com {pages} paginas. Leitura integral NAO executada. "
+        "Para consultar um assunto especifico, use ler_arquivo com termo_busca "
+        "e o caminho deste PDF; o resultado trara paginas reais e next_page "
+        "para continuar a busca se o tempo esgotar. "
+        "Uma busca parcial ou vazia nao autoriza inventar fatos nem declarar "
+        "que todo o documento foi consultado."
+    )
+
+
 def _tool_processar_arquivo(caminho: str) -> str:
     from processors import processar_arquivo
 
     path = _validate_path(caminho)
-    return processar_arquivo(str(path), base_dir=path.parent)
+    hint = _long_pdf_lookup_hint(path)
+    return hint if hint is not None else processar_arquivo(str(path), base_dir=path.parent)
 
 
 def _tool_inspecionar_formulario_documento(caminho: str) -> str:
@@ -478,13 +498,23 @@ def _ler_janela_texto(caminho: Path, inicio: int, linhas: int) -> str:
     return cabecalho + "\n" + corpo
 
 
-def _tool_ler_arquivo(caminho: str, inicio: int = 1, linhas: int = 200) -> str:
+def _tool_ler_arquivo(
+    caminho: str, inicio: int = 1, linhas: int = 200, termo_busca: str = ""
+) -> str:
     path = _validate_path(caminho)
     extensao = path.suffix.lower()
+    if extensao == ".pdf" and termo_busca.strip():
+        from core.pdf_focus import search_pdf_topic
+
+        result = search_pdf_topic(path, termo_busca, start_page=int(inicio))
+        return json.dumps(result, ensure_ascii=False)
     if extensao in _FORMATOS_TEXTO:
         inicio = max(1, int(inicio))
         linhas = max(1, min(int(linhas), _MAX_LINHAS_LEITURA))
         return _ler_janela_texto(path, inicio, linhas)
+    hint = _long_pdf_lookup_hint(path)
+    if hint is not None:
+        return hint
     from processors import processar_arquivo
 
     return processar_arquivo(str(path), base_dir=path.parent)
@@ -1693,7 +1723,7 @@ REGISTRO_FERRAMENTAS = [
     ),
     Ferramenta(
         nome="ler_arquivo",
-        descricao="Le o conteudo de um arquivo de texto (txt, md, py, json, csv, xml, html, yaml, log) ou documento. Use quando precisar ler o conteudo de um arquivo especifico. Para arquivos grandes, use 'inicio' e 'linhas' para ler em partes.",
+        descricao="Le arquivo de texto ou documento. Para PDF longo e pedido de um assunto especifico (ex.: Sermão do Monte), prefira 'termo_busca' para obter páginas reais e trechos curtos. Se complete_scan=false, a ausência de resultados não prova ausência no documento: continue a partir de next_page com 'inicio' se necessário. Para texto grande, use 'inicio' e 'linhas'.",
         schema={
             "type": "object",
             "properties": {
@@ -1707,7 +1737,11 @@ REGISTRO_FERRAMENTAS = [
                 },
                 "linhas": {
                     "type": "integer",
-                    "description": "Quantidade de linhas a ler. Padrao: 200.",
+                    "description": "Quantidade de linhas para arquivos de texto. Padrao: 200.",
+                },
+                "termo_busca": {
+                    "type": "string",
+                    "description": "Opcional para PDF extenso: buscar literalmente uma secao/termo em paginas fisicas; inicio passa a ser numero de pagina. A busca pode ser parcial e informa next_page.",
                 },
             },
             "required": ["caminho"],

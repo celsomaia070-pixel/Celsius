@@ -3296,3 +3296,71 @@ Os **626.520 avisos** do pytest precisam de triagem futura de
 dependências/ruído; não devem ser apresentados como falhas.
 Nenhum modelo GGUF real ou documento privado foi carregado. A
 qualidade semântica de cada questão não recebeu aceite físico.
+
+## H1 — correções após homologação humana (12/10/2026)
+
+**Origem das evidências:** inspeção somente leitura das conversas e tarefas do
+próprio Celsius salvas em `data/conversations` e `data/agent_tasks.db`,
+a pedido do operador. Os registros originais, anexos, bancos de clientes,
+modelos e preferências não foram modificados. A verificação humana anterior
+marcou prova e memórias aprovadas, continuidade parcial, consulta ao PDF com
+falha e responsividade/estoque parciais.
+
+**Falha real da prova:** tarefa `ef3cbfd9c66f`, fonte de matemática discreta
+com 139 páginas, criou de fato um PDF com dez questões enumeradas como
+`1.` a `10.`. A validação E5.5 aceitava apenas o prefixo `Questão` ou
+`Pergunta` e registrou `failed` mesmo após a criação. O regex agora reconhece
+ambas as numerações; a própria tarefa histórica, examinada sem alterar seu
+estado, retorna `passed=True`, `question_count=10`. **O checkpoint antigo
+continua marcado como falho:** não se reescreve histórico operacional para
+simular êxito retroativo. O novo fluxo é para execuções seguintes.
+
+**Resultado no chat:** após conclusão validada, o texto da cópia efetivamente
+produzida em PDF ou DOCX é extraído, comparado por SHA-256 com o inventário e
+acrescentado à resposta final em seção de prévia, com limite de 16 mil
+caracteres e truncamento declarado. Não regenera perguntas com a LLM e não
+exibe caminhos/arquivo inexistentes como prova. Entradas não validadas não
+geram prévia.
+
+**PDF extenso:** tarefa histórica `e0e750a2d8c5` com PDF da Bíblia de
+3.364 páginas falhou por contexto insuficiente, não por evidência de vazamento
+de permissão. Para PDFs acima de 500 páginas, as ferramentas de leitura
+devolvem um aviso curto em vez de amostra arbitrária de muitas páginas; o
+agente pode solicitar `ler_arquivo(termo_busca="...", inicio=N)`.
+A busca local limitada retorna página física, trecho, hash, status de
+cobertura, `next_page` para continuar e indicação explícita de busca parcial.
+A pesquisa real por expressão literal examinou inicialmente 440 páginas
+no orçamento de 10 s e retornou `partial_no_match`; isto **não** comprova
+que o capítulo esteja ausente ou que o relato tenha sido completado.
+O sucesso semântico sobre esse PDF e OCR continuam pendentes de teste físico.
+
+**Duas conversas:** o backend existente enfileira pedidos de conversas
+distintas, mas o app.js bloqueava nova conversa ao manter `state.busy`.
+Agora a interface web estaciona somente a observação do trabalho anterior,
+continua monitorando seu ID sem repetir a ferramenta, libera a nova conversa
+e retoma o acompanhamento ao voltar. Não executa dois modelos GGUF em
+paralelo. Resultados atrasados de jobs não ativos são ignorados, monitoramentos
+locais são limpos no logout e um pedido ainda não aceito no servidor não é
+abandonado. A exclusão de conversa com job ativo continua bloqueada.
+
+**Entrada/saída por voz:** a transcrição local existente envia o comando de
+estoque pelo fluxo normal do chat. No modo Work, um pedido de confirmação
+de movimento pendente pode ser aceito ou recusado por fala explícita
+(`Autorizo a saída do estoque`, `Recuso a entrada do estoque`), se houver
+**exatamente uma** aprovação identificada na conversa com código e etapa
+`entrada_estoque`/`saida_estoque` correspondente. O comando segue para
+o mecanismo prévio de autorização no backend: prazo, escopo, código,
+assinatura da ação e privilégios permanecem obrigatórios. Fala genérica
+`confirmo` não libera efeitos. **Não existe reconhecimento biométrico da voz**:
+a confirmação depende da sessão autenticada e do uso manual do microfone;
+não equivale a autenticação da identidade do locutor nem dispensa autenticação
+forte quando exigida.
+
+**Aceite:** testes unitários/regressivos sintéticos, não substituem homologação
+humana de dois navegadores, modelo GGUF real, recuperação do Sermão do Monte,
+operações reais de entrada/saída por voz com microfone em sessão autenticada,
+provas longas e execução simultânea com condições reais de memória/CPU.
+Não iniciar E6–E9 antes do diagnóstico e dos aceites ainda abertos. Nenhum
+PDF, dado privado ou tarefa histórica foi regravado.
+
+**H1 — fechamento automatizado (12/10/2026):** Python completo (excluindo slow/integration/real_model): 3.190 aprovados, 3 ignorados, 10 excluídos, zero falhas, cobertura 76,93% (25.060/32.574 linhas), 398,58 s, código 0. Node: 47/47, zero falhas. Ruff e sintaxe JS aprovados. Evidências: `.tmp/enterprise-plan/H1-human-followup-20261012/`. Os 629.891 avisos do pytest necessitam triagem separada. E6–E9 não liberadas: falta homologação com GGUF real, microfone e múltiplas conversas no navegador.

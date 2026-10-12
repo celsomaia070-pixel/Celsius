@@ -248,3 +248,46 @@ def test_output_changed_after_artifact_inventory_is_rejected(case):
     report = validate_pdf_exam(task, verified, settings=settings)
     assert not report["passed"]
     assert "alterado" in report["problems"][0]
+
+
+def test_numbered_questions_without_label_are_accepted(case):
+    _, store, task, _, output = case
+    doc = Document()
+    for number in range(1, 11):
+        doc.add_paragraph(f"{number}. Explique a tabela verdade da conjuncao proposicional.")
+    doc.save(output)
+    report = validation(case)
+    assert report["passed"], report
+    assert TaskSession(store, task, settings=case[0]).finish("Arquivo gerado") is True
+    saved = store.get(task["id"], task["scope"])
+    assert "### Conteúdo do documento gerado" in saved["result"]
+    assert "10. Explique" in saved["result"]
+
+
+def test_numbered_questions_duplicate_is_rejected(case):
+    _, _, task, _, output = case
+    doc = Document()
+    for number in range(1, 11):
+        doc.add_paragraph(
+            f"{1 if number == 10 else number}. Explique a tabela verdade da conjuncao proposicional."
+        )
+    doc.save(output)
+    assert not validation(case)["passed"]
+
+
+def test_preview_refuses_unverified_tool_paths(case, tmp_path):
+    from core.document_task_evidence import verified_document_preview
+
+    settings, _, task, _, output = case
+    verification = verify_task(task, settings.data_dir)
+    assert "Questão 10" in verified_document_preview(task, verification)
+    task["steps"][1]["result"] = json.dumps(
+        {
+            "written": True,
+            "output": str(tmp_path / "fake.docx"),
+        }
+    )
+    assert verified_document_preview(task, verification) == ""
+    task["steps"][1]["result"] = json.dumps({"written": True, "output": str(output)})
+    output.write_bytes(output.read_bytes() + b"\nchanged")
+    assert verified_document_preview(task, verification) == ""

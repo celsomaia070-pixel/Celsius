@@ -3,6 +3,8 @@
 const state = {
   conversationId: "",
   activeJobId: "",
+  backgroundJobs: new Map(),
+  chatNavigationSequence: 0,
   streamingText: "",
   busy: false,
   sendPending: false,
@@ -3719,11 +3721,13 @@ function friendlyTaskState(status) {
 async function loadLatestWorkTask(attempt = 0) {
   if (!state.workMode || !state.conversationId) return;
   try {
-    const scope = encodeURIComponent(state.conversationId);
+    const conversationId = state.conversationId;
+    const scope = encodeURIComponent(conversationId);
     const [taskList, runList] = await Promise.all([
       api(`/agents/tasks?scope=${scope}&limit=5`),
       api(`/agents/runs?scope=${scope}&limit=5`).catch(() => ({ items: [] })),
     ]);
+    if (conversationId !== state.conversationId) return;
     const item = (taskList.items || [])[0];
     const run = (runList.items || [])[0];
     if (run && (!item || Number(run.updated || 0) >= Number(item.updated || 0))) {
@@ -3735,11 +3739,13 @@ async function loadLatestWorkTask(attempt = 0) {
       return;
     }
     const detail = await api(`/agents/tasks/${encodeURIComponent(item.id)}?scope=${scope}`);
+    if (conversationId !== state.conversationId) return;
     let verification = null;
     if (["completed", "failed", "cancelled"].includes(detail.task?.status)) {
       const evidence = await api(`/agents/tasks/${encodeURIComponent(item.id)}/artifacts?scope=${scope}`);
       verification = evidence;
     }
+    if (conversationId !== state.conversationId) return;
     renderWorkTask(detail.task || item, verification);
   } catch (_error) {
     // A chat can finish before its durable task checkpoint is visible; the retry handles that race quietly.
@@ -4472,6 +4478,9 @@ function renderWorkApproval(container, text) {
   const code = match[1].toUpperCase();
   const card = document.createElement("section");
   card.className = "work-approval";
+  card.dataset.code = code;
+  card.dataset.inventory = /estoque|produt[oa]/i.test(text) ? "true" : "false";
+  card.dataset.direction = /sa[ií]da|baixa/i.test(text) ? "saida" : /entrada/i.test(text) ? "entrada" : "";
   card.setAttribute("aria-label", "Confirmacao necessaria");
   const icon = document.createElement("span");
   icon.className = "work-approval-icon";
@@ -4485,15 +4494,16 @@ function renderWorkApproval(container, text) {
   reject.type = "button";
   reject.className = "work-secondary-button";
   reject.textContent = "Recusar";
-  reject.addEventListener("click", () => submitWorkCommand(`CANCELAR ${code}`));
+  reject.addEventListener("click", () => { card.dataset.resolved = "true"; submitWorkCommand(`CANCELAR ${code}`); });
   const approve = document.createElement("button");
   approve.type = "button";
   approve.className = "work-primary-button";
   approve.textContent = "Autorizar e continuar";
-  approve.addEventListener("click", () => submitWorkCommand(`AUTORIZAR ${code}`));
+  approve.addEventListener("click", () => { card.dataset.resolved = "true"; submitWorkCommand(`AUTORIZAR ${code}`); });
   actions.append(reject, approve);
   card.append(icon, copy, actions);
   container.append(card);
+  void loadLatestWorkTask();
 }
 
 function setStreamStatus(text) {
@@ -4554,11 +4564,75 @@ function finishStream(text, status = "completed", attachments = []) {
   loadConversations();
 }
 
-function resetConversation() {
-  if (state.busy) {
-    showToast("Conclua ou interrompa a resposta atual.");
-    return;
+function parkActiveChat() {
+  if (!state.busy) return true;
+  if (state.sendPending || !state.activeJobId || !state.conversationId) {
+    showToast("Aguarde o servidor receber esta mensagem antes de mudar de conversa.");
+    return false;
   }
+  const conversationId = state.conversationId;
+  const jobId = state.activeJobId;
+  const ownerId = state.currentUser?.id;
+  window.clearInterval(state.pollTimer);
+  state.pollTimer = null;
+  const previous = state.backgroundJobs.get(conversationId);
+  if (previous) window.clearInterval(previous.timer);
+  const background = { id: jobId, ownerId, timer: null };
+  state.backgroundJobs.set(conversationId, background);
+  background.timer = window.setInterval(async () => {
+    if (state.backgroundJobs.get(conversationId) !== background ||
+        state.currentUser?.id !== ownerId) return;
+    try {
+      const data = await api(`/chat/jobs/${jobId}`);
+      if (state.backgroundJobs.get(conversationId) !== background ||
+          state.currentUser?.id !== ownerId) return;
+      if (["completed", "failed", "cancelled"].includes(data.job?.status)) {
+        window.clearInterval(background.timer);
+        state.backgroundJobs.delete(conversationId);
+        loadConversations();
+      }
+    } catch (_error) {
+      // Preserve server-side work across temporary disconnects.
+    }
+  }, 2500);
+  state.busy = false;
+  state.sendPending = false;
+  state.activeJobId = "";
+  state.streamMessage = null;
+  state.streamingText = "";
+  stopSpeech();
+  updateSendState();
+  return true;
+}
+
+function clearBackgroundChats() {
+  for (const job of state.backgroundJobs.values()) window.clearInterval(job.timer);
+  state.backgroundJobs.clear();
+  window.clearInterval(state.pollTimer);
+  state.pollTimer = null;
+  state.busy = false;
+  state.sendPending = false;
+  state.activeJobId = "";
+  state.streamMessage = null;
+  state.streamingText = "";
+}
+
+function resumeBackgroundChat(conversationId) {
+  const background = state.backgroundJobs.get(conversationId);
+  if (!background) return;
+  window.clearInterval(background.timer);
+  state.backgroundJobs.delete(conversationId);
+  state.busy = true;
+  state.activeJobId = background.id;
+  state.streamMessage = createMessage("assistant");
+  setStreamStatus("Tarefa em andamento — acompanhando resultado");
+  startPolling(background.id);
+  updateSendState();
+}
+
+function resetConversation() {
+  if (!parkActiveChat()) return;
+  state.chatNavigationSequence += 1;
   stopSpeech();
   state.conversationId = "";
   state.streamingText = "";
@@ -4617,7 +4691,7 @@ function renderConversationList(items) {
 }
 
 async function deleteConversation(conversation) {
-  if (state.busy && state.conversationId === conversation.id) {
+  if ((state.busy && state.conversationId === conversation.id) || state.backgroundJobs.has(conversation.id)) {
     showToast("Interrompa a resposta atual antes de excluir esta conversa.", "error");
     return;
   }
@@ -4644,16 +4718,17 @@ async function loadConversations() {
 }
 
 async function loadConversation(conversationId) {
-  if (state.busy) {
-    showToast("Conclua ou interrompa a resposta atual.");
-    return;
-  }
+  if (!parkActiveChat()) return;
+  const sequence = ++state.chatNavigationSequence;
   try {
     const data = await api(`/chat/conversations/${encodeURIComponent(conversationId)}`);
+    if (sequence !== state.chatNavigationSequence) return;
     const conversation = data.conversation;
     state.conversationId = conversation.id;
     state.streamMessage = null;
     state.streamingText = "";
+    state.workTask = null;
+    state.workTaskId = "";
     elements.messages.replaceChildren();
     for (const message of conversation.messages || []) {
       createMessage(
@@ -4676,6 +4751,7 @@ async function loadConversation(conversationId) {
     });
     scrollToLatest(true);
     showView("chat");
+    resumeBackgroundChat(conversation.id);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -4735,8 +4811,10 @@ async function uploadFiles(files) {
 function startPolling(jobId) {
   window.clearInterval(state.pollTimer);
   state.pollTimer = window.setInterval(async () => {
+    if (state.activeJobId !== jobId) return;
     try {
       const data = await api(`/chat/jobs/${jobId}`);
+      if (state.activeJobId !== jobId) return;
       const job = data.job;
       if (job.status === "completed") finishStream(job.response, "completed", job.attachments);
       if (job.status === "failed") {
@@ -4845,6 +4923,31 @@ function cleanupVoiceInputCapture() {
   elements.voiceInputButton.title = "Fazer pergunta por audio";
 }
 
+function spokenInventoryDecision(transcript) {
+  const phrase = String(transcript || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[.!?]/g, "").trim().replace(/\s+/g, " ");
+  const matched = phrase.match(/^(autorizo|confirmo|recuso|cancelo) (?:a |o )?(entrada|saida|baixa) (?:do |de )?estoque$/);
+  if (!matched) return null;
+  const direction = matched[2] === "baixa" ? "saida" : matched[2];
+  const pending = Array.from(elements.messages.querySelectorAll(".work-approval"))
+    .filter((card) => card.dataset.resolved !== "true" && card.dataset.inventory === "true");
+  const code = pending.length === 1 ? pending[0].dataset.code : "";
+  const matchingStep = (state.workTask?.steps || []).find((step) =>
+    step.approval_code === code &&
+    step.tool === (direction === "saida" ? "saida_estoque" : "entrada_estoque") &&
+    ["awaiting_approval", "waiting_confirmation"].includes(step.status));
+  if (state.busy || !state.workMode || pending.length !== 1 ||
+      pending[0].dataset.direction !== direction ||
+      !/^[A-Z0-9]{6,12}$/.test(code || "") || !matchingStep) {
+    showToast("Nao ha confirmacao pendente para essa movimentacao.", "error");
+    return false;
+  }
+  pending[0].dataset.resolved = "true";
+  return (matched[1] === "recuso" || matched[1] === "cancelo" ? "CANCELAR " : "AUTORIZAR ") +
+    pending[0].dataset.code;
+}
+
 async function stopVoiceInput({ send = true } = {}) {
   if (!state.voiceInputRecording || state.voiceInputBusy) return;
   state.voiceInputBusy = true;
@@ -4869,7 +4972,14 @@ async function stopVoiceInput({ send = true } = {}) {
         mime_type: "audio/wav",
       },
     });
-    elements.input.value = data.transcript || "";
+    const decision = spokenInventoryDecision(data.transcript);
+    if (decision === false) {
+      state.voiceInputBusy = false;
+      setVoiceInputStatus("Confira a operacao de estoque pendente na tela.");
+      updateSendState();
+      return;
+    }
+    elements.input.value = decision || data.transcript || "";
     autoResizeInput();
     setVoiceInputStatus(`Entendido: ${data.transcript}`);
     state.voiceInputBusy = false;
@@ -5082,7 +5192,7 @@ function handleChatEvent(event) {
   if (jobId && !state.activeJobId && state.sendPending) {
     state.activeJobId = jobId;
   }
-  if (jobId && state.activeJobId && jobId !== state.activeJobId) return;
+  if (jobId && jobId !== state.activeJobId) return;
 
   if (event.type === "chat.started") setStreamStatus(state.workMode ? "Planejando a tarefa" : "Pensando");
   if (event.type === "chat.status") setStreamStatus(payload.text || "Pensando");
@@ -6025,6 +6135,8 @@ async function saveProfilePassword(event) {
    ============================================ */
 
 function showLoginScreen() {
+  if (typeof clearBackgroundChats === "function") clearBackgroundChats();
+  state.chatNavigationSequence = Number(state.chatNavigationSequence || 0) + 1;
   state.relationshipAccessSuspended = true;
   resetRelationshipView();
   resetAgendaView({ clearReminders: true });
