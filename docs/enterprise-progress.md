@@ -3079,3 +3079,55 @@ e Node JS **33/33** passaram; `ruff check`,
 Fontes, rascunhos e configuração só serão considerados
 preservados após consolidação independente de SHA-256.
 Não marcar E5 global, E1/E2/E4 físico ou E6-E9 como concluídos.
+
+## E5.2 — rastreabilidade de valores XLSX (11/10/2026, aceite automatizado concluído)
+
+Base prévia: `0c8694da46a58b36c7425d2923ac21f116b6df69`,
+sem mudanças tracked após E5.1. Preflight do
+`.tmp/enterprise-plan/E52-spreadsheet-evidence-20261011`
+conferiu 378 fontes, 37 rascunhos locais e configurações;
+snapshots protegidos de arquivo-fonte e documentos selecionados.
+Nenhum banco, .env, modelo ou arquivo real XLSX foi alterado.
+
+O extrator XLSX passou a informar localização
+`sheet:<nome>/cell:<A1>` nos pares de valores,
+tanto nas tabelas verticais de duas colunas quanto
+nas tabelas largas cabeçalho+linhas de dados. Fórmulas
+não são executadas; modo `data_only=True`. Coleta
+streaming reduz uso de RAM; rejeita abas acima de
+50.000 linhas/256 colunas com solicitação de recorte.
+Mais de uma pessoa/aba com valor contraditório provoca
+conflito bloqueante. Arquivos sem linhas de dados não
+viram fatos inventados.
+
+Os testes descobriram que a comparação binária de
+`1.0 - 0.9 < .10` no mapeamento marcava `Idade/Cidade`
+como empate. Corrigido no `core.document_mapping`
+com arredondamento do delta para 3 decimais, com
+regressão específica e preservação dos candidatos
+descartados no relatório (não mascarar ambiguidades).
+
+**Primeiro aceite direcionado:** **51 aprovados**,
+zero falhas, em `test_spreadsheet_evidence_provenance.py`
+e regressões documentais anteriores; Ruff limpo.
+Testes de evidência/contrato: XLSX com duas colunas,
+XLSX com três colunas e registro único, conflitos
+de duas pessoas, abas contraditórias, apenas cabeçalho,
+fórmula sem cache, limite de colunas, diferença
+exata de 0,10 nos scores. Nenhum modelo real ou
+cliente humano foi incluído. **Pendente:** suíte ampla,
+SHA-256, JUnit, cobertura e commit/push seletivo.
+
+**E5.2 — validação geral final no código congelado:**
+`full-suite-final.xml`, `full-suite-final.log`,
+`coverage-final.json` comprovam **3.148 passed,
+3 skipped, 10 deselected, zero failures/errors,
+76,80% coverage, 429,08 s**, processo retornou
+zero; 613.666 avisos de dependências para triagem.
+Focused **51/51** e Node **33/33** aprovados.
+Ruff/format/diff-check limpos. A funcionalidade
+é apenas extração local e evidência de XLSX,
+não avaliação real de múltiplos usuários/LLM,
+nem autorização nova para documentos.
+Consolidação SHA-256 final, commit e push
+ainda dependem do checkpoint.

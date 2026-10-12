@@ -254,36 +254,76 @@ def _from_pdf(
     return store, origins, evidence
 
 
-def _from_xlsx(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
+def _from_xlsx(
+    path: Path,
+) -> tuple[dict[str, str], dict[str, list[str]], list[dict[str, str]]]:
+    """Evidência por célula, com registros repetidos reportados como conflito."""
     from openpyxl import load_workbook
+    from openpyxl.utils import get_column_letter
 
     store: dict[str, str] = {}
     origins: dict[str, list[str]] = {}
+    evidence: list[dict[str, str]] = []
     workbook = load_workbook(str(path), data_only=True, read_only=True)
+
+    def add(label: str, value: str, location: str) -> None:
+        key = _normalized(label)
+        before = len(origins.get(key, []))
+        _add(store, origins, label, value)
+        if len(origins.get(key, [])) > before:
+            evidence.append(
+                {
+                    "key": key,
+                    "label": _clean(label),
+                    "value": _clean(value),
+                    "source": str(path),
+                    "location": location,
+                }
+            )
+
     try:
         for sheet in workbook.worksheets:
-            rows = [list(row) for row in sheet.iter_rows(values_only=True)]
-            for index, row in enumerate(rows):
+            if sheet.max_column > 256 or sheet.max_row > 50_000:
+                raise ValueError(
+                    "Planilha grande demais para extracao rotulada; selecione um recorte menor."
+                )
+            headers: list[str] | None = None
+            two_columns = sheet.max_column == 2
+            for row_number, row in enumerate(sheet.iter_rows(values_only=True), 1):
                 cells = [_clean(cell) for cell in row]
-                # A two-column sheet is a plain label/value table.
-                if len(cells) == 2 and cells[0] and cells[1]:
-                    _add(store, origins, cells[0], cells[1])
+                if not any(cells):
                     continue
-                # Otherwise treat a header row plus the row beneath it as a record.
-                for column, header in enumerate(cells):
-                    if not header or column >= len(row):
+                if two_columns:
+                    if len(cells) < 2 or not cells[0] or not cells[1]:
                         continue
-                    value = row[column]
-                    if value is None or column >= len(cells):
+                    if (
+                        row_number == 1
+                        and _normalized(cells[0]) in {"campo", "chave", "field", "rotulo"}
+                        and _normalized(cells[1]) in {"valor", "value", "resposta"}
+                    ):
                         continue
-                    following = cells[column + 1] if column + 1 < len(cells) else ""
-                    if following:
-                        continue
-                    _add(store, origins, header, _clean(value))
-                del index
+                    add(
+                        cells[0],
+                        cells[1],
+                        f"sheet:{sheet.title}/cell:B{row_number}",
+                    )
+                    continue
+                # Planilhas largas usam cabecalho + linhas de registros.
+                # Mais de uma pessoa com valores divergentes bloqueia a
+                # selecao automatica por meio de _add/origins.
+                if headers is None:
+                    headers = cells
+                    continue
+                for column, (label, value) in enumerate(zip(headers, cells, strict=False), 1):
+                    if label and value:
+                        add(
+                            label,
+                            value,
+                            f"sheet:{sheet.title}/cell:{get_column_letter(column)}{row_number}",
+                        )
     finally:
         workbook.close()
-    return store, origins
+    return store, origins, evidence
 
 
 def _from_text(
@@ -334,7 +374,7 @@ def extract_source_values(path: str | Path) -> dict[str, Any]:
     elif suffix == ".pdf":
         store, origins, evidence = _from_pdf(source)
     elif suffix == ".xlsx":
-        store, origins = _from_xlsx(source)
+        store, origins, evidence = _from_xlsx(source)
     elif suffix in {".txt", ".md", ".csv", ".json"}:
         store, origins, evidence = _from_text(source)
     else:

@@ -1872,3 +1872,45 @@ Evidências em
 `.tmp/enterprise-plan/E51-document-provenance-20261011`.
 Próximo pacote E5.2: referências de células em XLSX e
 validação de seleção/referência de documentos na conversa.
+
+### E5.2 — localização por célula de planilhas e desambiguação (11/10/2026, aceite automatizado concluído)
+
+`core.document_intake._from_xlsx` agora opera em streaming
+somente leitura, com limite de 50.000 linhas e 256 colunas por aba,
+extração segura de pares de duas colunas e tabelas com cabeçalho,
+registrando aba/célula física por fato em `evidence[]` e
+propagando o SHA-256 do XLSX. Dados divergentes de registros
+múltiplos e abas diferentes são `conflicts`; não combina
+pessoas nem seleciona arbitrariamente a primeira linha.
+Planilha com apenas cabeçalho e fórmula sem valor em cache
+não produz fato inventado. O arquivo XLSX nunca é alterado.
+O serviço existente `core.document_mapping` teve fix
+de comparação de score 1,00 versus 0,90: arredondamento
+do delta para 3 casas evita falso empate `Idade`/`Cidade`.
+Os candidatos rejeitados permanecem no relatório de revisão.
+
+**Limites:** múltiplas pessoas ainda exigem seleção explícita
+da linha; planilhas enormes precisam de recorte, macros e
+fórmulas nunca são executadas. E5 estado conversacional,
+memória corrigível, validação real de dez perguntas e
+prova documental generativa ainda pendentes, assim como
+aceite humano E1–E4, E6–E9. Testes usam planilhas
+fictícias, nenhuma fonte de cliente. Contrato:
+`docs/E5-document-evidence-contract.md`.
+Bateria inicial **51 testes dirigidos aprovados**, zero falhas.
+Suíte completa e publicação seletiva pendentes.
+
+**Aceite automatizado E5.2 (11/10/2026):**
+Python 3.14.4, suíte completa `-m 'not slow and not integration and not real_model'`
+no código congelado: **3.148 testes aprovados,
+3 pulados, 10 excluídos, zero falhas,
+76,80% de cobertura, 429,08 s**,
+613.666 avisos a triar; processo código zero.
+Regressões focadas **51/51**, JavaScript **33/33**,
+Ruff, formatação e diff-check aprovados.
+Todas as planilhas de teste eram sintéticas, nenhum
+arquivo real foi alterado. Aceite de conteúdo do modelo,
+estado de conversa E5.3+, aceites físicos E1/E2/E4
+e E6–E9 permanecem explicitamente pendentes.
+Evidências privadas:
+`.tmp/enterprise-plan/E52-spreadsheet-evidence-20261011`.

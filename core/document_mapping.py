@@ -133,7 +133,11 @@ def match_values_to_fields(
 
     # Competing values with near-equal scores are a conflict, never an arbitrary winner.
     ambiguous = {
-        item["field"] for item in losers if chosen[item["field"]]["score"] - item["score"] < 0.10
+        item["field"]
+        for item in losers
+        # Scores are rounded to 3 decimals; compare the rounded difference
+        # so a true 1.00 vs 0.90 is not misclassified by binary float drift.
+        if round(chosen[item["field"]]["score"] - item["score"], 3) < 0.10
     }
     resolved = {label: item["value"] for label, item in chosen.items() if label not in ambiguous}
     report = [
