@@ -83,6 +83,24 @@ def is_follow_up(question: str) -> bool:
     )
 
 
+def _topic_shift(text: str) -> bool:
+    return bool(
+        re.match(r"^(?:mudando de assunto|outro assunto|agora sobre)\b", normalize_text(text))
+    )
+
+
+def _user_correction(text: str) -> bool:
+    if len(text) > 1000:
+        return False
+    return bool(
+        re.search(
+            r"\b(?:estou falando (?:de|da|do|sobre)|me refiro (?:a|ao|aquela|aquele)|"
+            r"quis dizer|na verdade|corrigindo|o correto e|nao e .+ (?:e|mas))\b",
+            normalize_text(text),
+        )
+    )
+
+
 def select_history(history: list[dict], question: str, *, max_messages: int = 40) -> list[dict]:
     """Search the eligible record, keeping recent exchanges and relevant older pairs."""
     messages = [
@@ -95,7 +113,8 @@ def select_history(history: list[dict], question: str, *, max_messages: int = 40
     limit = max(2, max_messages)
     if len(messages) <= limit:
         return messages
-    recent_count = min(24, limit)
+    # Follow-ups with a tiny token budget still need room for an older correction.
+    recent_count = min(24, limit - 2 if is_follow_up(question) and limit >= 4 else limit)
     boundary = len(messages) - recent_count
     # An assistant reply belongs with the user request immediately before it.
     if boundary and messages[boundary]["role"] == "assistant":
@@ -122,13 +141,35 @@ def select_history(history: list[dict], question: str, *, max_messages: int = 40
         if score:
             ranked.append((score, group[-1], group))
     chosen = set(range(boundary, len(messages)))
-    if re.search(
-        r"\b(?:primeira pergunta|assunto inicial|inicio da conversa)\b", normalize_text(question)
-    ):
+    first_question = bool(
+        re.search(
+            r"\b(?:primeira pergunta|assunto inicial|inicio da conversa)\b",
+            normalize_text(question),
+        )
+    )
+    if is_follow_up(question) and not first_question:
+        # Apenas texto de usuario ja elegivel. Nunca reintroduzir trechos filtrados
+        # nem tratar uma hipotese anterior do assistente como correcao confirmada.
+        last_shift = max(
+            (
+                i
+                for i, m in enumerate(messages)
+                if m["role"] == "user" and _topic_shift(m["content"])
+            ),
+            default=-1,
+        )
+        for index in range(boundary - 1, last_shift, -1):
+            item = messages[index]
+            if item["role"] == "user" and _user_correction(item["content"]):
+                if len(chosen) < limit:
+                    chosen.add(index)
+                break
+    if first_question:
         for index in groups[0] if groups else []:
-            chosen.add(index)
+            if len(chosen) < limit:
+                chosen.add(index)
     for _, _, group in sorted(ranked, reverse=True):
-        if len(chosen) + len(group) <= limit:
+        if len(chosen | set(group)) <= limit:
             chosen.update(group)
     return [messages[index] for index in sorted(chosen)]
 
@@ -142,6 +183,22 @@ def continuity_note(question: str, history: list[dict]) -> str:
     ):
         first = next((m["content"] for m in history if m.get("role") == "user"), "")
         user_records = list(dict.fromkeys([first] + user_records[-2:]))
+    # Prioritize the latest explicit user correction within the current topic.
+    last_shift = max(
+        (
+            i
+            for i, m in enumerate(history)
+            if m.get("role") == "user" and _topic_shift(str(m.get("content", "")))
+        ),
+        default=-1,
+    )
+    corrections = [
+        str(m.get("content", ""))
+        for m in history[last_shift + 1 :]
+        if m.get("role") == "user" and _user_correction(str(m.get("content", "")))
+    ]
+    if corrections:
+        user_records = list(dict.fromkeys([corrections[-1], *user_records]))[:4]
     if not user_records:
         return ""
     # Quotations retain speaker provenance; they are not facts verified by a tool.

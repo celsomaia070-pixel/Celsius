@@ -250,13 +250,21 @@ def filter_access_history(
         if role not in {"user", "assistant"} or not content:
             continue
         metadata = message.get("metadata") or {}
+        if not isinstance(metadata, dict):
+            continue
         if metadata.get("access_policy") == 1:
             if metadata.get("access_scope") != grant.scope:
                 continue
             sources = metadata.get("access_modules", ())
-            if not isinstance(sources, (list, tuple)) or not frozenset(sources) <= grant.modules:
+            if (
+                not isinstance(sources, (list, tuple))
+                or not all(isinstance(source, str) for source in sources)
+                or not frozenset(sources) <= grant.modules
+            ):
                 continue
-            if metadata.get("private_attachments") and not grant.allows("knowledge"):
+            # Anexos pertencem ao turno de envio. Liberar DOCUMENTOS depois nao
+            # reautoriza conteudo privado incorporado em mensagens antigas.
+            if metadata.get("private_attachments"):
                 continue
         else:
             # Conteúdo antigo do assistente não tem origem confiável.
@@ -266,9 +274,7 @@ def filter_access_history(
             sources = request.requested_modules | required_modules(content)
             if not sources <= grant.modules:
                 continue
-            if (metadata.get("attachments") or message.get("attachments")) and not grant.allows(
-                "knowledge"
-            ):
+            if metadata.get("attachments") or message.get("attachments"):
                 continue
         exported = {"role": role, "content": content}
         if keep_provenance and metadata.get("access_policy") == 1:

@@ -3131,3 +3131,47 @@ não avaliação real de múltiplos usuários/LLM,
 nem autorização nova para documentos.
 Consolidação SHA-256 final, commit e push
 ainda dependem do checkpoint.
+
+## E5.3 — continuidade e proteção do histórico entre turnos (11/10/2026, recorte automatizado)
+
+Checkpoint incremental após `8d4286b`; arquivos pessoais, anexos reais, modelo e
+configurações da instalação não foram abertos ou modificados. Os testes usam apenas
+mensagens sintéticas e entrada já autorizada por `filter_access_history`.
+
+**Implementação:** `core/conversation_context.py` passa a recuperar uma correção
+explícita do usuário ainda que antiga, inclusive quando a via de resposta breve
+permite somente oito mensagens. Prioriza a correção no aviso de continuidade,
+sem transformar falas do assistente em fatos confirmados. Uma mudança explícita
+de assunto rompe essa cadeia. Continua existindo limite de contexto; não se
+criou autorização, memória permanente nem inferência sobre intenção implícita.
+
+**Controle de permissão:** `core/module_access_context.filter_access_history`
+não permite recuperar mensagens de anexos enviados em turnos anteriores apenas
+porque `acesse documentos` foi digitado no novo turno. Aplica o mesmo bloqueio
+conservador ao legado marcado com anexo e ignora metadados de histórico inválidos.
+A liberação continua restrita à mensagem atual e revalidada nas ferramentas.
+
+**Limites e aceites pendentes:** correções são detectadas por padrões textuais,
+não por verificação semântica de LLM; casos com ambiguidade devem perguntar ao
+usuário. Ainda falta estado persistente revisável (objetivos, pendências e exclusão
+de memórias), avaliação com GGUF real, corpus de respostas fundamentadas no PDF
+correto e aceites humanos E1–E4. Não marcar E5 completo ou E6–E9 como concluídos.
+
+**Validação:** testes direcionados em `tests/test_conversation_state_e53.py`,
+`test_conversation_continuity.py`, `test_module_access_ingress.py` e
+`test_module_access_resume.py`; registro final de regressão geral, cobertura e
+publicação ficará em complemento após a execução.
+
+**E5.3 — fechamento do recorte automatizado (11/10/2026):** regressões
+focadas **114/114 aprovadas**; `ruff check` e formatação aprovados.
+Suíte ampla final na fonte corrigida e congelada:
+**3.155 passed, 3 skipped, 10 deselected, zero falhas, 76,81% de cobertura,
+414,43 s e código de saída zero**. Artefatos JUnit, log e cobertura em
+`.tmp/enterprise-plan/E53-continuity-20261011/full-suite-final.xml`,
+`full-suite-final.log` e `coverage-final.json`. O log da execução anterior
+interrompida para correção de limite de histórico foi mantido apenas como
+pré-validação e não integra o aceite final. Os 616.335 avisos reportados pelo
+pytest exigem triagem separada, não equivalendo a falhas aprovadas.
+Este resultado comprova somente o recorte automatizado E5.3: avaliação com
+GGUF real, memória revisável/persistente, geração de questões fundamentadas no
+PDF correto, aceite físico E1–E4 e etapas E6–E9 continuam pendentes.
