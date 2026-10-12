@@ -13,6 +13,11 @@ from html.parser import HTMLParser
 from core.message_intent import classify_intent, has_local_source, normalize_text, strip_task_prefix
 from core.network_security import validate_public_http_url
 from core.operation_control import check_control
+from core.research_evidence_cache import VerifiedNewsCache
+from core.resource_access import current_principal
+
+# In-memory only. No private records and no stale response after the deadline.
+_NEWS_EVIDENCE_CACHE = VerifiedNewsCache(ttl_seconds=120, max_entries=64)
 
 
 def is_web_lookup(text: str) -> bool:
@@ -176,8 +181,30 @@ def search_news(query: str, *, today: date | None = None) -> str:
     check_control()
     if not public_research_allowed():
         return OFFLINE_RESEARCH_MESSAGE
+    if has_local_source(query):
+        return (
+            "Esta pesquisa menciona fontes locais ou privadas. "
+            "Use o módulo autorizado do Celsius; nenhuma consulta pública foi realizada."
+        )
     start, end = news_window(query, today)
     topic = search_topic(query)
+    cache_key = (
+        current_principal().id,
+        normalize_text(query),
+        topic,
+        start.isoformat(),
+        end.isoformat(),
+    )
+    if not has_local_source(query):
+        cached = _NEWS_EVIDENCE_CACHE.get(cache_key)
+        if cached is not None:
+            check_control()
+            return (
+                "Resultado reutilizado do cache local, sem nova consulta à internet. "
+                f"Obtido em {cached.fetched_at:%d/%m/%Y %H:%M:%S} UTC; "
+                f"validade do cache até {cached.expires_at:%d/%m/%Y %H:%M:%S} UTC. "
+                "A validade do cache não comprova que a notícia continua atual.\n" + cached.evidence
+            )
     rows = []
     successful_providers = 0
     failed_providers = []
@@ -257,7 +284,18 @@ def search_news(query: str, *, today: date | None = None) -> str:
             f"[FONTE_WEB] {row['title']}\nPublicada em: {row['published'].isoformat()}\n"
             f"Fonte: {row['source']}\nResumo: {row['body']}\nURL: {row['url']}"
         )
-    return "\n\n".join(lines)
+    evidence = "\n\n".join(lines)
+    check_control()
+    if not failed_providers and not has_local_source(query) and len(evidence) <= 50_000:
+        cached = _NEWS_EVIDENCE_CACHE.put(cache_key, evidence)
+        consulted_at = cached.fetched_at
+    else:
+        consulted_at = datetime.now(timezone.utc)
+    return (
+        f"Consulta realizada em {consulted_at:%d/%m/%Y %H:%M:%S} UTC. "
+        "As publicações podem ter sido alteradas desde a consulta; "
+        "data de publicação e data de consulta são distintas.\n" + evidence
+    )
 
 
 def news_digest(evidence: str) -> str:

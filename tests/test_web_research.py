@@ -13,6 +13,7 @@ def permit_public_research_for_online_contract_tests(monkeypatch):
     """Existing dated-news tests explicitly exercise the opt-in online path."""
     from core import research_network_policy
 
+    research._NEWS_EVIDENCE_CACHE.clear()
     monkeypatch.setattr(
         research_network_policy,
         "get_settings",

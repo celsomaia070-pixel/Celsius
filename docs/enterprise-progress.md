@@ -3626,3 +3626,72 @@ executada no recorte. A verificação manual de uma sessão Web no modo
 offline e outra com opção de pesquisa online liberada ainda deve
 ser concluída no produto; E5 documental e E6 completa permanecem
 pendentes.
+
+## E6.3 — Proveniência e frescor limitado de fontes públicas (12/10/2026)
+
+**Motivo:** pesquisas públicas distinguiam notícias pela data de publicação
+(E6.1) e respeitavam a preferência offline (E6.2), mas a resposta não
+identificava sempre o horário da consulta nem diferenciava dados reutilizados
+de uma nova pesquisa. Isso poderia fazer uma notícia antiga parecer atual.
+
+**Escopo implementado, sem alterar dados privados:**
+- Notícias `search_news` agora distinguem **publicação** (`Publicada em`)
+  de **consulta** (timestamp UTC da obtenção); não afirmam que a matéria
+  inteira foi lida nem que publicação continua atual.
+- `core/research_evidence_cache.py`: cache **apenas em memória**,
+  TTL de **120 segundos** medido por relógio monotônico, até **64**
+  entradas com remoção da menos recentemente usada. Chaves incluem
+  identidade da conta, pergunta normalizada, tópico e janela de datas.
+  Nunca armazena arquivos, memória privada, estoque ou documentos.
+- Somente resultados de notícias com evidências `[FONTE_WEB]`,
+  fontes com data na janela pedida e pesquisa sem falha/ausência
+  de provedor podem ser armazenados. Pesquisa com erro, cobertura
+  parcial ou zero fonte não é guardada. Após a expiração, **não**
+  reapresenta dado antigo como pesquisa atual. A resposta de cache
+  avisa que **não houve nova consulta**, informa origem temporal e
+  prazo de reutilização; TTL não comprova atualidade da notícia.
+- A preferência local/offline obrigatória continua bloqueando a
+  pesquisa **antes de examinar o cache**. Pedidos explícitos sobre
+  `meus documentos`, `meu estoque` ou `minhas memórias` não seguem
+  para os provedores externos, nem são elegíveis a cache.
+- Busca web genérica e clima continuam **sem cache** neste recorte.
+  Agora identificam horário da consulta e alertam que snippets de
+  buscador não são prova de leitura integral nem de atualidade.
+  Previsão do tempo igualmente informa que os dados podem mudar.
+
+**Limites:** não há cache permanente/disk, coordenação multiprocesso,
+HTTP conditional requests, refresh em background, garantia de verdade
+do conteúdo, detecção semântica de notícia antiga republicada ou
+prova de leitura integral das fontes. A validade de 120 s vale
+**somente para reutilização da pesquisa**, não para o fato noticiado.
+Não houve consulta a sites reais nesta validação; o operador deverá
+homologar acesso aos provedores no Celsius Web quando oportuno.
+Não modifica os modelos GGUF nem a falha previamente documentada
+do `Biblia.pdf` (João 4:12–33), que permanece adiada.
+E5 documental e E6 geral continuam incompletas; E6.3 é
+recorte independente, não autorização de avanço irrestrito a E7–E9.
+
+**Teste dirigido:** 79 casos aprovados sem falhas em cache, busca de
+notícias, offline, navegador e roteamento, com fontes sintéticas;
+inclui duas consultas pelo Chat normal sem carregar o GGUF,
+separação por contas, expiração na fronteira do TTL e bloqueio
+de fontes privadas. Ruff aprovado.
+
+
+**E6.3 — fechamento automatizado final (12/10/2026):**
+bateria dirigida **79 aprovados e zero falhas**, incluindo consulta
+duplicada no chat normal, cache, segregação de contas, expiração
+monotônica, janela de datas, pesquisa privada bloqueada e modo
+offline antes do cache. JavaScript do Celsius Web: **47/47 aprovados**.
+Python completo `pytest -q -m "not slow and not integration and not real_model"`:
+**3.283 aprovados, 3 ignorados, 10 excluídos, zero falhas**,
+processo retornou **código 0** após 406,33 s. Avisos de
+dependências/testes: 660.088, para triagem posterior; não equivalem
+a reprovação. Ruff e formatação aprovados.
+JUnit/logs em
+`.tmp/enterprise-plan/E63-news-freshness-20261012/full.xml`,
+`full.log` e `node.log`, não versionados.
+**Pendente:** ensaio manual no chat Web com provedores reais
+e relógio local, avaliação factual dos resultados. E5 documental,
+E6 global, comunicação externa com garantia de entrega e demais
+etapas não liberadas por esta validação.

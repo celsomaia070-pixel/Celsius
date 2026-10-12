@@ -82,7 +82,9 @@ def _weather_forecast(texto: str) -> str | None:
     except (OSError, ValueError, KeyError, json.JSONDecodeError):
         return "Não foi possível consultar a previsão meteorológica nesta tentativa. Nenhuma previsão foi verificada."
     daily = forecast.get("daily") or {}
+    consulted_at = datetime.now().astimezone().isoformat(timespec="seconds")
     lines = [
+        f"Consulta meteorológica em {consulted_at}. A previsão pode mudar após a consulta.",
         f"[FONTE_WEB] Open-Meteo — previsao para {location['name']}, {location.get('admin1', '')}",
         f"URL: {forecast_url}",
     ]
@@ -169,6 +171,7 @@ def _bing_search(texto: str) -> list[dict[str, str]]:
 
 
 def pesquisar_web(texto):
+    from core.message_intent import has_local_source
     from core.operation_control import check_control
     from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
     from core.web_research import search_news
@@ -176,6 +179,11 @@ def pesquisar_web(texto):
     check_control()
     if not public_research_allowed():
         return OFFLINE_RESEARCH_MESSAGE
+    if has_local_source(str(texto)):
+        return (
+            "Esta pesquisa menciona fontes locais ou privadas. "
+            "Use o módulo autorizado do Celsius; nenhuma consulta pública foi realizada."
+        )
     normalized = str(texto).casefold()
     if re.search(r"not[ií]cias?", normalized):
         return search_news(str(texto))
@@ -227,7 +235,12 @@ def pesquisar_web(texto):
     if not resultados:
         return "Nenhuma fonte web verificavel foi encontrada."
     check_control()
-    return "\n\n".join(resultados)
+    consulted_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    return (
+        f"Pesquisa realizada em {consulted_at}. "
+        "Estes são trechos do buscador, não leitura integral das páginas; "
+        "as informações podem mudar depois da consulta.\n\n" + "\n\n".join(resultados)
+    )
 
 
 def _normalizar(texto):
