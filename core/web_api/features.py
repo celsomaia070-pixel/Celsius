@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from pydantic import BaseModel, Field
 
 from core.config import GGUF_MODELS
@@ -18,6 +18,15 @@ router = APIRouter(tags=["assistant features"])
 
 class MemoryCreateRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2_000)
+
+
+class MemoryCorrectionRequest(BaseModel):
+    expected_text: str = Field(min_length=1, max_length=2_000)
+    text: str = Field(min_length=1, max_length=2_000)
+
+
+class MemoryDeleteRequest(BaseModel):
+    expected_text: str = Field(min_length=1, max_length=2_000)
 
 
 class SpeechRequest(BaseModel):
@@ -43,7 +52,14 @@ def list_memories(request: Request) -> dict:
             text = str(memory).strip()
             date = ""
         if text:
-            items.append({"index": index, "text": text, "date": date})
+            items.append(
+                {
+                    "index": index,
+                    "id": memory.get("id") if isinstance(memory, dict) else None,
+                    "text": text,
+                    "date": date,
+                }
+            )
     return {"ok": True, "items": items, "count": len(items)}
 
 
@@ -69,10 +85,49 @@ def add_memory(payload: MemoryCreateRequest, request: Request) -> dict:
     return {
         "ok": True,
         "memory": {
+            "id": memory.get("id"),
             "text": memory.get("texto", text),
             "date": memory.get("data", ""),
         },
     }
+
+
+@router.patch("/memories/{memory_id}")
+def correct_memory(
+    payload: MemoryCorrectionRequest,
+    request: Request,
+    memory_id: int = Path(ge=1),
+) -> dict:
+    service = request.app.state.memory_service
+    try:
+        memory = service.correct_memory(memory_id, payload.expected_text, payload.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "memory": {
+            "id": memory["id"],
+            "text": memory["texto"],
+            "date": memory["data"],
+        },
+    }
+
+
+@router.delete("/memories/{memory_id}")
+def delete_memory(
+    payload: MemoryDeleteRequest,
+    request: Request,
+    memory_id: int = Path(ge=1),
+) -> dict:
+    try:
+        request.app.state.memory_service.delete_memory(memory_id, payload.expected_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"ok": True, "deleted": memory_id}
 
 
 @router.get("/models")

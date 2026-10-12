@@ -617,6 +617,7 @@ def create_app(
                 "quotes": "quotes",
                 "cases-deadlines": "cases_deadlines",
                 "reports": "reports",
+                "memories": "memory",
             }.get(section)
             if source:
                 require_module(source, "read" if request.method in {"GET", "HEAD"} else "write")

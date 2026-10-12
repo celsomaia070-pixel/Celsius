@@ -807,8 +807,80 @@ function renderMemories(items) {
     const date = document.createElement("time");
     date.textContent = memory.date || "Local";
     row.append(text, date);
+    if (Number.isSafeInteger(memory.id) && memory.id > 0) {
+      const actions = document.createElement("div");
+      actions.className = "memory-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "memory-action";
+      edit.textContent = "Editar";
+      edit.setAttribute("aria-label", "Editar memoria");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "memory-action";
+      remove.textContent = "Excluir";
+      remove.setAttribute("aria-label", "Excluir memoria");
+      edit.addEventListener("click", () => {
+        const form = document.createElement("form");
+        form.className = "memory-inline-editor";
+        const editor = document.createElement("textarea");
+        editor.value = memory.text;
+        editor.maxLength = 2000;
+        editor.setAttribute("aria-label", "Texto corrigido da memoria");
+        const save = document.createElement("button");
+        save.type = "submit";
+        save.textContent = "Salvar correcao";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.textContent = "Cancelar";
+        cancel.addEventListener("click", () => actions.replaceChildren(edit, remove));
+        form.append(editor, save, cancel);
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const changed = editor.value.trim();
+          if (!changed) {
+            showToast("Informe a memoria corrigida.", "error");
+            return;
+          }
+          save.disabled = true;
+          try {
+            await api(`/memories/${memory.id}`, {
+              method: "PATCH", json: { expected_text: memory.text, text: changed }
+            });
+            await reloadMemories();
+            showToast("Memoria corrigida neste computador.");
+          } catch (error) {
+            save.disabled = false;
+            showToast(error.message, "error");
+          }
+        });
+        actions.replaceChildren(form);
+        editor.focus();
+      });
+      remove.addEventListener("click", async () => {
+        if (!window.confirm("Excluir esta memoria? Esta acao nao pode ser desfeita.")) return;
+        remove.disabled = true;
+        try {
+          await api(`/memories/${memory.id}`, {
+            method: "DELETE", json: { expected_text: memory.text }
+          });
+          await reloadMemories();
+          showToast("Memoria excluida neste computador.");
+        } catch (error) {
+          remove.disabled = false;
+          showToast(error.message, "error");
+        }
+      });
+      actions.append(edit, remove);
+      row.append(actions);
+    }
     elements.memoryList.append(row);
   }
+}
+
+async function reloadMemories() {
+  const data = await api("/memories");
+  renderMemories(data.items || []);
 }
 
 async function openMemories() {

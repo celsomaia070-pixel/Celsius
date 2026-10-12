@@ -146,10 +146,11 @@ class MemoryService:
                 conn.execute("BEGIN IMMEDIATE")
                 migrate_memories_json(self.settings.memorias_file, conn)
                 for row in conn.execute(
-                    "SELECT texto, data, origem, conversation_id FROM memories ORDER BY id"
+                    "SELECT id, texto, data, origem, conversation_id FROM memories ORDER BY id"
                 ):
                     self._memories.append(
                         {
+                            "id": row["id"],
                             "texto": row["texto"],
                             "data": row["data"] or "",
                             "origem": row["origem"] or ORIGEM_USUARIO,
@@ -387,20 +388,25 @@ class MemoryService:
             with connect(self._db_path) as conn:
                 init_schema(conn)
                 conn.execute("DELETE FROM memories")
-                conn.executemany(
-                    "INSERT INTO memories (texto, data, origem, conversation_id) VALUES (?, ?, ?, ?)",
-                    [
+                saved_ids = []
+                for memory in self._memories:
+                    memory_id = memory.get("id") if isinstance(memory, dict) else None
+                    if type(memory_id) is not int or memory_id <= 0:
+                        memory_id = None
+                    cursor = conn.execute(
+                        "INSERT INTO memories (id, texto, data, origem, conversation_id) "
+                        "VALUES (?, ?, ?, ?, ?)",
                         (
+                            memory_id,
                             memory.get("texto", "") if isinstance(memory, dict) else str(memory),
                             memory.get("data", "") if isinstance(memory, dict) else "",
                             memory.get("origem", ORIGEM_USUARIO)
                             if isinstance(memory, dict)
                             else ORIGEM_USUARIO,
                             memory.get("conversation_id", "") if isinstance(memory, dict) else "",
-                        )
-                        for memory in self._memories
-                    ],
-                )
+                        ),
+                    )
+                    saved_ids.append(cursor.lastrowid)
                 saved_signature = self._db_path.stat().st_ino, self._revision(conn)
         except BaseException:
             # Um rollback do banco também invalida a alteração antecipada em memória.
@@ -408,6 +414,9 @@ class MemoryService:
             self._load_unlocked()
             raise
         self._file_signature = saved_signature
+        for memory, memory_id in zip(self._memories, saved_ids, strict=True):
+            if isinstance(memory, dict):
+                memory["id"] = memory_id
         self._persist_embeddings()
 
     def clear(self) -> None:
@@ -445,6 +454,80 @@ class MemoryService:
             self._embeddings_cache.clear()
             self._save_unlocked()
             return removed
+
+    def _change_user_memory(
+        self, memory_id: int, expected_text: str, replacement: str | None
+    ) -> dict | bool:
+        """Revisao otimista por ID e texto esperado, sem regravar o banco inteiro."""
+        if type(memory_id) is not int or memory_id <= 0:
+            raise ValueError("Identificador de memoria invalido.")
+        if not isinstance(expected_text, str) or not expected_text.strip():
+            raise ValueError("Informe o texto original da memoria.")
+        if replacement is not None:
+            if not isinstance(replacement, str):
+                raise ValueError("Texto de memoria invalido.")
+            replacement = replacement.strip()
+            if not replacement or len(replacement) > 2000:
+                raise ValueError("A memoria deve ter entre 1 e 2000 caracteres.")
+        with self._lock, locked_path(self._db_path):
+            with connect(self._db_path) as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                record = conn.execute(
+                    "SELECT texto, origem FROM memories WHERE id = ?", (memory_id,)
+                ).fetchone()
+                if record is None or record["texto"] != expected_text:
+                    raise ValueError(
+                        "Memoria alterada ou removida por outra sessao. Atualize a lista."
+                    )
+                if record["origem"] == ORIGEM_CONVERSA:
+                    raise PermissionError(
+                        "Memorias automaticas nao podem ser editadas por este controle."
+                    )
+                if replacement is not None:
+                    if any(
+                        row["texto"].strip().casefold() == replacement.casefold()
+                        for row in conn.execute(
+                            "SELECT texto FROM memories WHERE id != ? AND origem != ?",
+                            (memory_id, ORIGEM_CONVERSA),
+                        )
+                    ):
+                        raise ValueError("Esta memoria ja existe.")
+                    if replacement != expected_text:
+                        changed = conn.execute(
+                            "UPDATE memories SET texto = ?, data = ? WHERE id = ? AND texto = ? "
+                            "AND origem != ?",
+                            (
+                                replacement,
+                                datetime.now().strftime("%d/%m/%Y"),
+                                memory_id,
+                                expected_text,
+                                ORIGEM_CONVERSA,
+                            ),
+                        ).rowcount
+                    else:
+                        changed = 1
+                else:
+                    changed = conn.execute(
+                        "DELETE FROM memories WHERE id = ? AND texto = ? AND origem != ?",
+                        (memory_id, expected_text, ORIGEM_CONVERSA),
+                    ).rowcount
+                if changed != 1:
+                    raise ValueError("Memoria alterada por outra sessao. Atualize a lista.")
+            # Embeddings correspondem ao conteudo antigo: jamais reutilizar o cache.
+            self._cache_path.unlink(missing_ok=True)
+            self._file_signature = None
+            self._load_unlocked()
+            if replacement is None:
+                return True
+            return next(memory.copy() for memory in self._memories if memory.get("id") == memory_id)
+
+    def correct_memory(self, memory_id: int, expected_text: str, new_text: str) -> dict:
+        """Corrige uma memoria manual, exigindo versao esperada para evitar perda de dados."""
+        return self._change_user_memory(memory_id, expected_text, new_text)
+
+    def delete_memory(self, memory_id: int, expected_text: str) -> bool:
+        """Remove somente a memoria manual especificada, nao memorias automaticas."""
+        return self._change_user_memory(memory_id, expected_text, None)
 
     def get_user_memories(self) -> list[dict]:
         """Só as memórias que o usuário adicionou à mão (nunca as automáticas)."""

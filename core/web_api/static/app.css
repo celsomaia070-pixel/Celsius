@@ -2804,6 +2804,53 @@ a.message-file:hover {
   white-space: nowrap;
 }
 
+.memory-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.memory-action,
+.memory-inline-editor button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--page);
+  padding: 7px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.memory-action:focus-visible,
+.memory-inline-editor button:focus-visible,
+.memory-inline-editor textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.memory-inline-editor {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.memory-inline-editor textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 64px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--page);
+  resize: vertical;
+}
+
 .memory-empty {
   color: var(--quiet);
   padding: 22px 0;

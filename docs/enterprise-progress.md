@@ -3175,3 +3175,61 @@ pytest exigem triagem separada, não equivalendo a falhas aprovadas.
 Este resultado comprova somente o recorte automatizado E5.3: avaliação com
 GGUF real, memória revisável/persistente, geração de questões fundamentadas no
 PDF correto, aceite físico E1–E4 e etapas E6–E9 continuam pendentes.
+
+## E5.4 — revisão de memórias manuais locais (11/10/2026, recorte automatizado)
+
+**Base:** branch `agent/consolida-web-seguranca`, commit `fdc6082`; arquivos
+não rastreados, banco real de memórias, configurações e documentos do operador
+permanecem fora do escopo. Os testes usam instâncias temporárias com
+`memorias_file` explicitamente isolado e conteúdo inteiramente sintético.
+
+**Implementação:** `MemoryService` agora informa o `id` persistente de cada
+registro, sem alterar o esquema SQLite. A gravação legada preserva IDs já
+existentes e gera novos identificadores apenas para novos registros. Operações
+`correct_memory` e `delete_memory` atualizam/removem uma única memória manual,
+em transação SQLite e lock de escrita, exigindo `id` + texto original para
+rejeitar alterações concorrentes. Embeddings em cache são invalidados
+quando o conteúdo muda. Uma edição não altera outra memória.
+
+**Autorização e escopo:** `@protect_service("memory")` exige leitura/escrita
+conforme principal; a API passa a exigir a permissão `memory` nas contas
+autenticadas. Registros automáticos com `origem=conversa` são bloqueados
+nessas operações e não aparecem na lista de revisão manual. O armazenamento
+legado ainda é compartilhado pela instalação; **não há isolamento individual
+de memórias por conta** nesta entrega. Não inferir a aprovação de políticas
+de privacidade/compartilhamento deste resultado.
+
+**Interface web:** GET lista IDs e textos; PATCH/DELETE exigem o texto esperado,
+retornam conflito HTTP 409 se o registro mudou ou sumiu, e mantêm proteção
+HTTP 403 para operações sem permissão. Editar abre campo acessível inline,
+Excluir exige confirmação; a listagem é atualizada após sucesso. Não há HTML
+injetado por memórias porque os valores usam `textContent`. Layout usa
+quebra responsiva e foco visível. A janela Qt continua com o diálogo legado
+de inclusão; revisão Qt fica fora do recorte.
+
+**Evidência parcial:** 7/7 testes novos em
+`tests/test_memory_review_e54.py`; 149/149 regressões de memória,
+API, SQLite, persistência e módulos; 4/4 testes Node sobre a interação
+real do `app.js`. Inspeção Chrome com HTML sintético e CSS real:
+1366×900, 390×844 e 320×640, zero overflow horizontal/erros de página.
+Ruff e sintaxe JS aprovados. Evidências privadas em
+`.tmp/enterprise-plan/E54-memory-review-20261011`.
+A suíte ampla, cobertura, integridade e push devem ser registrados
+em complemento, sem confundir esta entrega com aceite de usuários/LLM.
+
+**Pendente E5:** revisão do aprendizado automático e memória por conta,
+estado de objetivos e pendências com proveniência/escopo, resposta
+fundamentada no PDF correto (dez questões), validação de modelo real,
+além dos aceites físicos e etapas E6–E9.
+
+**E5.4 — validação final no código congelado:** suíte geral
+`-m "not slow and not integration and not real_model"`: **3.162 passed,
+3 skipped, 10 deselected, 0 failed/errors; cobertura 76,84%;
+435,15 segundos; código de saída zero**. Artefatos
+`full-suite-final.log`, `full-suite-final.xml`,
+`coverage-final.json` no diretório privado E5.4. Os 620.595 avisos
+do pytest exigem triagem em E8, não representam testes reprovados.
+**Node: 37/37 aprovados**, Ruff/format e sintaxe JS aprovados,
+Chrome real sintético 1366/390/320 px aprovado. Nenhum teste de
+modelo GGUF real, isolamento por usuário de memórias ou aceite físico
+foi realizado. O estado E5 global permanece parcial; E6–E9 pendentes.
