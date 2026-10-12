@@ -36,6 +36,10 @@ _WEATHER_CODES = {
 
 def _weather_forecast(texto: str) -> str | None:
     """Return a location-specific forecast from Open-Meteo's public API."""
+    from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
+
+    if not public_research_allowed():
+        return OFFLINE_RESEARCH_MESSAGE
     match = re.search(r"\bem\s+(.+?)\s*$", texto, re.IGNORECASE)
     if not match:
         match = re.search(r"\bpara\s+(.+?)\s*$", texto, re.IGNORECASE)
@@ -75,8 +79,8 @@ def _weather_forecast(texto: str) -> str | None:
         request = urllib.request.Request(forecast_url, headers={"User-Agent": "Celsius/1.0"})
         with urllib.request.urlopen(request, timeout=12) as response:  # nosec B310 - fixed HTTPS host
             forecast = json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
-        return f"Erro na consulta meteorologica: {exc}"
+    except (OSError, ValueError, KeyError, json.JSONDecodeError):
+        return "Não foi possível consultar a previsão meteorológica nesta tentativa. Nenhuma previsão foi verificada."
     daily = forecast.get("daily") or {}
     lines = [
         f"[FONTE_WEB] Open-Meteo — previsao para {location['name']}, {location.get('admin1', '')}",
@@ -142,6 +146,9 @@ class _BingResultParser(HTMLParser):
 
 
 def _bing_search(texto: str) -> list[dict[str, str]]:
+    from core.research_network_policy import require_public_research
+
+    require_public_research()
     url = "https://www.bing.com/search?q=" + urllib.parse.quote_plus(texto)
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(request, timeout=12) as response:  # nosec B310 - fixed HTTPS host
@@ -163,9 +170,12 @@ def _bing_search(texto: str) -> list[dict[str, str]]:
 
 def pesquisar_web(texto):
     from core.operation_control import check_control
+    from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
     from core.web_research import search_news
 
     check_control()
+    if not public_research_allowed():
+        return OFFLINE_RESEARCH_MESSAGE
     normalized = str(texto).casefold()
     if re.search(r"not[ií]cias?", normalized):
         return search_news(str(texto))
@@ -184,7 +194,8 @@ def pesquisar_web(texto):
             if not href:
                 continue
             resultados.append(f"[FONTE_WEB] {title}\n{body}\nURL: {href}")
-    except Exception as e:
+    except Exception:
+        check_control()
         # DuckDuckGo occasionally responds successfully but yields no parsed
         # entries. Bing is a read-only fallback so current-information queries
         # do not silently become an unsourced model response.
@@ -194,8 +205,12 @@ def pesquisar_web(texto):
                 f"[FONTE_WEB] {item['title']}\n{item['body']}\nURL: {item['href']}"
                 for item in fallback
             )
-        except Exception as fallback_error:
-            return f"Erro na pesquisa web: {e}; fallback: {fallback_error}"
+        except Exception:
+            check_control()
+            return (
+                "Não foi possível consultar a pesquisa web: os provedores estão "
+                "indisponíveis ou houve falha de conexão. Nenhuma fonte foi verificada."
+            )
     if not resultados:
         try:
             fallback = _bing_search(texto)
@@ -203,8 +218,12 @@ def pesquisar_web(texto):
                 f"[FONTE_WEB] {item['title']}\n{item['body']}\nURL: {item['href']}"
                 for item in fallback
             )
-        except Exception as fallback_error:
-            return f"Erro na pesquisa web: fallback: {fallback_error}"
+        except Exception:
+            check_control()
+            return (
+                "Não foi possível concluir a pesquisa web: a fonte alternativa falhou. "
+                "Nenhuma fonte foi verificada."
+            )
     if not resultados:
         return "Nenhuma fonte web verificavel foi encontrada."
     check_control()

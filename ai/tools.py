@@ -360,9 +360,14 @@ def _tool_pesquisar_web(query: str) -> str:
 def _tool_pesquisar_google(query: str) -> str:
     """Busca no Google usando o browser headless e extrai resultados."""
     from ai.browser import navegar_web
+    from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
 
+    if not public_research_allowed():
+        return OFFLINE_RESEARCH_MESSAGE
     url = f"https://www.google.com/search?q={urllib.parse.quote(query)}"
     resultado = navegar_web(url)
+    if not resultado.startswith("[FONTE_WEB]"):
+        return resultado
 
     # Extrai resultados da árvore de acessibilidade
     linhas = resultado.split("\n")
@@ -389,6 +394,10 @@ def _get_ultimas_noticias_gerais() -> str:
     """Retorna últimas notícias gerais como fallback."""
     import feedparser
 
+    from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
+
+    if not public_research_allowed():
+        return OFFLINE_RESEARCH_MESSAGE
     noticias = []
     for fonte, url in _FEEDS_NOTICIAS.items():
         try:

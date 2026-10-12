@@ -121,6 +121,9 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_public(url: str, *, timeout: int = 8, max_bytes: int = 2_000_000) -> tuple[str, bytes]:
+    from core.research_network_policy import require_public_research
+
+    require_public_research()
     check_control()
     url = validate_public_http_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 CelsiusResearch/1.0"})
@@ -168,7 +171,11 @@ def _publication_date(value: str) -> datetime | None:
 def search_news(query: str, *, today: date | None = None) -> str:
     from duckduckgo_search import DDGS
 
+    from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
+
     check_control()
+    if not public_research_allowed():
+        return OFFLINE_RESEARCH_MESSAGE
     start, end = news_window(query, today)
     topic = search_topic(query)
     rows = []

@@ -133,6 +133,11 @@ class BrowserAgent:
 
 
 def navegar_web(url: str, timeout: int = 30) -> str:
+    from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
+
+    check_control()
+    if not public_research_allowed():
+        return OFFLINE_RESEARCH_MESSAGE
     # Checa o circuit breaker antes de tentar
     if not _browser_navigate_cb.allow_request():
         raise CircuitBreakerOpenError(
@@ -187,12 +192,14 @@ def navegar_web(url: str, timeout: int = 30) -> str:
             _browser_navigate_cb.record_success()
     except TimeoutError:
         _browser_navigate_cb.record_failure()
-        resultado = f"Timeout ao acessar {url}"
+        resultado = "Timeout ao consultar a página pública; nenhum conteúdo foi verificado."
     except (CircuitBreakerOpenError, UnsafeNetworkTargetError, OperationTimeoutError):
         raise
-    except Exception as e:
+    except Exception:
         _browser_navigate_cb.record_failure()
-        resultado = f"Erro ao navegar: {e}"
+        resultado = (
+            "Erro ao navegar: não foi possível obter conteúdo verificável da página pública."
+        )
     finally:
         loop.close()
 

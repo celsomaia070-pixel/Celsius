@@ -18,6 +18,13 @@ def browser_module(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "validate_public_http_url", lambda url: url)
+    from core import research_network_policy
+
+    monkeypatch.setattr(
+        research_network_policy,
+        "get_settings",
+        lambda: SimpleNamespace(customer=SimpleNamespace(local_offline_required=False)),
+    )
     monkeypatch.setattr(
         module,
         "_browser_navigate_cb",
@@ -69,6 +76,8 @@ def test_browser_is_stopped_after_navigation_failure(browser_module, monkeypatch
     monkeypatch.setattr(browser_module.BrowserAgent, "stop", stop)
     result = browser_module.navegar_web("https://example.org/page")
     assert "Erro ao navegar" in result
+    assert "navigation failed" not in result
+    assert "[FONTE_WEB]" not in result
     assert stopped == [True]
     browser_module._browser_navigate_cb.record_failure.assert_called_once()
 

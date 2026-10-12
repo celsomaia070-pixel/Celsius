@@ -3564,3 +3564,65 @@ Ruff e diff-check aprovados. Evidência local isolada em
 permanece pendente; não foi alterada a preferência offline, nenhuma
 mensagem a terceiros foi enviada e nenhum documento de usuário
 foi lido ou modificado neste pacote.
+
+## E6.2 — Preferência offline como bloqueio de pesquisa externa (12/10/2026)
+
+**Objetivo:** dar efeito verificável ao ajuste já existente
+`customer.local_offline_required`, respeitando o Chat normal do Celsius Web
+e a arquitetura local-first, sem alterar o ajuste persistido no equipamento
+do usuário nem expandir o acesso a módulos privados.
+
+**Fatia implementada:** módulo `core/research_network_policy.py`
+estabelece gate fail-closed para pesquisa pública. Com modo local/offline
+**obrigatório** ativo, os caminhos `search_news`, `pesquisar_web`,
+`_weather_forecast`, `_bing_search`, `fetch_public`,
+`ai.browser.navegar_web`, `_tool_pesquisar_google` e o fallback
+de feeds de notícias param *antes de conexão/DNS/browser*.
+As respostas de alto nível são explícitas: nenhuma fonte externa foi
+consultada. A função `fetch_public` e o fallback direto do Bing
+lançam exceção tipada `ResearchOfflineError` quando bloqueados,
+sem fallback silencioso para um resumo supostamente atualizado pelo GGUF.
+Com `local_offline_required=False`, o fluxo explícito de pesquisa
+pública continua disponível; esta opção NÃO autoriza o envio de
+dados privados de estoque, clientes ou documentos a provedores públicos.
+Permissões, URLs seguras e políticas de ações externas permanecem
+independentes.
+
+**Falhas sanitizadas:** exceções técnicas de provedor na pesquisa web,
+geocodificação meteorológica e navegação por navegador deixam de ser
+exibidas diretamente em mensagens ao usuário, evitando vazar detalhes
+como tokens, endereços internos ou parâmetros de serviço.
+Sem fonte verificável não se fornece um carimbo falso de pesquisa
+concluída. Testes online foram adaptados para conceder explicitamente
+permissão de pesquisa, em vez de depender do padrão (offline=True).
+
+**Limite deliberado:** esse gate cobre somente as ferramentas de
+**pesquisa pública** mapeadas; não certifica ausência de toda rede
+do programa (autenticação, mensagens externas, downloads, provedores
+de voz, telemetria e integrações seguem as próprias políticas).
+Ainda faltam o cache temporal de evidências, pesquisa cruzada em
+fontes completas, timeout consolidado e aceite físico da busca online
+com fontes reais; não declarar E6 completa. O problema do
+`Biblia.pdf` (João 4:12–33) permanece documentado como reprovado e
+adiado por decisão do usuário, e a E5 não foi declarada pronta.
+Bateria dirigida: **62 aprovados**, Ruff aprovado, dados e conexões
+de teste sintéticos, sem chamadas externas reais.
+
+
+**E6.2 — fechamento automatizado definitivo (12/10/2026):**
+bateria dirigida de pesquisa, offline, browser e roteamento: **62 aprovados**.
+Regressão JavaScript do Celsius Web: **47/47 aprovados**. Suíte Python
+`-m "not slow and not integration and not real_model"`: **3.266 aprovados,
+3 ignorados, 10 excluídos, zero falhas, código de saída 0** em
+432,98 segundos. Os 652.141 warnings emitidos pela suíte não
+constituem falhas; permanecem para triagem posterior.
+Ruff e formatação nos arquivos modificados aprovados.
+JUnit e logs de execução (não versionados) em
+`.tmp/enterprise-plan/E62-offline-research-20261012/full.xml`,
+`full.log` e `node.log`.
+Foram preservados os bancos, configurações do usuário, documentos,
+modelos e dados pessoais. Nenhuma chamada real aos provedores foi
+executada no recorte. A verificação manual de uma sessão Web no modo
+offline e outra com opção de pesquisa online liberada ainda deve
+ser concluída no produto; E5 documental e E6 completa permanecem
+pendentes.
