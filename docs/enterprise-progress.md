@@ -3921,3 +3921,63 @@ ou correção factual. Não houve aprovação de entrega real WhatsApp,
 reconexão física, nem aceitação do PDF da Bíblia João 4:12–33 (E5).
 A E6 global continua pendente desses gates e de homologação operacional.
 O smoke faz acesso real apenas quando invocado manualmente com `--online`.
+
+
+## E6.8 — falhas de transporte WhatsApp e recuperação sem repetição (12/10/2026)
+
+**Escopo independente:** distinguir recusa antes de qualquer envio de uma confirmação
+que se perdeu durante/depois da tentativa; destravar leitores RPC quando o
+subprocesso de WhatsApp encerra. Sem tocar estoque real, credenciais ou enviar
+mensagens reais. Preservadas as proteções E6.5 contra reaplicar operações.
+
+- `core/whatsapp.py` associa cada chamada pendente ao subprocesso que a recebeu.
+  Ao fechar a saída, libera imediatamente apenas os seus waiters com erro de
+  confirmação desconhecida, em vez de aguardar até 30 segundos. Fechar processo
+  antigo não interfere em chamadas do subprocesso atual; respostas duplicadas
+  não derrubam o leitor quando a fila do waiter já está preenchida.
+- `integrations/whatsapp/bridge.mjs` devolve o código estável `NOT_CONNECTED`
+  somente quando a requisição é recusada **antes** de `sendMessage`.
+  `WhatsAppService._rpc` traduz esse sinal em `DeliveryUnavailableError` e o
+  outbox conserva a saída em `queued`, pronta para nova tentativa **após** a
+  reconexão. Ausência de confirmação após uma tentativa continua `uncertain`,
+  nunca repetida automaticamente. Não interpretar o retorno da biblioteca como
+  prova de leitura do destinatário ou garantia de entrega exatamente uma vez.
+- Novos casos em `tests/test_whatsapp_recovery_e68.py`: EOF e desbloqueio,
+  entrega incerta mantida após reinicialização, isolamento por processo,
+  resposta repetida, rejeição pré-envio e recuperação pela fila. Testes usam
+  transporte falso, armazenamento SQLite temporário e identidades fictícias.
+
+**Limitações do gate:** nenhuma queda foi provocada no WhatsApp emparelhado do
+usuário; nenhum envio real foi realizado, nem confirmação de destinatário
+verificada. O arquivo diagnóstico local registrava `connected`, porém seu
+carimbo de atualização tinha mais de três horas e não comprova estado atual.
+A biblioteca Baileys é não oficial e não garante recibo final exatamente uma
+vez. Operação/recepção física, reconexão real, PDFs E5 e aceite final E6
+continuam pendentes de homologação com sessão e canal de teste autorizados.
+
+**Validação E6.8 (12/10/2026):** 6/6 novos cenários aprovados.
+Bateria direcionada com WhatsApp, autorização por módulo, E6.5,
+entrega móvel e APIs Web: **148 aprovados, zero falhas**, em 53,48 s.
+Suíte JavaScript existente: **47/47 aprovados**, sem falhas.
+`node --check` do bridge, Ruff (lint/formato), e `git diff --check`
+passaram. Os 6.242 avisos no pytest são de bibliotecas/deprecações e
+não representam falha de teste. Não houve envio real a terceiro,
+reconexão física, alteração em estoque nem uso de GGUF. A suíte Python
+completa não foi executada e não deve ser considerada aprovada por esta bateria.
+
+**E6.8 — proteção de estado após EOF (12/10/2026):** o encerramento
+inesperado do subprocesso publica `error` para a interface e atualiza
+`data/whatsapp/status.json` de forma atômica, sem QR, telefone ou texto.
+Um `logged_out` voluntário continua `disconnected`, sem falso erro.
+O teste adicional cobre esse caso: **7/7 cenários E6.8 aprovados**.
+A bateria ampliada precedente de 148 testes passou antes desse teste
+extra; a contagem final é registrada separadamente após nova execução.
+
+**Fechamento automatizado definitivo E6.8:** suíte dirigida atualizada
+**149 aprovados, 0 falhas** em 54,32 s, incluindo os sete casos E6.8,
+WhatsApp, autorização, ingresso Web, entrega móvel e API. **47 testes
+JavaScript aprovados**, sintaxe Node, Ruff e `git diff --check` sem erro.
+Houve 6.295 avisos de bibliotecas/deprecações; não são reprovações.
+Nenhum dado privado foi alterado e a suíte integral do projeto não foi
+reexecutada. As novas regras só passam a valer no serviço ativo após
+uma reinicialização operacional controlada, não executada neste pacote.

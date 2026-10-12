@@ -323,7 +323,7 @@ class WhatsAppService:
             process = self._process
             if not process or process.poll() is not None:
                 raise DeliveryUnavailableError("WhatsApp desconectado.")
-            self._requests[request_id] = result
+            self._requests[request_id] = (process, result)
         try:
             with self._write_lock:
                 process.stdin.write(
@@ -338,6 +338,8 @@ class WhatsAppService:
                     "O WhatsApp não confirmou a entrega. Verifique a conexão antes de reenviar."
                 ) from exc
             if not response.get("ok"):
+                if response.get("code") == "NOT_CONNECTED":
+                    raise DeliveryUnavailableError("WhatsApp desconectado antes do envio.")
                 raise RuntimeError(response.get("error", "O WhatsApp não confirmou a operação."))
             return response.get("result", {})
         finally:
@@ -345,28 +347,55 @@ class WhatsAppService:
                 self._requests.pop(request_id, None)
 
     def _read(self, process):
-        for line in process.stdout:
-            try:
-                event = json.loads(line)
-            except (ValueError, TypeError):
-                continue
-            if not isinstance(event, dict):
-                continue
-            self.receive(event)
-        with self._lock:
-            if process is self._process and not self._stop.is_set():
-                self._state = "error"
-                self._qr = ""
-                self._error = "Conexão encerrada. Clique em Conectar para tentar novamente."
+        try:
+            for line in process.stdout:
+                try:
+                    event = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(event, dict):
+                    self.receive(event)
+        finally:
+            with self._lock:
+                # A dead transport cannot confirm a pending RPC. Release its callers
+                # immediately, but never assume a send was not delivered.
+                for request_process, waiter in tuple(self._requests.values()):
+                    if request_process is process:
+                        with suppress(queue.Full):
+                            waiter.put_nowait(
+                                {
+                                    "ok": False,
+                                    "error": "Conexão encerrada antes da confirmação do WhatsApp.",
+                                }
+                            )
+                if (
+                    process is self._process
+                    and not self._stop.is_set()
+                    and self._state != "disconnected"
+                ):
+                    self._state = "error"
+                    self._qr = ""
+                    self._error = "Conexão encerrada. Clique em Conectar para tentar novamente."
+                    self.event_hub.publish("whatsapp.connection", {"state": "error"})
+                    atomic_write_json(
+                        self.root / "status.json",
+                        {
+                            "state": "error",
+                            "updated": time.time(),
+                            "disconnect_code": None,
+                            "self_chat_available": False,
+                        },
+                    )
 
     @_as_owner
     def receive(self, event: dict):
         kind = event.get("type")
         with self._lock:
             if kind == "result":
-                waiter = self._requests.get(event.get("request_id"))
-                if waiter:
-                    waiter.put_nowait(event)
+                request = self._requests.get(event.get("request_id"))
+                if request:
+                    with suppress(queue.Full):
+                        request[1].put_nowait(event)
                 return
             if kind in {"qr", "connected", "reconnecting", "logged_out", "error"}:
                 self._state = {"qr": "pairing", "logged_out": "disconnected"}.get(kind, kind)

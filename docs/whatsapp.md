@@ -55,6 +55,12 @@ O nome do contato precisa corresponder a um único contato sincronizado.
 Quando isso não for possível, o Celsius solicita o telefone com DDI e DDD.
 O nome e o texto aparecem antes da confirmação. Uma falha de entrega não deve
 ser interpretada como sucesso; verifique a conversa antes de repetir o envio.
+Quando o transporte recusa a solicitação **antes** do envio, resultados salvos
+permanecem na fila e podem ser retomados após reconectar. Se a conexão cair
+**durante** a tentativa ou o transporte não confirmar, o resultado fica como
+**incerto**: o Celsius não o reenvia automaticamente. Confira sua conversa e,
+se necessário, use `REENVIAR RESULTADO`, que não executa a tarefa novamente.
+Confirmação do transporte não significa que a pessoa leu a mensagem.
 
 **Pausar conexão** interrompe a comunicação e preserva o pareamento. Conectar
 novamente retoma a sessão. Para revogar a autorização pelo celular, remova

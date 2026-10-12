@@ -81,8 +81,13 @@ function fatal() {
 }
 
 async function command(request) {
+  if (!connected && !['stop', 'logout'].includes(request.action)) {
+    // Nothing has been sent: explicitly tell the outbox it may retry after reconnection.
+    emit({ type: 'result', request_id: request.id, ok: false,
+      code: 'NOT_CONNECTED', error: 'WhatsApp desconectado.' });
+    return;
+  }
   try {
-    if (!connected && !['stop', 'logout'].includes(request.action)) throw new Error('WhatsApp desconectado.');
     let result = {};
     if (request.action === 'send') {
       const content = request.path ? { document: { url: request.path }, mimetype: request.mime,
