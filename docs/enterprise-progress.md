@@ -3891,3 +3891,33 @@ UTF-8 foram acrescentadas. **63 testes dirigidos aprovados, zero falhas**
 (RSS, pesquisa, modo offline, navegação com simulações). Nenhuma fonte
 externa foi consultada; o aceite online real e o gate documental E5
 continuam pendentes. Não há mudança de dados empresariais nem de modelos.
+
+
+## E6.7 — aceitação online isolada e recuperação de provedores (12/10/2026)
+
+**Escopo:** validar a coleta pública real, preservar o modo offline da
+instalação e fechar falhas observadas com entradas malformadas do provedor.
+Sem alterar credenciais, bases pessoais, PDF, GGUF ou transporte WhatsApp.
+
+- `core/web_research.py` consome no máximo 12 registros do iterador DDGS,
+  mesmo que o provedor ignore `max_results`. Registros não dicionário fazem
+  esse provedor falhar de forma conservadora; o fallback Google RSS continua
+  disponível, e uma falha não pode se passar por resultado vazio confirmado.
+- `tests/test_research_recovery_e67.py` reproduziu duas falhas antes da
+  correção (resposta `None` derrubando o fluxo e iterador com mil entradas
+  consumidas), além de recuperação após timeout e cache apenas de sucesso.
+- `scripts/smoke_public_research_e67.py --online` executa três sondagens
+  exclusivamente públicas com configuração e armazenamento **temporários**:
+  HTTPS estático, RSS Google e Chat normal; não exige GGUF nem envia mensagens.
+  A opção `--online` é obrigatória; não modifica a preferência offline real.
+- Na execução local com rede real: `example.com` **577 bytes / 0,12 s**;
+  Google Notícias RSS **30 itens, 30 datados / 0,63 s**; Chat normal
+  **completed, 8 links de fonte, GGUF não usado / 1,37 s**, sem erro
+  de pesquisa. O DuckDuckGo devolveu **HTTP 403** no endpoint de notícias;
+  o fallback RSS funcionou. São amostras locais não garantias de latência.
+
+**Limites do aceite:** fontes distintas de links não comprovam leitura do artigo
+ou correção factual. Não houve aprovação de entrega real WhatsApp,
+reconexão física, nem aceitação do PDF da Bíblia João 4:12–33 (E5).
+A E6 global continua pendente desses gates e de homologação operacional.
+O smoke faz acesso real apenas quando invocado manualmente com `--online`.

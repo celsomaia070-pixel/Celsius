@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from itertools import islice
 
 from core.message_intent import classify_intent, has_local_source, normalize_text, strip_task_prefix
 from core.network_security import validate_public_http_url
@@ -206,9 +207,17 @@ def search_news(query: str, *, today: date | None = None) -> str:
     try:
         age = ((today or date.today()) - start).days
         period = "w" if age <= 7 else "m" if age <= 30 else "y"
-        rows = list(DDGS(timeout=8).news(topic, region="br-pt", timelimit=period, max_results=12))
+        candidate_rows = list(
+            islice(
+                DDGS(timeout=8).news(topic, region="br-pt", timelimit=period, max_results=12), 12
+            )
+        )
+        if any(not isinstance(row, dict) for row in candidate_rows):
+            raise ValueError("Resposta inválida do provedor de notícias.")
+        rows = candidate_rows
         successful_providers += 1
     except Exception:
+        rows = []
         check_control()
         failed_providers.append("DuckDuckGo")
     check_control()
