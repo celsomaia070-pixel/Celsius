@@ -112,11 +112,10 @@ _RESEARCH_TOOLS = {"pesquisar_web", "pesquisar_google", "pesquisar_noticias", "n
 
 
 def _has_verifiable_web_evidence(result: object) -> bool:
-    """Return whether a tool result contains an actual web source URL."""
-    text = str(result or "")
-    if not text or text.lower().startswith(("erro", "nenhuma fonte web")):
-        return False
-    return bool(re.search(r"https?://[^\s)\]>]+", text, re.IGNORECASE))
+    """Reject bare URLs and failure text masquerading as research evidence."""
+    from core.web_evidence_quality import assess_web_evidence
+
+    return assess_web_evidence(result).usable
 
 
 def requires_research_evidence(task: dict) -> bool:

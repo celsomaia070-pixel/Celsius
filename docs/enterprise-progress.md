@@ -3695,3 +3695,65 @@ JUnit/logs em
 e relógio local, avaliação factual dos resultados. E5 documental,
 E6 global, comunicação externa com garantia de entrega e demais
 etapas não liberadas por esta validação.
+
+
+## E6.4 — Qualidade mínima das fontes de pesquisa pública (12/10/2026)
+
+**Motivo:** a validação anterior do agente para tarefas de pesquisa aceitava
+qualquer URL presente no texto devolvido por uma ferramenta. Assim, uma URL
+solta em uma mensagem de erro poderia parecer evidência. Além disso,
+resultados com uma única origem poderiam ser resumidos como consenso.
+
+**Implementação de escopo restrito:**
+- `core/web_evidence_quality.py` inspeciona apenas blocos dedicados
+  `[FONTE_WEB]` com conteúdo descritivo e uma linha `URL:` válida.
+  Não realiza DNS nem acesso a páginas. Links HTTP(S) inválidos,
+  locais/privados, com credenciais, porta não padrão ou variantes
+  numéricas de loopback são rejeitados. A URL de fonte é **referência
+  candidata**, não prova da verdade do artigo nem de sua leitura integral.
+- `ai.task_runtime._has_verifiable_web_evidence` passa a exigir essa
+  estrutura em lugar da presença de uma URL arbitrária. O ramo de
+  pesquisa em `ai.react` avisa o modelo quando há apenas uma origem
+  e orienta a não apresentar confirmação independente inexistente.
+- `core.web_research._dated_news` rejeita entradas com URLs
+  inadequadas antes de compor evidências. `news_digest` não renderiza
+  links inválidos; respostas com fontes legítimas de uma só origem
+  incluem **cobertura limitada / ausência de confirmação independente**.
+  Múltiplas origens de links tampouco são classificadas automaticamente
+  como fatos provados.
+- `core.commands.pesquisar_web` filtra referências públicas antes
+  da exibição, inclusive no fallback do Bing, e inclui ressalva de
+  qualidade da evidência nas respostas de pesquisa genérica.
+- Mantidos E6.1 (indisponibilidade de provedores), E6.2 (gate offline),
+  E6.3 (cache curto temporal e por conta). Nenhuma modificação nos
+  arquivos de usuários, no GGUF, no estoque e no índice de PDFs.
+
+**Limites explícitos:** avaliação sintática/estrutural de referências,
+não verificação de conteúdo completo, reputação da editora, confirmação
+factual automatizada, independência editorial real nem leitura de
+artigos. Uma origem de domínio diferente pode republicar a mesma notícia.
+Os testes usam URLs e resultados sintéticos; aceite humano com buscas
+reais no chat normal continua pendente. A falha anterior com
+`Biblia.pdf`, João 4:12–33, permanece adiada e **reprovada**;
+E5 e E6 globais não estão concluídas.
+
+**Bateria dirigida:** 105 casos aprovados sem falhas. Inclui teste
+integrado do chat normal: uma manchete com endereço inválido foi
+descartada e não chegou à resposta, sem carregar GGUF. Ruff aprovado.
+
+
+**E6.4 — fechamento da regressão automática (12/10/2026):**
+teste dirigido de pesquisa/E6.1–E6.4, navegador e Chat normal:
+**105 aprovados, nenhuma falha**, com fixtures sintéticas,
+sem rede externa. JavaScript do Celsius Web: **47/47 aprovados**.
+Python geral `-m "not slow and not integration and not real_model"`:
+**3.309 aprovados, 3 ignorados, 10 excluídos, nenhuma falha**,
+código de saída **0**, 392,89 s. Foram emitidos 667.163 warnings
+de testes/dependências, para triagem separada; não equivalem a
+reprovação. Ruff passou nos arquivos modificados.
+Logs/JUnit privados em
+`.tmp/enterprise-plan/E64-source-quality-20261012/full.log`,
+`full.xml` e `node.log`, fora do Git.
+O usuário ainda não homologou este recorte com notícias e páginas
+reais no chat Web. Nenhum conteúdo de usuário foi consultado
+ou alterado, e os arquivos privados fora do Git foram preservados.

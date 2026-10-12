@@ -2613,6 +2613,7 @@ def loop_react(
         )
     ):
         from ai.task_runtime import _has_verifiable_web_evidence
+        from core.web_evidence_quality import assess_web_evidence
 
         query = query_from_history(pergunta, history)
         name = "pesquisar_noticias" if "noticia" in _normalize(query) else "pesquisar_web"
@@ -2693,11 +2694,14 @@ def loop_react(
             if fn_chunk:
                 fn_chunk(response)
             return response, [PassoReact("resposta", response)]
+        quality_note = assess_web_evidence(research_evidence).note
         mensagens.append(
             {
                 "role": "user",
                 "content": (
-                    "Sintetize as fontes consultadas para responder ao pedido original. "
+                    quality_note
+                    + " "
+                    + "Sintetize as fontes consultadas para responder ao pedido original. "
                     "Use somente fatos presentes nos resultados; cite os links retornados. "
                     "Para notícias, respeite as datas verificadas e explique o impacto com base no resumo. "
                     "Não afirme que leu artigos completos quando recebeu apenas títulos e resumos. "

@@ -174,6 +174,7 @@ def pesquisar_web(texto):
     from core.message_intent import has_local_source
     from core.operation_control import check_control
     from core.research_network_policy import OFFLINE_RESEARCH_MESSAGE, public_research_allowed
+    from core.web_evidence_quality import acceptable_source_url, assess_web_evidence
     from core.web_research import search_news
 
     check_control()
@@ -199,9 +200,9 @@ def pesquisar_web(texto):
             title = str(item.get("title", "")).strip()
             body = str(item.get("body", "")).strip()
             href = str(item.get("href", item.get("url", ""))).strip()
-            if not href:
+            if not acceptable_source_url(href) or not title:
                 continue
-            resultados.append(f"[FONTE_WEB] {title}\n{body}\nURL: {href}")
+            resultados.append(f"[FONTE_WEB] {title[:300]}\n{body[:700]}\nURL: {href}")
     except Exception:
         check_control()
         # DuckDuckGo occasionally responds successfully but yields no parsed
@@ -212,6 +213,7 @@ def pesquisar_web(texto):
             resultados.extend(
                 f"[FONTE_WEB] {item['title']}\n{item['body']}\nURL: {item['href']}"
                 for item in fallback
+                if acceptable_source_url(item.get("href", "")) and item.get("title")
             )
         except Exception:
             check_control()
@@ -225,6 +227,7 @@ def pesquisar_web(texto):
             resultados.extend(
                 f"[FONTE_WEB] {item['title']}\n{item['body']}\nURL: {item['href']}"
                 for item in fallback
+                if acceptable_source_url(item.get("href", "")) and item.get("title")
             )
         except Exception:
             check_control()
@@ -236,8 +239,9 @@ def pesquisar_web(texto):
         return "Nenhuma fonte web verificavel foi encontrada."
     check_control()
     consulted_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    quality = assess_web_evidence("\n\n".join(resultados))
     return (
-        f"Pesquisa realizada em {consulted_at}. "
+        f"Pesquisa realizada em {consulted_at}. " + quality.note + "\n"
         "Estes são trechos do buscador, não leitura integral das páginas; "
         "as informações podem mudar depois da consulta.\n\n" + "\n\n".join(resultados)
     )

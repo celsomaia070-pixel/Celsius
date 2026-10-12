@@ -15,6 +15,7 @@ from core.network_security import validate_public_http_url
 from core.operation_control import check_control
 from core.research_evidence_cache import VerifiedNewsCache
 from core.resource_access import current_principal
+from core.web_evidence_quality import acceptable_source_url, assess_web_evidence
 
 # In-memory only. No private records and no stale response after the deadline.
 _NEWS_EVIDENCE_CACHE = VerifiedNewsCache(ttl_seconds=120, max_entries=64)
@@ -302,16 +303,20 @@ def news_digest(evidence: str) -> str:
     if "[FONTE_WEB]" not in evidence:
         return evidence
     header, *blocks = evidence.split("[FONTE_WEB] ")
+    quality = assess_web_evidence(evidence)
+    if not quality.usable:
+        return quality.note
     parts = [
         "**Notícias encontradas**",
         header.strip(),
+        quality.note,
         "Seleção por potencial impacto em tecnologia, pesquisa, investimento e regulação; até duas notícias por fonte.",
     ]
     for index, block in enumerate(blocks, 1):
         lines = block.strip().splitlines()
         values = dict(line.split(": ", 1) for line in lines[1:] if ": " in line)
         url = values.get("URL", "")
-        if not lines or not url.startswith(("https://", "http://")):
+        if not lines or url not in quality.valid_urls:
             continue
         title = lines[0].replace("[", "(").replace("]", ")")
         parts.append(
@@ -327,11 +332,7 @@ def _dated_news(rows: list[dict], start: date, end: date) -> list[dict]:
     for row in rows:
         published = _publication_date(row.get("date", ""))
         url = str(row.get("url", row.get("href", "")))
-        if (
-            not published
-            or not start <= published.date() < end
-            or not url.startswith(("http://", "https://"))
-        ):
+        if not published or not start <= published.date() < end or not acceptable_source_url(url):
             continue
         title = clean_html(row.get("title", ""))
         if not title:
