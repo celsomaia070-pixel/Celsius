@@ -457,16 +457,19 @@ class WhatsAppService:
         for item in self.outbox.pending(self._self_ids):
             if self._state != "connected" or self._owner() is None:
                 return
+            if not self.outbox.claim(item["id"], item["jid"]):
+                continue
             payload = json.loads(item["payload"])
             authorization = payload.pop("authorization", None)
             if not self._delivery_allowed(authorization):
-                self.outbox.mark(item["id"], "failed", "Autorização da entrega indisponível.")
+                self.outbox.transition(
+                    item["id"], "sending", "failed", "Autorização da entrega indisponível."
+                )
                 self._error = (
                     "Um resultado não pôde ser enviado: confira as permissões e solicite "
                     "um novo pedido com acesso explícito."
                 )
                 continue
-            self.outbox.mark(item["id"], "sending")
             try:
                 if item["kind"] == "document":
                     output = self.coordinator.outputs.get(payload["attachment_id"])
@@ -480,23 +483,27 @@ class WhatsAppService:
                     }
                 self._rpc("send", jid=item["jid"], **payload)
             except DeliveryUnavailableError:
-                self.outbox.mark(item["id"], "queued")
+                self.outbox.transition(item["id"], "sending", "queued")
                 self._error = (
                     "Resultado salvo. A entrega será retomada quando o WhatsApp reconectar."
                 )
                 return
             except (FileNotFoundError, ChatNotFoundError, ValueError):
-                self.outbox.mark(item["id"], "failed", "Arquivo indisponível para entrega.")
+                self.outbox.transition(
+                    item["id"], "sending", "failed", "Arquivo indisponível para entrega."
+                )
                 self._error = "Um arquivo não pôde ser enviado. Confira os anexos no computador."
             except (RuntimeError, OSError):
-                self.outbox.mark(item["id"], "uncertain", "Entrega sem confirmação do WhatsApp.")
+                self.outbox.transition(
+                    item["id"], "sending", "uncertain", "Entrega sem confirmação do WhatsApp."
+                )
                 self._error = (
                     "Resultado salvo, mas a entrega não foi confirmada. "
                     "Confira a conversa e use REENVIAR RESULTADO se necessário."
                 )
                 return
             else:
-                self.outbox.mark(item["id"], "sent")
+                self.outbox.transition(item["id"], "sending", "sent")
 
     def _set_state(self, message_id, state, job_id=""):
         with self._lock:

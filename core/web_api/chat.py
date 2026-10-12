@@ -24,6 +24,7 @@ class ChatMessageRequest(BaseModel):
     agent_mode: str = ""
     work_agents: list[str] = Field(default_factory=list)
     work_mode: bool = False
+    request_id: str = Field(default="", max_length=80, pattern=r"^(?:[A-Za-z0-9_-]{12,80})?$")
     access_modules: list[str] = Field(default_factory=list, max_length=12)
 
     @field_validator("access_modules")
@@ -132,6 +133,7 @@ async def send_message(payload: ChatMessageRequest, request: Request) -> dict:
             agent_mode=payload.agent_mode,
             work_agents=payload.work_agents,
             work_mode=payload.work_mode,
+            request_id=payload.request_id,
             access_identity=str(getattr(user, "id", "") or ""),
         )
     except ChatBusyError as exc:

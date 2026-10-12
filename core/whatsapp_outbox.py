@@ -56,6 +56,27 @@ class WhatsAppOutbox:
             ).fetchall()
         return [dict(row) for row in rows if row["jid"] in self_ids]
 
+    def claim(self, delivery_id, jid):
+        """Reserve a queued delivery atomically before transport I/O."""
+        with connect(self.path) as db:
+            return bool(
+                db.execute(
+                    "UPDATE deliveries SET state='sending',error='' "
+                    "WHERE id=? AND jid=? AND state='queued'",
+                    (delivery_id, jid),
+                ).rowcount
+            )
+
+    def transition(self, delivery_id, expected, state, error=""):
+        """Only the current state can advance to a transport outcome."""
+        with connect(self.path) as db:
+            return bool(
+                db.execute(
+                    "UPDATE deliveries SET state=?,error=? WHERE id=? AND state=?",
+                    (state, error, delivery_id, expected),
+                ).rowcount
+            )
+
     def mark(self, delivery_id, state, error=""):
         with connect(self.path) as db:
             db.execute(
@@ -77,14 +98,15 @@ class WhatsAppOutbox:
     def retry_latest(self, jid):
         with connect(self.path) as db:
             latest = db.execute(
-                "SELECT group_id FROM deliveries WHERE jid=? ORDER BY created DESC LIMIT 1", (jid,)
+                "SELECT group_id FROM deliveries WHERE jid=? ORDER BY created DESC,id DESC LIMIT 1",
+                (jid,),
             ).fetchone()
             if not latest:
                 return False
             return bool(
                 db.execute(
                     "UPDATE deliveries SET state='queued',error='' "
-                    "WHERE group_id=? AND jid=? AND state IN ('uncertain','failed')",
+                    "WHERE group_id=? AND jid=? AND state='uncertain'",
                     (latest["group_id"], jid),
                 ).rowcount
             )

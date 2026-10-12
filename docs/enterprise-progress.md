@@ -3757,3 +3757,74 @@ Logs/JUnit privados em
 O usuário ainda não homologou este recorte com notícias e páginas
 reais no chat Web. Nenhum conteúdo de usuário foi consultado
 ou alterado, e os arquivos privados fora do Git foram preservados.
+
+## E6.5 — Reserva de entrega e idempotência de ingresso Web (12/10/2026)
+
+**Escopo executado:** confiabilidade de *resultados* enviados pelo WhatsApp
+e prevenção de reenvio acidental do *mesmo POST* no chat normal Web;
+não altera o GGUF, o estoque nem os registros de clientes.
+
+**Outbox WhatsApp:** `WhatsAppOutbox.claim(id,jid)` usa um
+`UPDATE ... WHERE state='queued' AND jid=?` atômico em SQLite. Duas
+rotinas/processos que lerem o mesmo snapshot da fila não reservam
+simultaneamente a mesma entrega. A transição de `sending` para
+`queued` (somente indisponibilidade *antes* da tentativa), `sent`
+(confirmação da ponte), `uncertain` (sem confirmação) ou `failed`
+(arquivo/permissão/registro inválidos) usa comparação de estado.
+Itens `sending` encontrados na inicialização são classificados como
+incertos, **não** reenviados automaticamente. `REENVIAR RESULTADO`
+reabre apenas entregas `uncertain` do **último grupo de resultado**
+daquele JID, sem reexecutar a tarefa original. `failed` por autorização
+revogada, anexo ausente ou corrupção de registro não é reaberto pelo
+atalho. Um novo pedido com autorização válida continua sendo o caminho
+para uma nova operação. O status `sent` significa apenas que o
+adaptador do WhatsApp confirmou a aceitação da solicitação, **não**
+que o destinatário recebeu ou leu; mensagem para envio a contatos foi
+ajustada para não prometer leitura/recebimento.
+
+**Ingresso HTTP do Chat normal:** o navegador manda um `request_id`
+opaco gerado uma vez por tentativa de envio; o backend valida
+sintaxe, guarda por conta e fingerprint dos parâmetros do turno em
+`ChatCoordinator`, sob a mesma trava da criação do trabalho.
+O mesmo POST repetido retorna **o job original**, sem adicionar
+mensagem ao histórico nem executar novamente uma possível operação.
+Reutilizar a chave com outro conteúdo é erro 400; clientes antigos sem
+`request_id` permanecem compatíveis e cada pedido intencional gera
+uma nova chave. O frontend tem fallback de geração para browsers onde
+`crypto.randomUUID` não está disponível.
+
+**Limitações importantes:** a tabela de idempotência HTTP é **em
+memória**; não certifica replay seguro após reinicialização do
+servidor/processo nem operações independentes com chaves diferentes.
+Nenhum sistema consegue comprovar entrega exatamente uma vez em rede
+externa sem cooperação/identificadores do transporte. Também não
+altera a semântica de comandos de confirmação repetidos em outros
+módulos ou `_reply` para avisos de controle WhatsApp. O outbox
+SQLite protege concorrência de retirada com `claim`, mas pressupõe
+uma instância principal do serviço WhatsApp para recuperação de
+`sending` em reinicializações. E6 permanece parcial. PDF Bíblia,
+João 4:12–33, segue reprovado/adiado.
+
+**Validação direcionada inicial:** 138 testes Python aprovados,
+nenhuma falha, incluindo testes sintéticos de POST HTTP repetido e
+concorrência de claim, resultados incertos, falhas de autorização,
+segregação por conta e preservação dos cenários anteriores.
+Nenhuma mensagem real foi enviada a terceiros, nenhum estoque
+ou arquivo do usuário foi modificado.
+
+
+**E6.5 — fechamento da regressão automatizada (12/10/2026):**
+bateria de WhatsApp, concorrência, ingressos Web e filas **138
+aprovados, zero falhas**. Suíte JavaScript completa: **47/47
+aprovados**. Regressão Python `-m "not slow and not integration and
+not real_model"`: **3.320 aprovados, 3 ignorados, 10 excluídos,
+zero falhas** em 419,98 s, conforme relatório JUnit e log integral.
+672.475 avisos de bibliotecas/testes continuam para triagem
+futura, sem reprovação. Ruff aprovado no recorte.
+Logs em
+`.tmp/enterprise-plan/E65-delivery-idempotency-20261012/full.log`,
+`full.xml` e `node.log` (não versionados).
+Homologação humana com reconexão real do WhatsApp e repetição do
+POST por uma conexão instável permanece pendente. O recorte
+não garante exatamente uma execução depois de reiniciar o
+servidor Web nem entrega final a um destinatário.

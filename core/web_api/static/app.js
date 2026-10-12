@@ -5067,6 +5067,9 @@ async function sendMessage() {
   const message = typedMessage || "Analise o arquivo anexado.";
   // The server classifies intent once; Work also supports normal conversation.
   const submittedMessage = message;
+  // A single HTTP submit has one opaque key even if auth refresh retries it.
+  // A new intentional send gets a new key, even when the text is identical.
+  const submissionId = window.crypto?.randomUUID?.() || `submit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
   stopSpeech();
   const selectedFiles = [...state.files];
   let accepted = false;
@@ -5114,6 +5117,7 @@ async function sendMessage() {
       method: "POST",
       json: {
         message: submittedMessage,
+        request_id: submissionId,
         conversation_id: state.conversationId,
         attachment_ids: attachmentIds,
         model_id: state.modelId,

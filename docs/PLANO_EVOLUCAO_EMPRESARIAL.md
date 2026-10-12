@@ -221,7 +221,7 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | E3 | E0; instrumentação de E2 | Configuração efetiva e fallback; depois orçamento de contexto | Em andamento |
 | E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Em andamento |
 | E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | Pendente |
-| E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1 (falhas de fontes), E6.2 (gate offline) e E6.3 (cache temporal) e E6.4 (qualidade estrutural das fontes e cautela nas conclusões) validadas em recortes; gate documental E5 e E6 global ainda pendentes |
+| E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1–E6.4 (evidências públicas, offline, cache e fontes) e E6.5 (deduplicação de envios/ingresso HTTP) validadas automaticamente em recortes; gate documental E5 e E6 global ainda pendentes |
 | E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | Pendente |
 | E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | Pendente |
 | E9 | Etapas aprovadas no escopo do piloto | Piloto, comparação e dossiê | Pendente |

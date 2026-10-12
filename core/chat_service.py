@@ -8,6 +8,8 @@ não substitui as verificações de segurança das ferramentas.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import logging
 import re
 import threading
@@ -182,6 +184,9 @@ class ChatCoordinator:
             max_workers=1, thread_name_prefix="CelsiusLocalRead"
         )
         self._jobs: dict[str, ChatJob] = {}
+        # Best-effort process-lifetime HTTP submission deduplication. A duplicate
+        # key returns the same job, never dispatches another potentially mutable action.
+        self._request_keys: dict[tuple[str, str], tuple[str, str]] = {}
         self._active_job_id = ""
         self._lock = threading.RLock()
         self._closed = False
@@ -220,11 +225,14 @@ class ChatCoordinator:
         access_identity: str = "",
         enabled_module_ids: list[str] | None = None,
         on_job_created: Callable[[str, str], None] | None = None,
+        request_id: str = "",
     ) -> dict[str, Any]:
         metrics = TurnMetrics()
         from core.resource_access import current_principal, current_resolver
 
         principal = current_principal()
+        if request_id and not re.fullmatch(r"[A-Za-z0-9_-]{12,80}", request_id):
+            raise ValueError("Identificador de requisição inválido.")
         if principal.id != "local":
             access_identity = principal.id
         clean_message = (message or "").strip()
@@ -235,6 +243,26 @@ class ChatCoordinator:
             raise ValueError("Envie no maximo 10 anexos por mensagem.")
         stored_attachments = self.attachments.resolve(attachment_ids)
         original_message = clean_message
+        request_fingerprint = (
+            hashlib.sha256(
+                json.dumps(
+                    {
+                        "message": original_message,
+                        "conversation_id": conversation_id,
+                        "attachments": attachment_ids,
+                        "model_id": model_id,
+                        "agent_mode": agent_mode,
+                        "work_mode": work_mode,
+                        "work_agents": work_agents or [],
+                        "source": source,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest()
+            if request_id
+            else ""
+        )
         with bind_metrics(metrics), phase("routing", metrics=metrics):
             access = preflight_access(
                 clean_message,
@@ -293,6 +321,21 @@ class ChatCoordinator:
                 raise ChatBusyError(
                     "O serviço está encerrando; tente novamente após iniciar o Celsius."
                 )
+            if request_id:
+                existing = self._request_keys.get((principal.id, request_id))
+                if existing is not None:
+                    recorded_fingerprint, job_id = existing
+                    if recorded_fingerprint != request_fingerprint:
+                        raise ValueError(
+                            "Identificador reutilizado com conteúdo diferente. Crie um novo pedido."
+                        )
+                    existing_job = self._jobs.get(job_id)
+                    if existing_job is None:
+                        raise ChatBusyError(
+                            "Este pedido já foi recebido, mas não está mais na memória. "
+                            "Confira o histórico antes de reenviar."
+                        )
+                    return existing_job.public_dict()
             if conversation_id:
                 self.get_conversation(conversation_id)
             pending = [
@@ -358,6 +401,8 @@ class ChatCoordinator:
                 principal_resolver=current_resolver(),
             )
             self._jobs[job.id] = job
+            if request_id:
+                self._request_keys[(principal.id, request_id)] = (request_fingerprint, job.id)
             if lane == "model" and not active_running:
                 self._active_job_id = job.id
             self._prune_jobs()
