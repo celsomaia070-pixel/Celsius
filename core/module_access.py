@@ -180,7 +180,11 @@ def parse_module_access(text: str, *, selected_modules: Iterable[str] = ()) -> M
     body = strip_task_prefix(original)
     body = _GREETING.sub("", body, count=1)
     body = re.sub(r"^por favor[\s,]+", "", body, count=1, flags=re.I)
-    prefix = re.match(r"^acesse\b[\s:,]*", body, re.I)
+    prefix = re.match(
+        r"^(?:(?:entre|entra)[\s,.:;]+)?(?:acesse|acessa|acessar)\b[\s:,]*",
+        body,
+        re.I,
+    )
     if not prefix:
         return ModuleAccessRequest(original, original, selected)
     tail = body[prefix.end() :]

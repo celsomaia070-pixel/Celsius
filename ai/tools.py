@@ -1134,10 +1134,25 @@ def _tool_listar_estoque() -> str:
     return resultado.strip()
 
 
-def _tool_buscar_item_estoque(query: str) -> str:
+def _tool_buscar_item_estoque(query: str, apenas_quantidade: bool = False) -> str:
     from core.inventory import get_inventory_service
 
     service = get_inventory_service()
+    if apenas_quantidade:
+        from core.stock_name_resolution import resolve_spoken_stock_name
+
+        match = resolve_spoken_stock_name(query, service.get_all_items())
+        if match.item is None:
+            if match.match_type == "ambiguous":
+                candidates = ", ".join(match.candidates)
+                return (
+                    f"Encontrei nomes parecidos com '{query}': {candidates}. "
+                    "Qual deles deseja consultar? Nenhuma quantidade foi alterada."
+                )
+            return f"Nao encontrei o item '{query}' cadastrado no estoque."
+        item = match.item
+        unidade = "unidade" if item.quantidade == 1 else "unidades"
+        return f"**{item.nome}**: **{item.quantidade} {unidade}** no estoque."
     itens = service.buscar(query)
     advisory = ""
     if not itens:
@@ -2184,7 +2199,11 @@ REGISTRO_FERRAMENTAS = [
                 "query": {
                     "type": "string",
                     "description": "Nome ou categoria do item para buscar",
-                }
+                },
+                "apenas_quantidade": {
+                    "type": "boolean",
+                    "description": "Quando verdadeiro, retorna somente o saldo de um produto inequívoco; não lista o estoque completo.",
+                },
             },
             "required": ["query"],
         },

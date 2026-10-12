@@ -3459,3 +3459,50 @@ com estoque de teste e microfone, ambas as falas reportadas, confirmar
 item/quantidade apresentados e verificar que só uma movimentação
 autorizada aparece no extrato, com saldo correto. O áudio real e
 a concorrência da instalação não foram exercitados nesta bateria.
+
+## H3 — Consulta pontual de quantidade em estoque pelo Celsius Web (12/10/2026)
+
+**Aceite humano H2 recebido:** o usuário confirmou funcionamento aceitável dos dois
+comandos por voz — baixa de 3 unidades da Marreta do Thor e de 8 unidades do
+Arame em pó — com autorizações por fala (`autorizar`/`confirmar`). Trata-se de
+homologação de movimentação real na interface Web relatada pelo operador,
+não de inspeção independente dos saldos e auditorias.
+
+**Nova falha reportada:** ao perguntar o saldo específico de "esticador de
+parafuso", o Celsius retornava a lista completa de itens. Solução H3:
+`stock_quantity_read_arguments` analisa perguntas completas de saldo
+individual de forma genérica, incluindo variações faladas de
+`acesse estoque e veja quantas unidades eu tenho do [produto]`.
+Uma rota `read` escolhe a ferramenta existente `buscar_item_estoque`
+com o novo argumento opcional `apenas_quantidade=True`, sem iniciar o GGUF
+e sem solicitar ou executar baixas. A ferramenta usa exclusivamente os
+nomes cadastrados no módulo ESTOQUE, reutilizando
+`resolve_spoken_stock_name` da H2 para reconhecer pequenas variações.
+O resultado mostra SOMENTE nome canônico e saldo do produto encontrado,
+sem listar outros itens ou expor os IDs do catálogo. Nomes ausentes
+recebem resposta de ausência, e ambiguidades exigem esclarecimento; não
+inventa quantidade. Perguntas genéricas de listagem continuam com
+`listar_estoque` e pedidos com segunda ação não são desviados.
+
+O parser de autorização de fonte foi ampliado para os preâmbulos falados
+`acessa estoque` e `entra, acessa o estoque`, mantendo a liberação
+explícita do módulo, vínculo à identidade e separação de fontes privadas.
+Nenhum dado real de estoque é utilizado pelos testes sintéticos.
+A preferência de interface principal segue Celsius Web; este ajuste
+é no backend servido ao navegador. Teste de voz físico e verificação
+humana do saldo individual ainda serão necessários, sem retirar a
+homologação já recebida das baixas H2.
+
+**H3 — validação automatizada final (12/10/2026):** teste de leitura pontual
+de produto em fluxo completo de conversa web autenticada com dados sintéticos
+passou, comprovando rota `read` que não carrega GGUF, preserva módulo/conta e
+retorna apenas nome/quantidade do item consultado, sem alterar saldo. Bateria
+direcionada de roteamento/acesso/estoque: **336 aprovados**, zero falhas;
+Ruff aprovado. Suíte JavaScript do Celsius Web: **47/47**. Suíte completa
+Python `-m "not slow and not integration and not real_model"`:
+**3.249 aprovados, 3 ignorados, 10 excluídos e zero falhas**, código
+de saída 0, 529,16 segundos. Relatórios JUnit e logs em
+`.tmp/enterprise-plan/H3-stock-quantity-20261012/`.
+Os 643.412 warnings exigem triagem separada. O comportamento de áudio
+real com o novo pedido de saldo individual ainda depende da homologação
+física pelo operador; não se deve considerar homologado sem ela.

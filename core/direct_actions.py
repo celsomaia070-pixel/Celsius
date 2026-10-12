@@ -129,8 +129,57 @@ def document_list_arguments(text: str) -> dict | None:
     return None
 
 
+def stock_quantity_read_arguments(text: str) -> dict | None:
+    """Recognize a complete, single-item stock balance question from speech.
+
+    Name matching happens against the real authorized inventory inside the
+    tool. This parser never reads the catalog or treats similar names as IDs.
+    """
+    words = _read_words(text)
+    request = re.sub(
+        r"^(?:(?:me )?(?:diga|informe|mostre|mostra|veja|ve|verifique|confira|"
+        r"consulte|consultar|traga|busque|procure|quero saber|preciso saber) )+",
+        "",
+        words,
+    )
+    request = re.sub(r"^por favor ", "", request)
+    quantifier = (
+        r"(?:quantas? (?:unidades?|pecas?|itens?|quantidades?)"
+        r"(?: (?:eu |nos )?(?:tenho|temos|ha|existem|tem|restam))?"
+        r"|quanto(?:s)? (?:eu |nos )?(?:tenho|temos|tem|ha|restam)"
+        r"|qual(?: e)? (?:a )?(?:quantidade|saldo)"
+        r"|(?:(?:a|o) )?(?:quantidade|saldo)(?: atual| disponivel)?)"
+    )
+    prefix = (
+        rf"(?:{quantifier}) (?:que (?:eu )?tenho )?"
+        r"(?:(?:no|em) (?:meu )?estoque )?"
+        r"(?:do|da|de|dos|das) (?:item |produto |material )?"
+    )
+    match = re.fullmatch(prefix + r"(.+)", request)
+    if not match:
+        return None
+    name = match.group(1)
+    name = re.sub(r" (?:no|do) (?:meu )?estoque(?: agora)?$", "", name)
+    name = re.sub(r" agora$", "", name).strip()
+    if (
+        len(name) < 2
+        or len(name) > 160
+        or name in {"estoque", "inventario", "todos", "todas", "itens", "produtos"}
+        or re.search(
+            r"\b(?:depois|tambem|e (?:de|dar|registre|retire|adicione|baixe|"
+            r"exclua|gere|envie|mande|cancele|movimente))\b",
+            name,
+        )
+    ):
+        return None
+    return {"query": name, "apenas_quantidade": True}
+
+
 def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
+    item_query = stock_quantity_read_arguments(text)
+    if item_query is not None:
+        return "buscar_item_estoque", item_query, "inventory"
     filtered = filtered_module_read(text, sources)
     if filtered is not None:
         return filtered
