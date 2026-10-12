@@ -3364,3 +3364,35 @@ Não iniciar E6–E9 antes do diagnóstico e dos aceites ainda abertos. Nenhum
 PDF, dado privado ou tarefa histórica foi regravado.
 
 **H1 — fechamento automatizado (12/10/2026):** Python completo (excluindo slow/integration/real_model): 3.190 aprovados, 3 ignorados, 10 excluídos, zero falhas, cobertura 76,93% (25.060/32.574 linhas), 398,58 s, código 0. Node: 47/47, zero falhas. Ruff e sintaxe JS aprovados. Evidências: `.tmp/enterprise-plan/H1-human-followup-20261012/`. Os 629.891 avisos do pytest necessitam triagem separada. E6–E9 não liberadas: falta homologação com GGUF real, microfone e múltiplas conversas no navegador.
+
+**H1 — smoke adicional com navegador e GGUF (12/10/2026):**
+`scripts/smoke_h1_chat_ui.py` abriu Edge/Chromium headless com os HTML,
+JS e CSS reais do Celsius, mas somente HTTP simulado. Enviou duas
+conversas com tarefas pendentes, navegou entre elas e confirmou que os
+resultados não se misturam nem interrompem os trabalhos em fila. Verificou
+um mapeamento fictício de aprovação de saída por voz, tela a 390 e 320 px,
+limpeza no logout e ausência de erros de página. Resultado: **passed**,
+zero chamadas a banco real/modelo/estoque/terceiros. Capturas em pasta
+temporária do teste, fora do Git. O teste existente
+`scripts/smoke_module_access_ui.py` também retornou **passed** no Edge
+com API sintética e controles reais.
+
+**Teste de GGUF real (uma amostra, sem ferramentas):** modelo local
+Qwen3 8B Q4_K_M (~4,68 GiB), RX 7600 usando backend Vulkan. No
+benchmark sintético `scripts/benchmark_agent_context.py` o modo
+`brief=True` carregou em ~8,4 s e respondeu em ~3,1 s, sem solicitar
+ferramentas, **mas não apresentou o cálculo esperado**; esta amostra
+não recebe aceite de qualidade. Repetição com raciocínio habilitado
+(`brief=False`) concluiu com `finish_reason=stop`, **resultado
+esperado identificado**, sem chamada de ferramenta indevida, geração
+~17,6 s. São amostras pontuais de inferência, não equivalem à
+homologação completa do produto/voz/documentos ou metas de latência
+p95. O avaliador não armazena texto privado ou execução de ferramenta.
+Evidências internas em
+`.tmp/enterprise-plan/H1-human-followup-20261012/`.
+
+**Decisão de gate:** H1 automatizada e o smoke Chrome/Edge aprovados,
+mas **não liberar E6** até verificar com o aplicativo em uso o resumo do
+PDF longo com fonte/páginas e entrada/saída por microfone com aprovação
+de fato, auditoria, rollback/ausência de duplicidade e duas conversas
+reais sobre o mesmo modelo sem travar. E5 global permanece parcial.
