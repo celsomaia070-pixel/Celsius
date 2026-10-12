@@ -933,6 +933,19 @@ def _try_direct_stock_movement(
         r"\b(?:adicione|adicionar|recebi|recebeu|comprei|comprou|reponha|repor)\b",
     )
     movement = "saida" if any(re.search(p, normalized) for p in output_patterns) else ""
+    inventory_authorized = bool(
+        current_access() is not None
+        and not current_access().denial
+        and current_access().grant.allows("inventory")
+    )
+    if (
+        not movement
+        and (re.search(r"\bestoque\b", normalized) or inventory_authorized)
+        and re.search(r"\bid\s+baixa\b", normalized)
+    ):
+        # ASR can mishear "de baixa" as "ID baixa". Never use this
+        # fallback without an explicit inventory context.
+        movement = "saida"
     if not movement and any(re.search(p, normalized) for p in input_patterns):
         movement = "entrada"
     if not movement:
@@ -951,12 +964,10 @@ def _try_direct_stock_movement(
     if quantity <= 0:
         return "A quantidade da movimentacao deve ser maior que zero."
 
-    requested_name = amount_match.group(2).strip(" .,-")
-    requested_name = re.sub(
-        r"\s+(?:do|no|em meu|do meu)\s+(?:estoque|inventario)\s*$",
-        "",
-        requested_name,
-    ).strip()
+    from core.stock_name_resolution import clean_spoken_stock_name, resolve_spoken_stock_name
+
+    original_name = amount_match.group(2).strip()
+    requested_name = clean_spoken_stock_name(original_name)
     if not requested_name:
         return "Informe qual item deve ser movimentado."
 
@@ -969,23 +980,23 @@ def _try_direct_stock_movement(
         logger.error("Falha ao consultar estoque para movimentacao: %s", exc, exc_info=True)
         return "Nao consegui consultar o estoque local para registrar a movimentacao."
 
-    exact = [item for item in items if _normalized_text(item.nome) == requested_name]
-    matches = exact or [
-        item
-        for item in items
-        if requested_name in _normalized_text(item.nome)
-        or _normalized_text(item.nome) in requested_name
-    ]
-    if not matches:
-        # Without explicit stock wording, this may be a command for another module.
-        if not re.search(r"\b(?:estoque|inventario|item|unidade)\b", normalized):
+    resolved = resolve_spoken_stock_name(requested_name, items)
+    if resolved.match_type == "ambiguous":
+        names = ", ".join(resolved.candidates)
+        return (
+            f"O nome ditado '{requested_name}' pode corresponder a mais de um item: "
+            f"{names}. Informe o nome exato para evitar uma movimentacao incorreta."
+        )
+    if resolved.item is None:
+        # An already-authorized inventory command must fail closed instead of
+        # allowing a model to guess a nonexistent catalog identifier.
+        if not inventory_authorized and not re.search(
+            r"\b(?:estoque|inventario|item|unidade)\b", normalized
+        ):
             return None
         return f"Nao encontrei o item '{requested_name}' no estoque."
-    if len(matches) > 1:
-        names = ", ".join(item.nome for item in matches[:5])
-        return f"Encontrei mais de um item correspondente: {names}. Informe o nome exato."
 
-    item = matches[0]
+    item = resolved.item
     tool_name = "saida_estoque" if movement == "saida" else "entrada_estoque"
     result = executar_ferramenta(
         tool_name,
@@ -993,6 +1004,27 @@ def _try_direct_stock_movement(
         require_approval=True,
         approval_scope=approval_scope,
     )
+    if (
+        isinstance(result, ToolResult)
+        and result.error is not None
+        and result.error.code == ToolErrorCode.APPROVAL_REQUIRED
+    ):
+        # The user must see the real catalog name, not only its opaque ID.
+        # No operation is executed here: the server still requires approval.
+        action = "saida" if movement == "saida" else "entrada"
+        comparison = (
+            f"A transcricao '{requested_name}' corresponde a **{item.nome}**. "
+            if resolved.match_type != "exact"
+            else ""
+        )
+        notice = (
+            f"**Revise antes de autorizar:** {action} de {quantity} unidade(s) "
+            f"do item cadastrado **{item.nome}**. {comparison}"
+            "Se estiver incorreto, cancele.\n\n"
+        )
+        return str(result).replace(
+            "Para executar exatamente esta acao", notice + "Para executar exatamente esta acao", 1
+        )
     return str(result)
 
 

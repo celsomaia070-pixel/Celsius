@@ -182,6 +182,87 @@ def is_access_memory_read(text: str) -> bool:
     return is_local_memory_read(text, source_modules=sources)
 
 
+def _scoped_inventory_approval_request(message: str, *, settings, scope: str):
+    """Resolve one-time inventory consent only from this account/conversation.
+
+    This recognizes user-originated control messages; no LLM response, chat
+    history, or transcribed item name can create approval or widen its scope.
+    """
+    from core.module_access import ModuleAccessRequest
+    from core.resource_access import current_principal, personal_scope
+    from core.tool_approval import get_tool_approval_store
+
+    normalized = normalize_text(message)
+    affirmative = {"autorizar", "autorizo", "confirmo", "confirmar", "pode autorizar"}
+    # "CANCELAR" without a code is an existing WhatsApp/task control command;
+    # never reinterpret it as consent cancellation for a stock movement.
+    negative = {"cancelo", "recuso", "nao autorizo", "nao confirmo"}
+    explicit = re.fullmatch(r"(AUTORIZAR|CANCELAR)\s+([A-Z0-9]{6,12})", message.strip(), re.I)
+    spoken = re.fullmatch(
+        r"(autorizo|confirmo|recuso|cancelo|nao autorizo) "
+        r"(?:a |o )?(entrada|saida|baixa) (?:do |de )?estoque",
+        normalized,
+    )
+    if not explicit and not spoken and normalized not in affirmative | negative:
+        return None
+    if not scope or scope == "new-turn":
+        return ModuleAccessRequest(
+            message, message, error="Abra a conversa que possui a movimentacao pendente."
+        )
+    store = get_tool_approval_store(settings)
+    user_id = current_principal().id
+    qualified_scope = (
+        scope if user_id != "local" and scope.startswith(user_id + ":") else personal_scope(scope)
+    )
+    pending = store.pending_for_scope(
+        scope=qualified_scope, tools=frozenset({"entrada_estoque", "saida_estoque"})
+    )
+    if explicit:
+        action, code = explicit.group(1).upper(), explicit.group(2).upper()
+        matches = [item for item in pending if item.code == code]
+    elif spoken:
+        direction = "saida" if spoken.group(2) == "baixa" else spoken.group(2)
+        action = "CANCELAR" if spoken.group(1) in negative else "AUTORIZAR"
+        matches = [item for item in pending if item.tool == f"{direction}_estoque"]
+    else:
+        action = "CANCELAR" if normalized in negative else "AUTORIZAR"
+        matches = list(pending)
+    if not matches:
+        if explicit:
+            # Work/task checkpoints have their own authorization codes. Do not
+            # intercept a code that does not belong to this tool-approval store.
+            return None
+        return ModuleAccessRequest(
+            message,
+            message,
+            error="Nao ha uma movimentacao de estoque pendente e valida nesta conversa.",
+        )
+    if len(matches) != 1:
+        return ModuleAccessRequest(
+            message,
+            message,
+            error="Ha varias movimentacoes pendentes. Use AUTORIZAR seguido do codigo da operacao correta.",
+        )
+    selected = matches[0]
+    if (
+        selected.scope != qualified_scope
+        or not isinstance(selected.authorization, dict)
+        or selected.authorization.get("scope") != qualified_scope
+        or "inventory" not in selected.authorization.get("modules", ())
+    ):
+        return ModuleAccessRequest(
+            message,
+            message,
+            error="Autorizacao de estoque invalida. Solicite a operacao novamente.",
+        )
+    return ModuleAccessRequest(
+        message,
+        f"{action} {selected.code}",
+        frozenset({"inventory"}),
+        has_access_prefix=True,
+    )
+
+
 def preflight_access(
     message: str,
     *,
@@ -194,8 +275,13 @@ def preflight_access(
     if not access_policy_enabled(settings):
         return None
     with phase("module_access"):
+        control = (
+            _scoped_inventory_approval_request(message, settings=settings, scope=scope)
+            if not attached_paths
+            else None
+        )
         return decide_module_access(
-            parse_module_access(message, selected_modules=selected_modules),
+            control or parse_module_access(message, selected_modules=selected_modules),
             permitted_modules=permitted_modules(settings, enabled_ids),
             scope=scope,
             attached_paths=attached_paths,

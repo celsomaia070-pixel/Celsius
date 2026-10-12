@@ -112,6 +112,39 @@ class ToolApprovalStore:
                     )
             return request
 
+    def pending_for_scope(
+        self, *, scope: str, tools: frozenset[str] = frozenset()
+    ) -> tuple[PendingToolApproval, ...]:
+        """Read-only scoped lookup; never grants consent or consumes approvals."""
+        from core.module_access_checkpoint import access_scope, digest_proposal
+
+        with self._lock:
+            authorized_scope = access_scope(scope)
+            self._purge()
+            if self.path is not None:
+                from core.sqlite_store import connect
+
+                with connect(self.path) as db:
+                    records = [
+                        json.loads(row["checkpoint"])
+                        for row in db.execute(
+                            "SELECT checkpoint FROM tool_approvals WHERE scope=? AND expires>?",
+                            (authorized_scope, time.time()),
+                        )
+                    ]
+                pending = [PendingToolApproval(**record) for record in records]
+            else:
+                pending = [
+                    item for item in self._pending.values() if item.scope == authorized_scope
+                ]
+            return tuple(
+                item
+                for item in pending
+                if (not tools or item.tool in tools)
+                and item.proposal_digest
+                == digest_proposal(item.tool, item.arguments, item.authorization)
+            )
+
     def parse_command(self, text: str) -> tuple[str, str] | None:
         match = _COMMAND.fullmatch(text or "")
         if not match:
@@ -250,11 +283,11 @@ _PERSISTENT_STORES: dict[str, ToolApprovalStore] = {}
 _STORES_LOCK = threading.RLock()
 
 
-def get_tool_approval_store() -> ToolApprovalStore:
+def get_tool_approval_store(settings=None) -> ToolApprovalStore:
     from core.module_access_context import access_policy_enabled
     from core.settings import get_settings
 
-    settings = get_settings()
+    settings = settings or get_settings()
     if access_policy_enabled(settings):
         path = Path(settings.data_dir).resolve() / "tool_approvals.db"
         with _STORES_LOCK:

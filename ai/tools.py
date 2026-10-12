@@ -1139,9 +1139,27 @@ def _tool_buscar_item_estoque(query: str) -> str:
 
     service = get_inventory_service()
     itens = service.buscar(query)
+    advisory = ""
+    if not itens:
+        from core.stock_name_resolution import resolve_spoken_stock_name
+
+        matched = resolve_spoken_stock_name(query, service.get_all_items())
+        if matched.item is not None:
+            itens = [matched.item]
+            advisory = (
+                f"Busca aproximada: '{query}' corresponde possivelmente a "
+                f"'{matched.item.nome}'. Confira o nome completo antes de pedir "
+                "movimentacoes.\n\n"
+            )
+        elif matched.match_type == "ambiguous":
+            suggestions = ", ".join(matched.candidates)
+            return (
+                f"Nome '{query}' ambiguo. Itens possiveis: {suggestions}. "
+                "Solicite o nome exato; nao escolha um ID automaticamente."
+            )
     if not itens:
         return f"Nenhum item encontrado para '{query}'."
-    resultado = f"Resultados da busca por '{query}' ({len(itens)} itens):\n\n"
+    resultado = advisory + f"Resultados da busca por '{query}' ({len(itens)} itens):\n\n"
     for item in itens:
         status = _stock_status_label(item).upper()
         resultado += (

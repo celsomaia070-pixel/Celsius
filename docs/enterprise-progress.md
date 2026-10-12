@@ -3396,3 +3396,66 @@ mas **não liberar E6** até verificar com o aplicativo em uso o resumo do
 PDF longo com fonte/páginas e entrada/saída por microfone com aprovação
 de fato, auditoria, rollback/ausência de duplicidade e duas conversas
 reais sobre o mesmo modelo sem travar. E5 global permanece parcial.
+
+## H2 — Comandos de estoque por voz: nomes variáveis e autorização curta (12/10/2026)
+
+**Evidência recebida na homologação:** áudio "dê baixa em 3 unidades
+do item Marreta do Thor" apareceu na transcrição como "ID baixa em
+3 unidades do item. Marreta do Tor"; o parser procurava indevidamente
+"do item. marreta do tor". Outro turno gerou autorização para saída de
+8 unidades de "Arame em pó" mas rejeitou a resposta curta "Autorizar."
+porque, sem prefixo "acesse", o novo turno não conservava a autorização
+de consulta. Isso não é falta de cadastro necessariamente: são falhas
+distintas de interpretação da fala e roteamento da aprovação.
+
+**Correção genérica, não por produto:** o novo
+`core/stock_name_resolution.py` remove apenas estruturas do comando
+("do item", pontuação, preposições iniciais), normaliza Unicode e
+compara o nome com o catálogo REAL, com prioridade a correspondência
+exata, parcial única e variação ortográfica pequena/inequívoca. Conserva
+números/SKUs, evita selecionar homônimos, recusa empates. O mesmo
+resolvedor atende ao atalho de estoque (`ai/react.py`) e à ferramenta
+`buscar_item_estoque` usada pelo modelo (`ai/tools.py`).
+Não há dicionário de nomes específicos nem dependência de nuvem.
+"ID baixa" só equivale a "dê baixa" se existir contexto de estoque
+literal ou **acesso confiável a ESTOQUE já autorizado no turno**.
+Nome canônico e quantidade são mostrados antes da aprovação, inclusive
+quando a correspondência é aproximada; nenhuma busca altera quantidade.
+
+**Confirmação confiável de múltiplos turnos:** a função
+`pending_for_scope` consulta exclusivamente operações ainda válidas no
+`ToolApprovalStore` com hash da proposta intacto. Mensagens curtas como
+"Autorizar", "Autorizo", "Confirmo" ou "Recuso", e expressões específicas
+"Autorizo a saída do estoque" ou "Recuso a entrada do estoque", podem
+identificar **uma única movimentação** previamente proposta na
+**mesma conversa e identidade autenticada**. Havendo dois candidatos
+compatíveis, exige código; ausência, expiração, revogação ou troca de
+conta resulta em recusa. A autorização original é usada apenas para
+retomar a ação específica, revalidando o módulo e as permissões no
+`restore_access`; não reabre consultas antigas nem libera outros
+módulos. Os códigos de tarefas Work fora desta loja permanecem tratados
+pelo seu fluxo anterior. A transcrição por voz NÃO comprova identidade;
+a sessão e as permissões continuam obrigatórias.
+
+**Aceite técnico limitado:** testes isolados usam nomes e estoques
+sintéticos e verificam quantidade, nome canônico, aprovação uma vez,
+tentativa duplicada, expiração, contexto/conta distintos, autorização
+revogada, ambiguidade, modo Work e regressões. Nenhuma saída real foi
+efetuada nos bancos do usuário. O teste físico com microfone real e
+qualidade acústica de vários locutores ainda precisa de homologação.
+Esta frente H2 não representa avanço para E6 sem o aceite humano H1.
+
+**H2 — regressão final:** `ruff format/check` sem erros, suíte Python
+`-m "not slow and not integration and not real_model"`: **3.228
+aprovados, 3 ignorados, 10 excluídos, zero falhas, saída 0 em 398,64 s**.
+Suíte JavaScript completa: **47/47 aprovados**. Evidências e JUnit:
+`.tmp/enterprise-plan/H2-voice-inventory-20261012/final.log` e
+`final.xml`. O primeiro ciclo de regressão descobriu incompatibilidade
+com `CANCELAR` do WhatsApp; o controle global foi preservado e todos
+os testes específicos e a suíte completa passaram na nova execução.
+Foram emitidos 639.887 warnings pelo pytest, pendentes de triagem.
+**Aceite humano ainda necessário:** repetir em sessão web autenticada,
+com estoque de teste e microfone, ambas as falas reportadas, confirmar
+item/quantidade apresentados e verificar que só uma movimentação
+autorizada aparece no extrato, com saldo correto. O áudio real e
+a concorrência da instalação não foram exercitados nesta bateria.
