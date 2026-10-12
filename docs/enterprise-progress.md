@@ -3880,3 +3880,14 @@ Logs/JUnit, mantidos fora do versionamento:
 `full.xml`, `node.log`. Não foram feitos envios reais, alterações
 de estoque ou consulta a documentos privados. Ainda pendem testes
 de navegação com fontes reais e de desempenho em hardware de produção.
+
+
+**E6.6 — reforço de codificação XML (12/10/2026):** teste adicional
+reproduziu um desvio real: `DOCTYPE` em UTF-16 escapava à inspeção de
+bytes ASCII e era interpretado pelo parser. A entrada RSS agora exige
+UTF-8 (BOM UTF-8 permitido) e recusa bytes NUL ou codificação inválida
+antes de criar a árvore XML. Regressões de UTF-16/LE/BE, UTF-32 e BOM
+UTF-8 foram acrescentadas. **63 testes dirigidos aprovados, zero falhas**
+(RSS, pesquisa, modo offline, navegação com simulações). Nenhuma fonte
+externa foi consultada; o aceite online real e o gate documental E5
+continuam pendentes. Não há mudança de dados empresariais nem de modelos.

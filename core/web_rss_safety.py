@@ -22,10 +22,18 @@ def parse_public_news_rss(payload: bytes) -> list[dict[str, str]]:
         raise ValueError("Feed RSS público vazio ou inválido.")
     if len(payload) > MAX_RSS_BYTES:
         raise ValueError("Feed RSS excede o limite de leitura.")
+    # An XML declaration encoded as UTF-16 bypasses byte-level ASCII checks.
+    # Google News serves UTF-8; reject other encodings and embedded NULs.
+    if b"\x00" in payload:
+        raise ValueError("Feed RSS usa codificação XML não permitida.")
+    try:
+        xml_text = payload.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Feed RSS deve usar codificação UTF-8.") from exc
     if _UNSAFE_XML_DECLARATION.search(payload):
         raise ValueError("Feed RSS contém declaração XML não permitida.")
 
-    root = ET.fromstring(payload)
+    root = ET.fromstring(xml_text)
     if root.tag != "rss" or root.find("./channel") is None:
         raise ValueError("Resposta XML não corresponde a feed RSS esperado.")
 

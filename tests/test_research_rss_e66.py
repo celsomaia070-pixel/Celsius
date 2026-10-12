@@ -181,3 +181,21 @@ def test_normal_web_chat_invalid_rss_does_not_invent_news_or_load_model(monkeypa
         assert "[FONTE_WEB]" not in job["response"]
     finally:
         coordinator.shutdown()
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_encoded_doctype_cannot_bypass_xml_declaration_check(encoding):
+    document = (
+        "<?xml version='1.0' encoding='UTF-16'?>"
+        "<!DOCTYPE rss [<!ENTITY expanded 'untrusted'>]>"
+        "<rss><channel><item><title>&expanded;</title></item></channel></rss>"
+    )
+    with pytest.raises((ValueError, ET.ParseError)):
+        safe.parse_public_news_rss(document.encode(encoding))
+
+
+def test_utf8_bom_feed_remains_supported():
+    assert (
+        safe.parse_public_news_rss(b"\xef\xbb\xbf" + rss(item()))[0]["title"]
+        == "Pesquisa publicada"
+    )
