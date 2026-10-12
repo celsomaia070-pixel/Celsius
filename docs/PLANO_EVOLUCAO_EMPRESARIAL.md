@@ -1825,3 +1825,50 @@ DOCXs e 37 rascunhos pessoais ficaram fora do Git. O aceite
 não autorização para eliminação física nem aceite empresarial E4
 em cliente real. Backup real, restauração em cliente,
 prazos legais e aprovações independentes continuam pendentes.
+
+### E5.1 — proveniência verificável de informações documentais (11/10/2026, aceite automatizado concluído)
+
+Primeiro pacote E5 após E4.4d.2. Não muda inferência, embeddings,
+índice vetorial, credenciais, configuração, grants ou dados reais.
+`core.document_intake.extract_source_values` passou a identificar
+o SHA-256 dos bytes validados, timestamp UTC de origem, estado
+explícito de extração rotulada e, para cada fato de PDF, página física
+1-based e linha do texto extraído. Provas DOCX anteriores continuam
+com posições por parágrafo/tabela; fontes TXT/MD/CSV/JSON passam
+a registrar número de linha. Toda evidência física recebe SHA-256
+da fonte e data de modificação. A extração compara hash inicial/final
+para recusar fonte alterada durante o parsing, e a fase de
+`fill_from_sources` preserva sua própria revalidação antes de
+criar uma nova cópia. O plano de preenchimento `sources[]` e
+`mapping[].evidence` transmite os metadados aos consumidores.
+Conflitos entre duas páginas são marcados em `conflicts`,
+sem preenchimento arbitrário; PDF sem texto rotulado retorna
+`no_labelled_values`, não uma confirmação inventada.
+Teste sintético com dez fatos PDF em duas páginas e documento
+Word de destino, sem executar LLM e sem tocar dados reais.
+
+**Limites:** linha do PDF significa linha do texto extraído, não
+coordenada gráfica. Este marco não comprova geração automática
+de uma prova de dez questões por modelo real ou leitura de PDF
+escaneado/OCR. Evidência XLSX por célula, estado conversacional,
+correção de memória e validação ponta a ponta do piloto permanecem
+em E5.2+. O acesso explícito a documentos continua regido
+pela política de módulos do Celsius. Contrato técnico:
+`docs/E5-document-evidence-contract.md`.
+Bateria inicial: **43 testes dirigidos passaram** e Ruff limpo.
+Suíte geral, verificação de hashes e commit seletivo pendentes.
+
+**Aceite automatizado E5.1 (11/10/2026):** Python 3.14.4,
+`pytest -m 'not slow and not integration and not real_model'`
+com cobertura `core/ai/workers/ui`, código zero:
+**3.140 testes aprovados, 3 skipped, 10 deselected,
+zero falhas, 76,70% de cobertura, 449,34 s**;
+609.798 avisos pendentes de triagem. **43 testes focados**
+e 33 regressões JavaScript passaram, Ruff e diff-check
+sem erros. Testes de fato/localização/fill são sintéticos;
+nenhuma avaliação em modelo real, documento privado,
+biblioteca ativa ou cliente físico foi realizada.
+Evidências em
+`.tmp/enterprise-plan/E51-document-provenance-20261011`.
+Próximo pacote E5.2: referências de células em XLSX e
+validação de seleção/referência de documentos na conversa.

@@ -210,7 +210,9 @@ def plan_fill_from_sources(
                 "source": extracted["source"],
                 "field_count": extracted["field_count"],
                 "conflicts": extracted["conflicts"],
-                "sha256": hashlib.sha256(Path(source).read_bytes()).hexdigest(),
+                "sha256": extracted["sha256"],
+                "modified_at": extracted["modified_at"],
+                "extraction_status": extracted["extraction_status"],
             }
         )
         evidence.extend(extracted.get("evidence", []))

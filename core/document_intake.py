@@ -9,7 +9,9 @@ and its value are adjacent, and every ambiguous hit is reported.
 
 from __future__ import annotations
 
+import hashlib
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -216,21 +218,40 @@ def _looks_like_value(text: str) -> bool:
     return text.endswith((".", ";")) and len(text) > 40
 
 
-def _from_pdf(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
+def _from_pdf(
+    path: Path,
+) -> tuple[dict[str, str], dict[str, list[str]], list[dict[str, str | int]]]:
+    """Registra página física 1-based de cada valor; nunca infere página pelo LLM."""
     from pypdf import PdfReader
 
     store: dict[str, str] = {}
     origins: dict[str, list[str]] = {}
+    evidence: list[dict[str, str | int]] = []
     reader = PdfReader(str(path))
     if reader.is_encrypted:
         raise ValueError("PDF protegido por senha; desbloqueie uma copia antes de ler.")
-    for page in reader.pages:
+    for page_number, page in enumerate(reader.pages, 1):
         text = page.extract_text() or ""
-        for line in text.splitlines():
+        for line_number, line in enumerate(text.splitlines(), 1):
             match = _INLINE.match(_clean(line))
-            if match:
-                _add(store, origins, match.group(1), match.group(2))
-    return store, origins
+            if not match:
+                continue
+            label, value = match.group(1), match.group(2)
+            key = _normalized(label)
+            previous_count = len(origins.get(key, []))
+            _add(store, origins, label, value)
+            if len(origins.get(key, [])) > previous_count:
+                evidence.append(
+                    {
+                        "key": key,
+                        "label": _clean(label),
+                        "value": _clean(value),
+                        "source": str(path),
+                        "location": f"page:{page_number}/line:{line_number}",
+                        "page": page_number,
+                    }
+                )
+    return store, origins, evidence
 
 
 def _from_xlsx(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
@@ -265,14 +286,32 @@ def _from_xlsx(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
     return store, origins
 
 
-def _from_text(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
+def _from_text(
+    path: Path,
+) -> tuple[dict[str, str], dict[str, list[str]], list[dict[str, str | int]]]:
     store: dict[str, str] = {}
     origins: dict[str, list[str]] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    evidence: list[dict[str, str | int]] = []
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+    ):
         match = _INLINE.match(_clean(line))
         if match:
-            _add(store, origins, match.group(1), match.group(2))
-    return store, origins
+            label, value = match.group(1), match.group(2)
+            key = _normalized(label)
+            before = len(origins.get(key, []))
+            _add(store, origins, label, value)
+            if len(origins.get(key, [])) > before:
+                evidence.append(
+                    {
+                        "key": key,
+                        "label": _clean(label),
+                        "value": _clean(value),
+                        "source": str(path),
+                        "location": f"line:{line_number}",
+                    }
+                )
+    return store, origins, evidence
 
 
 def extract_source_values(path: str | Path) -> dict[str, Any]:
@@ -284,20 +323,29 @@ def extract_source_values(path: str | Path) -> dict[str, Any]:
     """
 
     source = Path(path).resolve()
-    validate_file_content(source.name, source.read_bytes())
+    original_bytes = source.read_bytes()
+    validate_file_content(source.name, original_bytes)
+    digest = hashlib.sha256(original_bytes).hexdigest()
+    modified_at = datetime.fromtimestamp(source.stat().st_mtime, UTC).isoformat()
     suffix = source.suffix.lower()
-    evidence: list[dict[str, str]] = []
+    evidence: list[dict[str, Any]] = []
     if suffix == ".docx":
         store, origins, evidence = _docx_evidence(source)
     elif suffix == ".pdf":
-        store, origins = _from_pdf(source)
+        store, origins, evidence = _from_pdf(source)
     elif suffix == ".xlsx":
         store, origins = _from_xlsx(source)
     elif suffix in {".txt", ".md", ".csv", ".json"}:
-        store, origins = _from_text(source)
+        store, origins, evidence = _from_text(source)
     else:
         raise ValueError("Use um documento DOCX, PDF, XLSX ou texto como fonte.")
 
+    # Recusar um resultado que mistura bytes de revisões distintas da fonte.
+    if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+        raise ValueError("Documento de origem alterado durante a leitura; refaca a consulta.")
+    for hit in evidence:
+        hit["source_sha256"] = digest
+        hit["source_modified_at"] = modified_at
     conflicts = {
         key: sorted({_clean(item) for item in values})
         for key, values in origins.items()
@@ -305,6 +353,9 @@ def extract_source_values(path: str | Path) -> dict[str, Any]:
     }
     return {
         "source": str(source),
+        "sha256": digest,
+        "modified_at": modified_at,
+        "extraction_status": "labelled_values_found" if store else "no_labelled_values",
         "field_count": len(store),
         "values": {key: value for key, value in store.items() if key not in conflicts},
         "conflicts": conflicts,

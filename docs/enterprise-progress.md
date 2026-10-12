@@ -3031,3 +3031,51 @@ O registro de publicação entra em commit documental separado.
 A política produtiva permanece v1 `preserve_all` e a
 proposta v2 somente simulável. Não confundir a validação
 de responsividade sintética com homologação física do cliente.
+
+## E5.1 — evidências e páginas dos documentos (11/10/2026, aceite automatizado concluído)
+
+**Ponto inicial:** branch `agent/consolida-web-seguranca`,
+HEAD `24314e32001f00938ee07d56d760f0a9d90c0810`.
+`.tmp/enterprise-plan/E51-document-provenance-20261011/initialize.py`
+verificou hashes **377 arquivos-fonte, 37 rascunhos e configurações
+privadas** do checkpoint anterior; snapshots de código/docs
+selecionados foram realizados antes da edição. E1–E4
+ainda aguardam os aceites físicos registrados; não declarados prontos.
+
+**Recorte E5.1:** `core/document_intake.py` devolve hash SHA-256
+validado, UTC modified_at, extraction_status; `evidence[]` de
+PDF com página 1-based e localização de linha extraída,
+de DOCX com localização existente + hash de origem,
+e texto simples com número de linha/hash. Conferência de hash
+antes e após parsing detecta mudança concorrente. O novo
+`core/document_pipeline.py` propaga source_sha256/modificação
+e status em cada `sources[]` e evidência em `mapping[]`,
+sem alterar escrita existente. Conflitos ou ausência de
+valores rotulados não geram informação inventada.
+
+**Validação focal:** **43 testes** em
+`test_document_evidence_provenance.py`,
+`test_document_pipeline.py` e
+`test_document_fill_reliability.py`: dez fatos fictícios em PDF
+distribuídos pelas páginas 1 e 2, preenchimento DOCX com
+fontes verificáveis, divergências entre páginas, documento sem
+texto, mudança de arquivo no meio da extração e localização
+em arquivos TXT. Todos passaram, sem modelos externos.
+Ruff check e formatação aprovados.
+**Não equivalem a avaliação do modelo real** ou OCR de PDFs
+digitalizados. Fonte XLSX ainda sem localizador de célula.
+Contrato: `docs/E5-document-evidence-contract.md`.
+**Faltam para fechamento:** suíte ampla/JUnit/cobertura, hashes
+e publicação seletiva; aceites humanos E1/E2/E4/E5 pendentes.
+
+**E5.1 — resultado final da suíte congelada:**
+`full-suite-final.xml`, `full-suite-final.log`,
+`coverage-final.json`: **3.140 passed, 3 skipped,
+10 deselected, 0 failed/errors, 76,70% coverage**,
+449,34 s, código de saída zero; 609.798 avisos,
+majoritariamente externos. **43/43 testes direcionados**
+e Node JS **33/33** passaram; `ruff check`,
+`ruff format --check`, `git diff --check` limpos.
+Fontes, rascunhos e configuração só serão considerados
+preservados após consolidação independente de SHA-256.
+Não marcar E5 global, E1/E2/E4 físico ou E6-E9 como concluídos.
