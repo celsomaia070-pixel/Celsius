@@ -3233,3 +3233,66 @@ do pytest exigem triagem em E8, não representam testes reprovados.
 Chrome real sintético 1366/390/320 px aprovado. Nenhum teste de
 modelo GGUF real, isolamento por usuário de memórias ou aceite físico
 foi realizado. O estado E5 global permanece parcial; E6–E9 pendentes.
+
+## E5.5 — verificador de prova em PDF com fonte registrada (12/10/2026, recorte automatizado)
+
+**Base:** commit `fa96f8c`, branch `agent/consolida-web-seguranca`.
+Sem acesso a documentos particulares ou banco do usuário. A fonte dos testes
+é gerada temporariamente por `pypdf`; as provas em DOCX são temporárias.
+
+**Lacuna anterior:** `verify_task` validava arquivos existentes e JSON, mas
+uma prova gerada com 0 ou 9 questões e sem leitura do PDF poderia ser
+declarada concluída. Isso não comprova o uso do documento correto.
+
+**Implementação:** `core.document_task_evidence.requests_pdf_exam` identifica
+somente pedidos explícitos para criar/gerar **prova de 10 questões com PDF**.
+A validação na conclusão de `TaskSession.finish` exige (a) uma única fonte PDF
+com leitura bem-sucedida por `ler_arquivo` ou `processar_arquivo`; (b) caminho
+autorizado e arquivo com texto extraível, até 64 MiB/150 páginas; (c) SHA-256
+estável antes/depois da extração, confrontado com o registro autorizado quando
+presente; (d) documento final PDF/DOCX produzido por
+`gerar_documento_local` e pertencente ao inventário de artefatos verificáveis;
+(e) hash de saída estável antes/depois da leitura; (f) dez questões únicas
+numeradas de 1 a 10; (g) pelo menos dois termos relevantes em comum, incluindo
+um não genérico, entre fonte e entrega. Se o caminho de leitura foi reparado
+a partir de um nome de arquivo pedido pelo modelo, este nome também precisa
+combinar com os termos do objetivo.
+
+**Falha fechada:** sem leitura; dois PDFs distintos; PDF sem texto/imagem
+dependente de OCR; PDF modificado; autorização de fonte inválida; output
+fictício/alterado; 0/8/9/11 questões; itens numerados em duplicidade; arquivo
+de tema diferente -> tarefa `failed`, sem rodapé de conclusão nem sucesso
+aparente. `task.verification.pdf_exam` registra caminho/hash/páginas, contagem,
+termos compartilhados, limitações e problemas; `verification.passed=False`
+quando a etapa falha. Não modificar documento de entrada para tentar corrigir.
+
+**Limites importantes:** coincidência lexical **não** comprova correção,
+qualidade pedagógica, origem semântica de cada questão ou correspondência
+infalível com o documento correto quando os assuntos coincidem. Não há
+citação obrigatória de cada questão por página e a revisão com GGUF real
+continua pendente. Este contrato cobre somente o pedido explícito de prova
+de dez questões baseada em PDF, não todas as tarefas de pesquisa ou relatórios.
+Não há OCR de PDF digitalizado, nem liberação de permissões implícitas.
+
+**Testes:** `tests/test_document_task_e55.py` usa 19 casos sintéticos
+e a bateria focada com `test_local_source_reasoning.py`,
+`test_agent_platform.py`, `test_module_access_resume.py` e
+`test_document_fill_reliability.py` aprovou **118/118** antes da
+verificação final. O aceite não comprova inferência com um LLM real.
+
+**Aceites pendentes:** prova de dez questões com GGUF real e verificação
+humana de evidência por página, formulação pedagógica, seleção correta
+entre PDFs similares, estado incremental de objetivos/pendências,
+revisão de memória automática por conta, aceites físicos E1–E4, E6–E9.
+
+**E5.5 — fechamento automatizado em fonte congelada (12/10/2026):**
+**3.181 passed, 3 skipped, 10 deselected, 0 failures/errors,
+76,90% coverage, 389,42 s**, processo retornou código zero.
+A execução produziu JUnit `full-suite-final.xml`, log
+`full-suite-final.log` e cobertura `coverage-final.json` em
+`.tmp/enterprise-plan/E55-document-gate-20261012/`.
+Verificação dirigida: **118/118**; Node: **37/37**; Ruff limpo.
+Os **626.520 avisos** do pytest precisam de triagem futura de
+dependências/ruído; não devem ser apresentados como falhas.
+Nenhum modelo GGUF real ou documento privado foi carregado. A
+qualidade semântica de cada questão não recebeu aceite físico.

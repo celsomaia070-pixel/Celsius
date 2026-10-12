@@ -546,6 +546,21 @@ class TaskSession:
             return False
 
         self.task["verification"] = verify_task(self.task, Path(self.store.path).parent)
+        from core.document_task_evidence import requests_pdf_exam, validate_pdf_exam
+
+        if requests_pdf_exam(self.task):
+            exam = validate_pdf_exam(self.task, self.task["verification"], settings=self.settings)
+            self.task["verification"]["pdf_exam"] = exam
+            if not exam["passed"]:
+                self.task["verification"]["passed"] = False
+                self.task["verification"]["problems"].extend(exam["problems"])
+                self.task["status"] = "failed"
+                self.task["error"] = "A prova nao foi validada com o PDF correto: " + " ".join(
+                    exam["problems"]
+                )
+                self.task["result"] = ""
+                self.save()
+                return False
         objective = str(self.task.get("objective") or "").casefold()
         if task_requests_artifact(self.task) and re.search(
             r"\b(?:preench\w*|complete|completem|completar|completando)\b", objective
