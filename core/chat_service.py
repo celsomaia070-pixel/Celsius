@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 import threading
 import time
 import uuid
@@ -26,6 +27,7 @@ from typing import Any
 from core.agent_modes import get_mode, resolve_mode
 from core.chat_attachments import AttachmentStore, StoredAttachment, prepare_prompt_attachments
 from core.chat_outputs import OutputAttachmentStore, collect_outputs
+from core.chat_request_ledger import ChatRequestLedger
 from core.chat_scheduling import QueueScheduler, queue_priority
 from core.conversations import ConversationManager, get_conversation_manager
 from core.message_intent import strip_task_prefix
@@ -184,9 +186,10 @@ class ChatCoordinator:
             max_workers=1, thread_name_prefix="CelsiusLocalRead"
         )
         self._jobs: dict[str, ChatJob] = {}
-        # Best-effort process-lifetime HTTP submission deduplication. A duplicate
-        # key returns the same job, never dispatches another potentially mutable action.
+        # In-process duplicates return the original job. The durable ledger
+        # rejects replays after a restart without executing a second effect.
         self._request_keys: dict[tuple[str, str], tuple[str, str]] = {}
+        self._request_ledger = ChatRequestLedger(settings.data_dir)
         self._active_job_id = ""
         self._lock = threading.RLock()
         self._closed = False
@@ -359,6 +362,23 @@ class ChatCoordinator:
                 if len(queued) >= limit or identity_count >= identity_limit:
                     raise ChatBusyError(
                         "Limite da fila atingido. Aguarde ou cancele um pedido pendente."
+                    )
+
+            if request_id:
+                try:
+                    reserved = self._request_ledger.reserve(
+                        principal.id, request_id, request_fingerprint
+                    )
+                except (sqlite3.Error, OSError) as exc:
+                    raise ChatBusyError(
+                        "Não foi possível verificar se o pedido já foi recebido. "
+                        "Nenhuma nova tarefa foi iniciada; tente novamente depois."
+                    ) from exc
+                if not reserved:
+                    raise ChatBusyError(
+                        "Este pedido já foi recebido antes desta sessão. "
+                        "Confira o histórico antes de reenviar; use novo identificador "
+                        "somente para um pedido intencionalmente novo."
                     )
 
             conversation = self._resolve_conversation(conversation_id)

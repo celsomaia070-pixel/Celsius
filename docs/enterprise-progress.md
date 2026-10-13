@@ -3981,3 +3981,89 @@ Houve 6.295 avisos de bibliotecas/deprecações; não são reprovações.
 Nenhum dado privado foi alterado e a suíte integral do projeto não foi
 reexecutada. As novas regras só passam a valer no serviço ativo após
 uma reinicialização operacional controlada, não executada neste pacote.
+
+
+## E6.9 — idempotência durável de requisições HTTP Web (12/10/2026)
+
+**Falha anterior:** a E6.5 guardava somente na memória do processo a
+identidade `request_id`. Um navegador que repetisse o mesmo POST após
+reiniciar o servidor poderia criar outro turno e executar novamente uma ação
+externa ou alteração empresarial, mesmo com o mesmo identificador.
+
+**Correção:** `core/chat_request_ledger.py` reserva atomicamente, em SQLite
+WAL privado dentro de `data/`, a combinação `(principal_id, request_id)`
+antes de criar conversa, mensagem ou executar ferramenta. A chave fica
+associada a SHA-256 do conteúdo/escopo de entrada calculado pelo coordenador;
+nenhuma pergunta, anexo ou resultado é armazenado na tabela de reservas.
+Uma nova instância/processo consulta a mesma reserva.
+
+- Mesmo processo, mesma chave/carga: mantém a resposta antiga com o mesmo
+  ID de trabalho, compatível com E6.5.
+- Após reinício/processo concorrente, mesma chave/carga: recusa com HTTP
+  **409** e pede conferir histórico. **Não** abre novo trabalho, não promete
+  reconstruir estado transitório da tarefa e não repete seus efeitos.
+- Mesma chave e conteúdo distinto, mesma conta: **400**, colisão recusada.
+  Contas diferentes têm namespace de chaves independente.
+- Falha do SQLite/commit: **409**, sem iniciar nova tarefa (fail-closed).
+  Chave nova e intencional continua criando outro pedido, como antes.
+- Reservas não são removidas por expiração automática: descartar um registro
+  pode permitir replay de uma operação externa antiga. Rotação/arquivamento
+  requer política explícita e conferência de efeitos. Reservar uma chave e
+  falhar/crash antes de escrever o turno pode bloquear uma tentativa legítima;
+  é uma escolha conservadora para evitar repetir operações.
+
+**Limites:** não é execução exatamente uma vez em todos os serviços. A
+garantia é para requisições com `request_id` e a mesma instalação SQLite;
+clientes antigos sem chave e instalações isoladas/migradas sem transferir esse
+banco não recebem a proteção. O estado do job após reinício não é reidratado,
+então o usuário deve conferir o histórico e só então enviar um novo comando
+se a execução não ocorreu. A reserva cobre a API Web, não mensagens enviadas
+a destinatários nem transporte móvel externo. E6 global, E5 documentais e
+homologação física WhatsApp continuam pendentes.
+
+**Testes isolados:** `tests/test_chat_request_ledger_e69.py` cobre
+persistência, namespaces de contas, concorrência, novo processo Python,
+POST HTTP repetido após reconstruir servidor, falha do SQLite e interrupção
+entre reserva e gravação. Dados e servidor em pastas temporárias; sem mensagens
+externas, alteração real de estoque, GGUF ou mudança de configuração da máquina.
+
+
+**Fechamento E6.9 — concorrência de bootstrap e regressão final (12/10/2026).**
+A primeira suíte geral detectou corrida no primeiro acesso ao SQLite:
+duas threads inicializavam `PRAGMA journal_mode=WAL` simultaneamente;
+uma recebeu `sqlite3.OperationalError: database is locked`. O resultado
+intermediário foi **3.356 aprovados, 1 falha, 3 ignorados, 10 excluídos**;
+esse resultado **não** foi declarado aprovado.
+
+Correção em `core/chat_request_ledger.py`: usar
+`locked_path(self.path)` (trava cooperativa entre threads e processos
+Windows) ao redor de toda a abertura, criação da tabela, reserva e
+commit SQLite. Assim o primeiro bootstrap e as reservas são
+serializados. A trava só cobre requisições com `request_id`; erros
+ou indisponibilidade do lock continuam bloqueando o envio antes
+de executar qualquer trabalho.
+
+`tests/test_chat_request_ledger_e69.py` passou a incluir 12 variações
+de concorrência em bancos novos e competição simultânea de **dois
+processos Python** no primeiro bootstrap. Bateria focada final:
+**18 aprovados, 0 falhas**. A reserva só protege novas requisições
+aceitas depois de carregar essa versão; não existe migração de
+chaves históricas da memória de processos antigos.
+
+**Regressão Python final**, código congelado após o ajuste de
+concorrência: `pytest -q -m "not slow and not integration and not real_model"
+--disable-warnings` — **3.369 aprovados, 3 ignorados, 10 excluídos,
+zero falhas; código de saída 0**, em 482,03 s. Permanecem 687.822
+avisos de bibliotecas/testes para triagem futura, não equivalem a falhas.
+JavaScript: **47/47 aprovados**, Ruff (lint/formato) e
+`git diff --check` sem erros.
+
+Evidência temporária local:
+`.tmp/enterprise-plan/E69-durable-http-20261012/full-final.log`,
+`full-final.xml`; o primeiro ensaio reprovado está em `full.log`
+e `full.xml`. Testes utilizaram isolamento temporário, não enviaram
+WhatsApp real, não modificaram estoque, modelos ou as configurações
+persistentes do operador. Serviços ativos **não foram reiniciados**;
+a ativação desta versão exige janela operacional controlada.
+Aceite global E6 ainda depende de homologação humana/transportes
+e dos gates documentais anteriores, explicitamente adiados.
