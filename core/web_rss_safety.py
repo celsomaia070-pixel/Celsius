@@ -56,7 +56,11 @@ def parse_public_news_rss(payload: bytes) -> list[dict[str, str]]:
                 "url": item.findtext("link", ""),
                 "body": item.findtext("description", ""),
                 "date": item.findtext("pubDate", ""),
-                "source": source.text if source is not None else "Google Notícias",
+                "source": (
+                    source.text
+                    if source is not None and source.text is not None
+                    else "Google Notícias"
+                ),
             }
         )
     return rows
