@@ -222,7 +222,7 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Em andamento |
 | E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | Pendente |
 | E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1–E6.8 validadas em recortes; E6.9 adiciona reserva persistente de request_id para bloquear repetição Web após reiniciar, com resposta conservadora sem reexecução. Gate documental E5, envio/reconexão físicos e aceite E6 global ainda pendentes |
-| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | Pendente |
+| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1: medição sintética isolada de consultas em 1k/10k/100k, páginas limitadas, p50/p95, amostras RSS e carga concorrente. E7 global pendente: vetor/RAG, LLM CPU/GPU, VRAM, qualidade, isolamento físico e critérios de aceite |
 | E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | Pendente |
 | E9 | Etapas aprovadas no escopo do piloto | Piloto, comparação e dossiê | Pendente |
 

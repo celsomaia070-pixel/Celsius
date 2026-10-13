@@ -4067,3 +4067,59 @@ persistentes do operador. Serviços ativos **não foram reiniciados**;
 a ativação desta versão exige janela operacional controlada.
 Aceite global E6 ainda depende de homologação humana/transportes
 e dos gates documentais anteriores, explicitamente adiados.
+
+
+## E7.1 — escala sintética de consultas locais e linha de base (12/10/2026)
+
+**Objetivo:** iniciar E7 com dados inteiramente fictícios e carga medida,
+sem reconfigurar CPU/GPU, carregar GGUF ou acessar bancos/canais reais.
+Novo utilitário `scripts/benchmark_e71_scale.py` executa consultas dos
+serviços reais `BusinessRecordService.search_page` e
+`SupplierService.search_page` em SQLite temporário dentro de `.tmp/`,
+com limites fixos de **1k/10k/100k registros por módulo**, inserção em
+lotes, primeira/segunda página, filtro por status, busca Unicode
+(`MARÍLIA`) e 16 consultas de leitura com quatro workers. Testa contagens,
+ausência de duplicidades, limites e resultados correspondentes aos filtros.
+Arquivos temporários são eliminados ao sair. A saída JSON é restrita à
+pasta `.tmp`; parâmetros não seguros são rejeitados.
+
+**Amostra local reproduzível:** `python scripts/benchmark_e71_scale.py
+--rows 1000 10000 100000 --samples 20 --output
+.tmp/enterprise-plan/E71-full-20-samples.json`. P50/P95 em ms
+(20 amostras, método nearest-rank; primeira página até 50 registros):
+
+| Registros por módulo | Clientes p50/p95 | Fornecedores p50/p95 | Busca texto cliente p95 | Busca texto fornecedor p95 | Leituras concorrentes/s |
+| --- | --- | --- | --- | --- | --- |
+| 1.000 | 3,836 / 4,031 | 2,808 / 3,208 | 4,521 | 5,622 | 461,97 |
+| 10.000 | 21,053 / 21,556 | 16,290 / 16,843 | 50,271 | 54,240 | 58,59 |
+| 100.000 | 251,534 / 290,087 | 138,797 / 194,695 | 439,750 | 594,153 | 6,14 |
+
+As amostras RSS do **processo Python** (não pico global, via `psutil`
+se disponível) ficaram aproximadamente em 67–70 MiB nas três faixas.
+`tracemalloc` registra exclusivamente alocação Python da consulta de
+primeira página; a memória nativa do SQLite, cache do sistema operacional
+e **VRAM/GPU não foram medidos**. Não há comparação CPU versus GPU pois
+não houve inferência. Os ensaios refletem este PC, suas condições e
+a carga da ocasião; não representam SLA, p95 de usuário, nem
+garantia de desempenho em máquinas de clientes.
+
+**Diagnóstico:** páginas simples exibiram custo crescente, em especial
+ordenação por expressões JSON/data no cadastro e nome Unicode nos
+fornecedores. Busca livre por substring exige varredura e é mais lenta.
+O fluxo mantém apenas até 50 itens desserializados por página; não
+houve alteração de SQL/indexes, migração ou gravação em base operacional.
+Uma etapa E7.2 poderá comparar índices/estratégias de ordenação e
+busca seletiva, exigindo preservar Unicode, ordenação legada,
+autorização, cancelamento e histórico.
+
+**Regressão:** `tests/test_scale_benchmark_e71.py` testa percentil,
+warmup, conjunto fictício, consulta em SQLite temporário e parâmetros
+CLI proibidos. A bateria conjunta com `test_relationship_pages.py`,
+`test_relationship_views.py`, `test_independent_reads.py` resultou
+em **106 aprovados, zero falhas**, com 2.051 avisos de bibliotecas.
+Ruff lint/format aprovados. Não foi rodada a suíte Python inteira
+neste pacote, pois não houve modificação de código de produção.
+A E7 **global** segue aberta: benchmark vetorial, qualidade de RAG,
+orçamento de memória, CPU/GPU/VRAM e cenários de concorrência real.
+A E6 e o aceite documental E5 continuam com os gates físicos já
+registrados, sem atualização das bases do usuário.
