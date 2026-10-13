@@ -106,7 +106,10 @@ def lifecycle():
         assert attempts[-1]["flash_attn"] is False
         assert attempts[-1]["offload_kqv"] is False
         native = manager._llm
-        assert manager.start(model.id) and manager._llm is native
+        # Idempotency is configuration-aware. Repeating a different default
+        # request must not be mistaken for the original 128-token configuration.
+        assert manager.start(model.id, n_gpu_layers=1, n_ctx=128, use_mlock=False)
+        assert manager._llm is native
         assert len(attempts) == 2
         assert manager.is_healthy()
         assert manager.get_model_info()["n_ctx"] == 128
@@ -119,6 +122,11 @@ def lifecycle():
         assert reply["choices"]
         assert native.calls[-1]["tool_choice"] == "auto"
         assert native.calls[-1]["tools"] == [{"type": "function"}]
+        # A genuinely new configuration must reload instead of silently
+        # reusing a stale native context.
+        assert manager.start(model.id, n_gpu_layers=0, n_ctx=256, use_mlock=False)
+        assert manager._llm is not native
+        assert len(attempts) == 3
         manager.stop()
         manager.stop()
         assert not manager.is_healthy()

@@ -87,7 +87,7 @@ def read_document_output(path: Path) -> str:
     if path.suffix.lower() == ".docx":
         from docx import Document
 
-        document = Document(path)
+        document = Document(str(path))
         lines = [p.text for p in document.paragraphs]
         for table in document.tables:
             for row in table.rows:

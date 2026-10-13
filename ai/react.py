@@ -933,10 +933,9 @@ def _try_direct_stock_movement(
         r"\b(?:adicione|adicionar|recebi|recebeu|comprei|comprou|reponha|repor)\b",
     )
     movement = "saida" if any(re.search(p, normalized) for p in output_patterns) else ""
+    access = current_access()
     inventory_authorized = bool(
-        current_access() is not None
-        and not current_access().denial
-        and current_access().grant.allows("inventory")
+        access is not None and not access.denial and access.grant.allows("inventory")
     )
     if (
         not movement
@@ -2250,12 +2249,12 @@ def loop_react(
     ):
         from core.direct_actions import memory_lookup_response
 
-        response = memory_lookup_response(pergunta, memorias_relevantes)
-        if response is not None:
+        memory_answer = memory_lookup_response(pergunta, memorias_relevantes)
+        if memory_answer is not None:
             check_control(should_cancel, prompt_dict.get("deadline"))
             if fn_chunk:
-                fn_chunk(response)
-            return response, [PassoReact("resposta", response)]
+                fn_chunk(memory_answer)
+            return memory_answer, [PassoReact("resposta", memory_answer)]
 
     data_hora = datetime.now().strftime("%d/%m/%Y as %H:%M")
     settings = get_settings()
@@ -3217,16 +3216,16 @@ def loop_react(
                             task_session.finish(resposta)
                         return resposta, passos
                     attempted = _template_write_attempted(mensagens)
-                    allowed = {tool["function"]["name"] for tool in ferramentas_openai}
-                    if not attempted and "preencher_documento_com_fontes" in allowed:
-                        arguments = _required_template_arguments(prompt_dict)
-                        if arguments:
+                    available_tools = {tool["function"]["name"] for tool in ferramentas_openai}
+                    if not attempted and "preencher_documento_com_fontes" in available_tools:
+                        template_arguments = _required_template_arguments(prompt_dict)
+                        if template_arguments:
                             call_var: dict[str, str | dict[str, str | dict]] = {  # type: ignore[misc]
                                 "id": "document_fill_gate",
                                 "type": "function",
                                 "function": {
                                     "name": "preencher_documento_com_fontes",
-                                    "arguments": arguments,
+                                    "arguments": template_arguments,
                                 },
                             }
                             if task_session:
@@ -3395,8 +3394,12 @@ def loop_react(
                                 "arguments": {"query": pergunta},
                             },
                         }
-                        allowed = {tool["function"]["name"] for tool in ferramentas_openai}
-                        task_session.queue(mensagens, [research_call], allowed | {"pesquisar_web"})
+                        available_research_tools = {
+                            tool["function"]["name"] for tool in ferramentas_openai
+                        }
+                        task_session.queue(
+                            mensagens, [research_call], available_research_tools | {"pesquisar_web"}
+                        )
                         task_session.drain()
                         continue
 

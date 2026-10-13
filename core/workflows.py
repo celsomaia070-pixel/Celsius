@@ -90,6 +90,7 @@ class BusinessWorkflowService:
             raise WorkflowError("Nao informe versao na criacao do orcamento.")
         fields["versao"] = str(int(fields.get("versao", "0")) + 1)
         line_items = values.get("line_items")
+        total: str | None
         fields.update(
             self._clean(
                 {
@@ -113,6 +114,8 @@ class BusinessWorkflowService:
                 _, total = quote_snapshot(fields)
             except QuoteLinesError as exc:
                 raise WorkflowError(str(exc)) from exc
+            if total is None:
+                raise WorkflowError("Itens do orcamento sem total verificavel.")
             fields["valor"] = total
         title = fields.get("titulo", existing.title if existing else "").strip()
         if not title:

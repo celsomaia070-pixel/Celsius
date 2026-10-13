@@ -49,9 +49,8 @@ def _current() -> harness.RunReport:
     import core.agent_modes as am_mod
 
     importlib.reload(am_mod)
-    import core.settings as cs_mod
-
-    importlib.reload(cs_mod)
+    # Nao recarregue core.settings: outros testes ja importaram FeatureFlags.
+    # O reload troca a identidade da classe e quebra isinstance entre testes.
     import core.embeddings as ce_mod
 
     importlib.reload(ce_mod)
@@ -68,7 +67,17 @@ def _current() -> harness.RunReport:
         ai_react._filtrar_ferramentas_cache.clear()
     import evals.harness as harness_mod
 
-    return harness_mod.run("atual")
+    report = harness_mod.run("atual")
+    m = report.metrics
+    print(
+        "GOLDEN_SET_METRICS "
+        f"encoder_available={report.encoder_available} "
+        f"tool_recall={m['tool_recall']:.4f} "
+        f"zero_tool_rate={m['zero_tool_rate_operational']:.4f} "
+        f"mode_accuracy={m['mode_accuracy']:.4f} "
+        f"false_tool_rate_on_general={m['false_tool_rate_on_general']:.4f}"
+    )
+    return report
 
 
 def _lexical() -> harness.RunReport:

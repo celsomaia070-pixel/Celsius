@@ -367,8 +367,8 @@ def gerar_resposta(
                     restored = None
                     if current_bound_access() is not None or access_policy_enabled(get_settings()):
                         restored = restore_access(pending.authorization, settings=get_settings())
-                        mode = get_mode(pending.authorization.get("mode"))
-                        if not mode.allows(pending.tool):
+                        approved_mode = get_mode((pending.authorization or {}).get("mode"))
+                        if not approved_mode.allows(pending.tool):
                             raise PermissionError(
                                 "Ferramenta fora do modo originalmente autorizado."
                             )

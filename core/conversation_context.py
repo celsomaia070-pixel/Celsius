@@ -124,7 +124,7 @@ def select_history(history: list[dict], question: str, *, max_messages: int = 40
         recent_users = [m["content"] for m in messages[boundary:] if m["role"] == "user"]
         for content in recent_users[-3:]:
             query_terms |= _terms(content)
-    groups = []
+    groups: list[list[int]] = []
     for index, item in enumerate(messages[:boundary]):
         if item["role"] == "user" or not groups:
             groups.append([])

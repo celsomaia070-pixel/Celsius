@@ -205,12 +205,12 @@ class ChatCoordinator:
             raise ValueError("Os limites da fila devem estar entre 1 e 64.")
         self._queue_limit = queue_limit
         self._identity_limit = queue_per_identity
-        self._pending = deque()
+        self._pending: deque[tuple] = deque()
         self._scheduler = QueueScheduler()
         self._draining = False
         self._read_limit = read_queue_limit
         self._read_identity_limit = read_queue_per_identity
-        self._read_pending = deque()
+        self._read_pending: deque[tuple] = deque()
         self._read_draining = False
 
     def submit(
@@ -979,16 +979,15 @@ class ChatCoordinator:
         from core.memory import memory_query_context
 
         user_messages = [message]
+        access = current_access()
         if conversation_id and not is_local_memory_read(message):
             conversation = self.conversations.load(conversation_id)
             if conversation:
                 user_messages.extend(
                     str(item["content"])
                     for item in (
-                        filter_access_history(
-                            conversation.get("messages", []), current_access().grant
-                        )
-                        if current_access() is not None
+                        filter_access_history(conversation.get("messages", []), access.grant)
+                        if access is not None
                         else conversation.get("messages", [])
                     )
                     if item.get("role") == "user" and item.get("content")
@@ -1021,7 +1020,8 @@ class ChatCoordinator:
         conversation = self.conversations.load(conversation_id)
         if not conversation:
             return
-        if current_access() is not None:
+        access = current_access()
+        if access is not None:
             last_user = next(
                 (
                     item
@@ -1032,7 +1032,7 @@ class ChatCoordinator:
             )
             if not last_user or not memory_learning_candidate(last_user.get("content", "")):
                 return
-            messages = filter_access_history([last_user], current_access().grant)
+            messages = filter_access_history([last_user], access.grant)
             if messages:
                 from core.memory import extract_and_store_async
 
@@ -1041,8 +1041,8 @@ class ChatCoordinator:
         messages = [
             {"role": item.get("role"), "content": item.get("content")}
             for item in (
-                filter_access_history(conversation.get("messages", []), current_access().grant)
-                if current_access() is not None
+                filter_access_history(conversation.get("messages", []), access.grant)
+                if access is not None
                 else conversation.get("messages", [])
             )
             if item.get("role") in {"user", "assistant"} and item.get("content")

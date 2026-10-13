@@ -523,11 +523,14 @@ class MemoryService:
 
     def correct_memory(self, memory_id: int, expected_text: str, new_text: str) -> dict:
         """Corrige uma memoria manual, exigindo versao esperada para evitar perda de dados."""
-        return self._change_user_memory(memory_id, expected_text, new_text)
+        result = self._change_user_memory(memory_id, expected_text, new_text)
+        if not isinstance(result, dict):
+            raise RuntimeError("Correcao de memoria nao retornou o registro atualizado.")
+        return result
 
     def delete_memory(self, memory_id: int, expected_text: str) -> bool:
         """Remove somente a memoria manual especificada, nao memorias automaticas."""
-        return self._change_user_memory(memory_id, expected_text, None)
+        return self._change_user_memory(memory_id, expected_text, None) is True
 
     def get_user_memories(self) -> list[dict]:
         """Só as memórias que o usuário adicionou à mão (nunca as automáticas)."""

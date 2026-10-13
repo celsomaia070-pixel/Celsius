@@ -38,7 +38,7 @@ def normalize_model_messages(
     messages: list[dict], *, tool_arguments_as_mapping: bool = False
 ) -> list[dict]:
     leading = []
-    result = []
+    result: list[dict] = []
     for original in messages:
         message = dict(original)
         if message.get("role") == "system":

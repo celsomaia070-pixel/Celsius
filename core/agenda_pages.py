@@ -46,7 +46,7 @@ def read_agenda_page(
     """Totais e página no mesmo snapshot WAL; os filtros usam apenas agenda."""
     if (start is None) != (end is None):
         raise ValueError("Informe as duas datas do intervalo.")
-    if start is not None and end < start:
+    if start is not None and end is not None and end < start:
         raise ValueError("A data final deve ser igual ou posterior à inicial.")
     limit, offset = page_bounds(limit, offset)
     reference_day = date.today()
@@ -62,7 +62,7 @@ def read_agenda_page(
     connection.execute("BEGIN")
     base = "module_id = 'agenda' AND " + _START_EXPR + " IS NOT NULL"
     totals = connection.execute(
-        "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN "
+        "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN "  # nosec B608
         + _STATUS_EXPR
         + " NOT IN ('Concluido', 'Cancelado') THEN 1 ELSE 0 END), 0) AS active "
         + "FROM business_records WHERE "
@@ -75,7 +75,7 @@ def read_agenda_page(
     if status:
         clauses.append(_STATUS_EXPR + " = ?")
         arguments.append(status)
-    if start is not None:
+    if start is not None and end is not None:
         clauses.append(_START_EXPR + " BETWEEN ? AND ?")
         arguments.extend((start.isoformat() + " 00:00:00", end.isoformat() + " 23:59:59.999999"))
     term = search.strip().lower()
@@ -94,11 +94,12 @@ def read_agenda_page(
     if count_matches:
         filtered_count = int(
             connection.execute(
-                "SELECT COUNT(*) FROM business_records WHERE " + where, arguments
+                "SELECT COUNT(*) FROM business_records WHERE " + where,
+                arguments,  # nosec B608
             ).fetchone()[0]
         )
     rows = connection.execute(
-        "SELECT payload FROM business_records WHERE "
+        "SELECT payload FROM business_records WHERE "  # nosec B608
         + where
         + " ORDER BY "
         + _START_EXPR

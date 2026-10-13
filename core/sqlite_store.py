@@ -74,7 +74,7 @@ _INVENTORY_STATE_MIGRATION = (
     "CREATE TABLE IF NOT EXISTS inventory_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);"
     "\nINSERT OR IGNORE INTO inventory_meta VALUES ('revision', 0);"
     + "".join(
-        f"\nCREATE TRIGGER IF NOT EXISTS {table}_{action.lower()}_revision "
+        f"\nCREATE TRIGGER IF NOT EXISTS {table}_{action.lower()}_revision "  # nosec B608
         f"AFTER {action} ON {table} BEGIN "
         "UPDATE inventory_meta SET value = value + 1 WHERE key = 'revision'; END;"
         for table in ("inventory_items", "inventory_movements")
@@ -86,7 +86,7 @@ _MEMORY_STATE_MIGRATION = (
     "CREATE TABLE IF NOT EXISTS memory_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);"
     "\nINSERT OR IGNORE INTO memory_meta VALUES ('revision', 0);"
     + "".join(
-        f"\nCREATE TRIGGER IF NOT EXISTS memories_{action.lower()}_revision "
+        f"\nCREATE TRIGGER IF NOT EXISTS memories_{action.lower()}_revision "  # nosec B608
         f"AFTER {action} ON memories BEGIN "
         "UPDATE memory_meta SET value = value + 1 WHERE key = 'revision'; END;"
         for action in ("INSERT", "UPDATE", "DELETE")
@@ -123,7 +123,7 @@ def db_path_for(json_path: Path) -> Path:
 
 
 @contextmanager
-def connect(path: Path, *, exact_path: bool = False) -> Iterator[sqlite3.Connection]:
+def connect(path: Path, *, exact_path: bool = False) -> Iterator[_StoreConnection]:
     """Open (creating if needed) a SQLite database with durable defaults.
 
     Writes inside the ``with`` block are committed atomically on normal exit
@@ -223,7 +223,8 @@ class _StoreConnection(sqlite3.Connection):
 
 class _StoreCursor(sqlite3.Cursor):
     def executescript(self, script):
-        if self.connection._intent is not None:
+        connection = self.connection
+        if isinstance(connection, _StoreConnection) and connection._intent is not None:
             raise RuntimeError(
                 "Scripts com commit implícito não são permitidos em gravação auditada."
             )
