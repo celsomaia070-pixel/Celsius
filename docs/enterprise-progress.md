@@ -4393,3 +4393,89 @@ criação automática de índices. Os 11 novos casos da E7.4 verificam
 backup sem sobrescrita, WAL confirmado versus não confirmado, rollback
 transacional e dados sintéticos, inclusive JSON inválido. A E7 continua
 aberta para homologação operacional e carga real.
+
+
+## E7.5 — WAL multiprocessos, leitura consistente e recuperação de queda (12/10/2026)
+
+**Objetivo:** fechar a lacuna de concorrência no laboratório, sem ativar os
+índices em bancos operacionais. Durante a análise, descobrimos que a
+consulta `BusinessRecordService.search_page` verificava prontidão de
+índices e JSON inválido em um SQL, mas executava a paginação em outro
+SQL sem fixar o mesmo snapshot. Um escritor externo podia confirmar
+um JSON inválido nesse intervalo e a paginação filtrada por
+`json_valid(payload)` retornar resultados de um instante diferente.
+A E7.5 adiciona **`BEGIN` de leitura deferida** dentro de
+`controlled_query`, antes da primeira consulta ao esquema; o SQLite
+WAL fixa uma visão comprometida única, sem impedir que outro
+processo confirme a sua escrita. Um teste reproduz explicitamente o
+interleaving: escritor grava JSON inválido *depois* do preflight,
+página em andamento mantém o snapshot anterior e a consulta
+seguinte recusa o JSON inválido. Outro teste remove o par de índices
+durante a leitura e verifica a página consistente.
+
+**Ensaio multiprocessos:** novo
+`scripts/benchmark_e75_multiprocess.py` aceita apenas tamanhos
+sintéticos de 1 mil ou 10 mil registros, 2–4 escritores, 1–4 leitores,
+5–60 ciclos. Cria exclusivamente banco temporário em
+`.tmp/celsius-e75-*` e não oferece CLI para banco operacional.
+Subprocessos Python com spawn em Windows fazem `INSERT`, `UPDATE`
+e `DELETE` individualmente confirmados; leitores consultam páginas
+e busca Unicode `MARÍLIA`. O processo controlador instala/remove
+o par E7.3 três vezes (savepoint), executa checkpoint WAL passivo e
+cria backup por API SQLite durante o tráfego. Depois confirma
+integridade, total por escritor, contagem de registros e o fim dos
+processos sem erro. Outros dois subprocessos são terminados
+deliberadamente **apenas no banco fictício**: um após `INSERT` sem
+`COMMIT`, outro após o primeiro `CREATE INDEX` dentro de savepoint;
+as duas mudanças incompletas devem ser desfeitas automaticamente
+ao reabrir o banco. Por fim, nova instalação/reversão dos índices
+mantém o hash completo dos dados.
+
+**Resultados exploratórios nesta máquina:**
+- Ensaio 10k, três escritores, dois leitores, 20 ciclos/escritor:
+  **10.045 registros finais previstos e observados**, integridade
+  `ok`, zero perda de commits, sem índices parciais remanescentes.
+- Ensaio 10k, quatro escritores, três leitores, 40 ciclos/escritor:
+  **10.120 registros finais previstos e observados**, integridade
+  `ok`, rollback pós-queda e dados preservados. Repetido **três**
+  vezes adicionais, todas com o mesmo resultado.
+- Bateria dirigida após corrigir a asserção do próprio teste:
+  **194/194 aprovados**, sem falhas, com 6.330 avisos. Um primeiro
+  ensaio apresentou 1 falha **de teste**: a validação exigia que
+  o backup feito durante o tráfego tivesse no máximo a quantidade
+  final de linhas, ignorando que um backup consistente pode captar
+  registros antes da exclusão posterior. A condição foi corrigida
+  para respeitar o intervalo possível de linhas *confirmadas no
+  instante do snapshot*, sem relaxar a verificação da contagem final.
+
+**Evidência local:** `.tmp/enterprise-plan/E75-multiprocess-10k.json`,
+`E75-multiprocess-10k-stress.json`, `E75-stress-1.json` até
+`E75-stress-3.json`. As bases usadas são descartadas. Testes em
+`tests/test_multiprocess_recovery_e75.py` cobrem snapshot contra
+gravação/corrupção concorrente, troca de esquema durante a leitura,
+subprocessos e crash, tamanhos máximos e caminhos de saída proibidos.
+
+**Limites:** G4 ficou **coberto em laboratório com processos Python
+independentes e WAL**, mas **não homologado** entre instâncias reais
+de desktop, web ou serviços em funcionamento. Não testa longas
+quedas de energia, hardware variável, redes, restore de base real
+ou falhas de armazenamento físico. G6 e G7 continuam bloqueando
+a ativação. Não houve modificação de dados, serviços ou sessão
+WhatsApp do usuário. O teste de documento E5 permanece adiado
+por decisão anterior.
+
+
+**Fechamento automatizado E7.5:** a suíte Python ampla
+`pytest -q -m "not slow and not integration and not real_model" --disable-warnings`
+terminou em 452,26s com **3.418 testes aprovados, 3 ignorados,
+10 excluídos, zero falhas, código 0**, e 704.586 avisos existentes
+de bibliotecas/testes (não tratados neste pacote).
+Logs/JUnit locais em
+`.tmp/enterprise-plan/E75-multiprocess-20261012/full.log` e
+`full.xml`. A bateria dirigida final teve **194/194 aprovados**,
+6.330 avisos; JS **47/47**; Ruff lint/formato e verificação de
+diff sem problemas. Confirmados três relatórios adicionais
+`E75-stress-{1,2,3}.json` com contagem final 10.120,
+zero commits perdidos e rollback das duas quedas. Os relatórios
+de estresse guardam apenas totais e métricas, não cadastros.
+O resultado não substitui aceite em instalações de clientes.

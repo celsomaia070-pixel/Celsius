@@ -19,17 +19,17 @@ O resultado JSON reside sob `.tmp/enterprise-plan`. Todos os diretórios e banco
 
 ## Gates obrigatórios antes de oferecer ativação em base real
 
-| Gate | Requisito observável | Situação E7.4 |
+| Gate | Requisito observável | Situação até E7.5 |
 | --- | --- | --- |
 | G1. Integridade e reversão | Hash do conteúdo de todas as linhas idêntico entre regimes de índice, backup e restauração; `PRAGMA integrity_check=ok`; índices reversíveis sem tocar nos registros; falha no segundo DROP reverte o primeiro | Verificado em sintéticos; **não verificado na base real** |
 | G2. Dados legados inválidos | INSERT/UPDATE de texto inválido continuam reversíveis; falha explícita de leitura, sem página parcial; corrupção preexistente preservada e visível em backup/restauração | Verificado em sintéticos |
-| G3. Autorização/cancelamento/ordenação | Nenhuma mudança de permissões, módulo, Unicode, desempate por rowid ou cancelamento; testes dirigidos e regressão automatizada antes/depois | Testes E7.1–E7.4 no escopo automatizado |
-| G4. Concorrência operacional | Homologar escrita simultânea desktop/web, WAL, múltiplos processos, checkpoints, fechamento e recuperação de queda durante a criação dos índices | **Pendente** |
+| G3. Autorização/cancelamento/ordenação | Nenhuma mudança de permissões, módulo, Unicode, desempate por rowid ou cancelamento; testes dirigidos e regressão automatizada antes/depois | Testes E7.1–E7.5 no escopo automatizado; versão real pendente |
+| G4. Concorrência operacional | Homologar escrita simultânea desktop/web, WAL, múltiplos processos, checkpoints, fechamento e recuperação de queda durante a criação dos índices | **E7.5: laboratório aprovado** com 4 writers/3 readers, WAL, checkpoint, snapshot de leitura e crash simulado; instâncias desktop/web reais ainda **pendentes** |
 | G5. Desempenho e disco | Comparar p50/p95 em 1k/10k/100k, writes e reads, pelo menos três rodadas alternando ordem sem/com índice, espaço de backup, índice e WAL; limite provisório a debater: p95 da escrita com índice ≤2× o sem índice e acréscimo ≤5 ms por transação na máquina-piloto | Uma rodada por faixa não constitui aceite |
 | G6. Plano de rollback físico | Ensaio de restauração a partir de backup de **cópia da base operacional**, com hash, prova de conteúdo, espaço livre e tempo de recuperação; janela sem escritores/serviços ativos | **Pendente** |
 | G7. Responsável e aprovação | Aprovação humana explícita, registro do estado/versão, backup testado, manutenção agendada, plano de retomada e monitoramento pós-migração | **Pendente** |
 
-**Bloqueio:** mesmo que os números de desempenho satisfaçam o limite provisório, G4, G6 e G7 impedem ativação automática. E7.4 é um ensaio de decisão, não um instalador/migrador de produção.
+**Bloqueio:** mesmo que os números de desempenho satisfaçam o limite provisório, G4 em serviços reais, G6 e G7 impedem ativação automática. E7.4 é um ensaio de decisão, não um instalador/migrador de produção.
 
 ## Procedimento proposto para piloto futuro — não executado
 

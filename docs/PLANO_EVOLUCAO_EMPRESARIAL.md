@@ -9,8 +9,9 @@ global continua sem aceite físico de entrega WhatsApp/reconexão e depende do g
 E7.1 estabeleceu a linha de base sintética 1k/10k/100k; E7.2 comparou índices em
 bancos descartáveis. E7.3 implementou suporte condicional a índices parciais seguros,
 com testes de JSON inválido e reversão atômica, **sem criar índices na instalação real**.
-E7.4 mediu custo de escrita e validou backup/restauração/rollback com dados
-fictícios, mantendo gates físicos de implantação pendentes.
+E7.4 mediu custo de escrita e validou backup/restauração/rollback em cópias
+fictícias. E7.5 validou WAL multiprocessos, snapshot consistente e crash simulado,
+sem homologação física entre serviços e sem migrar dados operacionais.
 E7 global ainda depende de benchmarks de modelos, RAG e memória;
 E8 e E9 permanecem pendentes. Nenhum resultado de teste equivale a homologação integral.
 **Registro detalhado e fonte de verdade:** [progresso empresarial](enterprise-progress.md).
@@ -228,7 +229,7 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Em andamento |
 | E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | E5.1–E5.5 com recortes técnicos automatizados; aceite real de `Biblia.pdf` João 4:12–33 **reprovado e adiado**; E5 global aberta |
 | E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1–E6.9 com recortes automatizados e pesquisa pública verificada; idempotência Web/WhatsApp endurecida, sem alegar entrega exatamente uma vez. Reconexão física/WhatsApp real e gate documental E5 pendentes para E6 global |
-| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1 carga 1k/10k/100k; E7.2 comparação de índice/Unicode; E7.3 dois índices parciais e detecção de JSON inválido; **E7.4** mediu INSERT/UPDATE/DELETE com commits duráveis, backup WAL, restauração, hash e reversão em bases sintéticas, com [checklist de implantação](E74_INDEX_ROLLOUT_CHECKLIST.md). Índices não são ativados em bancos reais; concorrência operacional, aceite de backup real, CPU/GPU, RAG e VRAM permanecem pendentes |
+| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1 linha de base 1k/10k/100k; E7.2 índices/Unicode; E7.3 dois índices parciais e JSON inválido; E7.4 writes/backup/restauração/rollback; **E7.5** WAL multiprocessos, snapshot consistente, checkpoint e crashes simulados em base fictícia. [Checklist operacional](E74_INDEX_ROLLOUT_CHECKLIST.md). Índices reais **não ativados**; aceite entre serviços reais, cópia operacional, CPU/GPU, RAG e VRAM permanecem pendentes |
 | E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | Pendente |
 | E9 | Etapas aprovadas no escopo do piloto | Piloto, comparação e dossiê | Pendente |
 

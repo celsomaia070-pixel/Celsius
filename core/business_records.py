@@ -472,6 +472,10 @@ class BusinessRecordService:
         with cancellable_lock(self._lock), connect(self.data_file) as connection:
             self._check_legacy_signature()
             with controlled_query(connection):
+                # WAL snapshot: index readiness, corruption preflight and page
+                # must observe the same committed state across processes.
+                # BEGIN DEFERRED doesn't block concurrent SQLite writers.
+                connection.execute("BEGIN")
                 if ready(connection):
                     # The partial sort index excludes malformed rows. Preserve
                     # legacy fail-on-read behavior before returning any page.
