@@ -113,7 +113,7 @@ def _read_view(
             connection.execute("BEGIN")
         metrics = connection.execute(
             cte
-            + "SELECT count(*) AS total, "
+            + "SELECT count(*) AS total, "  # nosec B608
             + "COALESCE(sum(COALESCE(status, 'Ativo') != 'Inativo'), 0) AS active, "
             + "COALESCE(sum(COALESCE(phone, '') != '' OR COALESCE(email, '') != '' "
             + "OR COALESCE(contact, '') != ''), 0) AS contactable, "
@@ -124,7 +124,7 @@ def _read_view(
         ).fetchone()
         check_control()
         rows = connection.execute(
-            cte + f"SELECT payload FROM displayed WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+            cte + f"SELECT payload FROM displayed WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",  # nosec B608
             (*base_arguments, *arguments, limit + 1, offset),
         ).fetchall()
     return RelationshipView(

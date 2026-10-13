@@ -28,3 +28,12 @@ cd E:\PythonProjectCELSIUS
 ```
 
 **Próximos gates:** ML.1.1 precisa de licenças e revisões verificadas externamente e documentadas para cada modelo que seria distribuído; hash integral versionado por escolha explícita; benchmark frio/quente separado do relatório de metadados. ML.1.2/ML.1.3 exigem estado de carga/queda/cancelamento e memória medidos sem bloqueio da UI. ML.2 classificador leve permanece inativo até haver golden set representativo. A validação do CI Linux/Windows segue independente.
+
+
+## ML.1.2 — estado passivo do gerenciador local (13/10/2026)
+
+Foi acrescentado `core/model_availability.py`, **sem gerenciador novo**: `passive_model_status(manager, requested_model_id=...)` consulta apenas uma vez `runtime_info()` do gerenciador existente. Reconhece os estados `unloaded_or_loading`, `identity_unknown`, `different_model_loaded`, `busy`, `cpu_fallback`, `loaded_not_probed` e `state_unavailable`. A ausência de informações, exceções ou estrutura inconsistente é relatada conservadoramente, sem caminho local nem detalhes privados; **não infere GPU ativa**, nem chama `start`, `is_healthy`, a rede, a UI ou modelos reais.
+
+O estado `unloaded_or_loading` é deliberadamente ambíguo: `LlamaManager.runtime_info()` não possui uma flag confiável de carregamento em curso, e inferir esse estado a partir do lock de inferência seria errado. O estado `loaded_not_probed` indica uma instância residente, **não** um teste de geração bem-sucedido. Esse helper ainda não foi ativado automaticamente na UI.
+
+O contrato é exercitado em `tests/test_ml12_model_availability.py`, inclusive sobre exceções, fallback CPU, concorrência/busy, ausência de identidade e proteção contra chamadas de inicialização. ML.1.2/1.3 continuam **parciais**: ainda faltam prova de fallback real GGUF e avaliação de RAM/VRAM, recuperação e cancelamento com os contextos representativos. Não há treinamento de classificadores ML.2.

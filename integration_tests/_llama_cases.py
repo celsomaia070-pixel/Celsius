@@ -108,7 +108,10 @@ def lifecycle():
         assert layers in ([1, 0], [0])
         # Fallback disables GPU-specific options only when a second CPU
         # constructor ran. A CPU-only backend may accept the original request.
-        if layers[-1] == 0:
+        if len(layers) > 1 and layers[-1] == 0:
+            # Only a *second* CPU attempt after failed GPU initialization
+            # must disable GPU-specific flags. A CPU-only backend can
+            # normalize the first request to 0 without a fallback attempt.
             assert attempts[-1]["flash_attn"] is False
             assert attempts[-1]["offload_kqv"] is False
         native = manager._llm

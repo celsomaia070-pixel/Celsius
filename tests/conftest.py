@@ -153,3 +153,32 @@ def pytest_collection_modifyitems(config, items):
         for item in items:
             if "test_ui" in str(item.fspath):
                 item.add_marker(skip_pyside)
+
+
+def pytest_unconfigure(config):
+    """Finalize headless Qt objects before Python unloads PySide6 on Linux.
+
+    The hosted Linux suite completes all assertions but can segfault later
+    while Qt shared QObjects are finalized at interpreter shutdown. Drain
+    deferred deletes while QApplication is still alive; this does not skip
+    any tests, bypass failure codes or reduce coverage.
+    """
+    if sys.platform != "linux" or os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        return
+    if not _PYSIDE6_AVAILABLE:
+        return
+    import gc
+
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return
+    app.closeAllWindows()
+    for _ in range(3):
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.processEvents()
+        gc.collect()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()

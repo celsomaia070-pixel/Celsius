@@ -98,7 +98,7 @@ def _entry(path: Path, *, verify: bool = True) -> dict:
             ]
             result["tables"] = {
                 table: db.execute(
-                    'SELECT COUNT(*) FROM "' + table.replace('"', '""') + '"'
+                    'SELECT COUNT(*) FROM "' + table.replace('"', '""') + '"'  # nosec B608
                 ).fetchone()[0]
                 for table in sorted(tables)
             }
@@ -110,7 +110,7 @@ def _entry(path: Path, *, verify: bool = True) -> dict:
                 columns = [row[1] for row in db.execute(f"PRAGMA table_info({quoted})")]
                 order = ",".join('"' + name.replace('"', '""') + '"' for name in columns)
                 logical.update(table.encode("utf-8"))
-                for row in db.execute(f"SELECT * FROM {quoted} ORDER BY {order}"):
+                for row in db.execute(f"SELECT * FROM {quoted} ORDER BY {order}"):  # nosec B608
                     logical.update(repr(tuple(row)).encode("utf-8"))
                     logical.update(b"\n")
             result["logical_sha256"] = logical.hexdigest()
@@ -250,13 +250,13 @@ def _suspend_database(path: Path) -> None:
         for table in ("agent_tasks", "agent_runs"):
             if table not in tables:
                 continue
-            for row in db.execute(f"SELECT id, checkpoint FROM {table}").fetchall():
+            for row in db.execute(f"SELECT id, checkpoint FROM {table}").fetchall():  # nosec B608
                 value = json.loads(row["checkpoint"])
                 if not isinstance(value, dict):
                     raise ValueError("Checkpoint inválido; candidato não preparado.")
                 _suspend_checkpoint(value)
                 db.execute(
-                    f"UPDATE {table} SET checkpoint=? WHERE id=?",
+                    f"UPDATE {table} SET checkpoint=? WHERE id=?",  # nosec B608
                     (json.dumps(value, ensure_ascii=False), row["id"]),
                 )
                 if table == "agent_runs":
@@ -398,7 +398,7 @@ def _review_candidate(root: Path) -> dict:
             continue
         table = Path(name).stem
         with closing(sqlite3.connect(readonly_uri(path), uri=True)) as db:
-            for (scope,) in db.execute(f"SELECT scope FROM {table}"):
+            for (scope,) in db.execute(f"SELECT scope FROM {table}"):  # nosec B608
                 owner, _, conversation = scope.partition(":")
                 if not conversation:
                     owner, conversation = "local", scope

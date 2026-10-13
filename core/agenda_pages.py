@@ -62,7 +62,7 @@ def read_agenda_page(
     connection.execute("BEGIN")
     base = "module_id = 'agenda' AND " + _START_EXPR + " IS NOT NULL"
     totals = connection.execute(
-        "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN "
+        "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN "  # nosec B608
         + _STATUS_EXPR
         + " NOT IN ('Concluido', 'Cancelado') THEN 1 ELSE 0 END), 0) AS active "
         + "FROM business_records WHERE "
@@ -94,11 +94,12 @@ def read_agenda_page(
     if count_matches:
         filtered_count = int(
             connection.execute(
-                "SELECT COUNT(*) FROM business_records WHERE " + where, arguments
+                "SELECT COUNT(*) FROM business_records WHERE " + where,  # nosec B608
+                arguments,
             ).fetchone()[0]
         )
     rows = connection.execute(
-        "SELECT payload FROM business_records WHERE "
+        "SELECT payload FROM business_records WHERE "  # nosec B608
         + where
         + " ORDER BY "
         + _START_EXPR

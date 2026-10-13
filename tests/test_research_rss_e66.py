@@ -84,7 +84,7 @@ def test_rejects_large_feed_without_parsing(monkeypatch):
     def bad_parse(_):
         pytest.fail("Oversized RSS must not be parsed")
 
-    monkeypatch.setattr(safe.ET, "fromstring", bad_parse)
+    monkeypatch.setattr(safe, "fromstring", bad_parse)
     with pytest.raises(ValueError, match="limite"):
         safe.parse_public_news_rss(b"x" * (safe.MAX_RSS_BYTES + 1))
 

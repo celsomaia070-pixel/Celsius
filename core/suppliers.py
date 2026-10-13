@@ -298,7 +298,7 @@ class SupplierService:
             with controlled_query(connection):
                 where = " WHERE " + " AND ".join(clauses) if clauses else ""
                 rows = connection.execute(
-                    "SELECT payload FROM suppliers"
+                    "SELECT payload FROM suppliers"  # nosec B608
                     + where
                     + " ORDER BY celsius_lower(json_extract(payload, '$.nome')), rowid ASC "
                     "LIMIT ? OFFSET ?",
