@@ -37,7 +37,6 @@ from typing import Any
 
 from core.embeddings import (
     encode_retrieval_query,
-    encode_static_descriptions,
     try_get_sentence_transformer,
 )
 from core.operation_control import OperationTimeoutError
@@ -318,7 +317,13 @@ def _tool_embeddings(ferramentas: list[Any]) -> dict[str, list[float]]:
         if not missing:
             return {name: _embeddings[name] for name in texts}
         try:
-            vectors = encode_static_descriptions(model, [texts[name] for name in missing])
+            from core.static_embedding_cache import encode_catalog_descriptions
+            from core.turn_metrics import phase
+
+            with phase("tool_catalog_embedding"):
+                vectors = encode_catalog_descriptions(
+                    model, [texts[name] for name in missing], catalog="tools", model_name=model_name
+                )
             updates = {name: vector.tolist() for name, vector in zip(missing, vectors, strict=True)}
             _embeddings.update(updates)
             _embedding_texts.update({name: texts[name] for name in missing})

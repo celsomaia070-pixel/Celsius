@@ -28,47 +28,33 @@ READ_CORE = {"buscar_item_estoque", "buscar_memoria", "informacoes_sistema", "li
 
 @lru_cache(maxsize=1)
 def _current() -> harness.RunReport:
-    # Todas as verificações olham o mesmo conjunto; avalia o codificador real uma vez.
-    # Força imports novos e zera os caches de nível de módulo
-    import importlib
+    # Modelos reais devem ser medidos sem .env, dados pessoais ou efeitos de rede.
     import sys
+    import tempfile
+    from pathlib import Path
+    from types import ModuleType
 
-    # Limpa qualquer sentence_transformers simulado vindo do conftest
-    for mod_name in list(sys.modules.keys()):
-        if "sentence_transformers" in mod_name:
+    from scripts.benchmark_ml0_decision import ROOT, block_network, isolated_settings
+
+    for mod_name, module in list(sys.modules.items()):
+        if mod_name.startswith("sentence_transformers") and not isinstance(module, ModuleType):
             del sys.modules[mod_name]
-    import evals.harness
+    from ai.tool_retrieval import reset_tool_embeddings
+    from core.agent_modes import reset_mode_embeddings
+    from core.embeddings import clear_sentence_transformer_cache
+    from core.file_security import validate_managed_path
 
-    importlib.reload(evals.harness)
-    import ai.tool_retrieval as tr_mod
-
-    importlib.reload(tr_mod)
-    import ai.react as ai_react_mod
-
-    importlib.reload(ai_react_mod)
-    import core.agent_modes as am_mod
-
-    importlib.reload(am_mod)
-    import core.settings as cs_mod
-
-    importlib.reload(cs_mod)
-    import core.embeddings as ce_mod
-
-    importlib.reload(ce_mod)
-    ce_mod.clear_sentence_transformer_cache()
-    # Zera os caches de nível de módulo
-    import ai.tool_retrieval as tr
-
-    tr._embeddings.clear()
-    tr._embeddings_model = None
-    tr._model_loaded = False
-    import ai.react as ai_react
-
-    if hasattr(ai_react, "_filtrar_ferramentas_cache"):
-        ai_react._filtrar_ferramentas_cache.clear()
-    import evals.harness as harness_mod
-
-    return harness_mod.run("atual")
+    reset_tool_embeddings()
+    reset_mode_embeddings()
+    clear_sentence_transformer_cache()
+    area = validate_managed_path(ROOT / ".tmp/ml0-golden", data_root=ROOT)
+    area.mkdir(parents=True, exist_ok=True)
+    with (
+        tempfile.TemporaryDirectory(dir=area) as directory,
+        isolated_settings(Path(directory)),
+        block_network(),
+    ):
+        return harness.run("atual")
 
 
 def _lexical() -> harness.RunReport:
@@ -292,6 +278,6 @@ def test_paraphrases_are_not_solved_by_keywords():
 @pytest.mark.real_model
 def test_baseline_is_recorded_with_its_measurement_path():
     # A report without its encoder state is not comparable to anything.
-    report = harness.run("probe")
+    report = _current()
     assert isinstance(report.encoder_available, bool)
     assert report.embedding_model

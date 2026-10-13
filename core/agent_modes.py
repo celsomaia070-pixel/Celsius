@@ -565,8 +565,9 @@ def mode_profile_text(mode: AgentMode) -> str:
 def _mode_embeddings() -> dict[str, Any]:
     global _mode_embeddings_cache, _mode_embeddings_key
 
-    from core.embeddings import encode_static_descriptions, try_get_sentence_transformer
+    from core.embeddings import try_get_sentence_transformer
     from core.settings import get_settings
+    from core.static_embedding_cache import encode_catalog_descriptions
 
     model_name = get_settings().embedding_model
     profiles = [mode_profile_text(mode) for mode in MODES]
@@ -578,7 +579,12 @@ def _mode_embeddings() -> dict[str, Any]:
         if model is None:
             return {}
         try:
-            vectors = encode_static_descriptions(model, profiles)
+            from core.turn_metrics import phase
+
+            with phase("mode_catalog_embedding"):
+                vectors = encode_catalog_descriptions(
+                    model, profiles, catalog="modes", model_name=model_name
+                )
             _mode_embeddings_cache = {
                 mode.id: vector for mode, vector in zip(MODES, vectors, strict=False)
             }

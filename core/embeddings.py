@@ -10,6 +10,7 @@ import threading
 from typing import Any
 
 from core.operation_control import OperationTimeoutError, cancellable_lock, check_control
+from core.turn_metrics import phase
 
 EMBEDDING_MODEL_ALIASES = {
     "qwen3-embedding-0.6b": "Qwen/Qwen3-Embedding-0.6B",
@@ -57,7 +58,7 @@ def encode_retrieval_query(model: Any, text: str):
     key = (id(model), hashlib.sha256((str(prompt) + "\0" + text).encode("utf-8")).digest())
     if key in cache:
         return cache[key]
-    with cancellable_lock(_MODEL_CACHE_LOCK):
+    with phase("embedding_query"), cancellable_lock(_MODEL_CACHE_LOCK):
         vector = model.encode([text], **options)[0]
     check_control()
     if metrics is not None:
@@ -80,12 +81,14 @@ def create_sentence_transformer(model_name: str):
     with cancellable_lock(_MODEL_CACHE_LOCK):
         model = _MODEL_CACHE.get(resolved_name)
         if model is None:
-            model = SentenceTransformer(
-                resolved_name,
-                local_files_only=True,
-            )
-            check_control()
-            _MODEL_CACHE[resolved_name] = model
+            # Separar o custo frio do encoder do carregamento do LLM principal.
+            with phase("embedding_load"):
+                model = SentenceTransformer(
+                    resolved_name,
+                    local_files_only=True,
+                )
+                check_control()
+                _MODEL_CACHE[resolved_name] = model
         return model
 
 

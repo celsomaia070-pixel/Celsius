@@ -70,6 +70,7 @@ def test_query_cache_is_per_turn_and_does_not_record_message_contents():
     assert "requested action" in calls[0]["prompt"]
     assert "PRIVATE" not in str(first.public_dict())
     assert "PRIVATE" not in str(first._retrieval_queries)
+    assert "embedding_query" in first.phases
     with bind_metrics(TurnMetrics()):
         encode_retrieval_query(encoder, "PRIVATE CONTENT")
     assert len(calls) == 2
@@ -125,6 +126,8 @@ class TestEmbeddingModelResolution:
         clear_sentence_transformer_cache()
 
     def test_reuses_same_embedding_model(self, monkeypatch):
+        from core.turn_metrics import TurnMetrics, bind_metrics
+
         loaded = []
         clear_sentence_transformer_cache()
 
@@ -137,11 +140,16 @@ class TestEmbeddingModelResolution:
             DummySentenceTransformer,
         )
 
-        first = create_sentence_transformer("qwen3-embedding-0.6b")
-        second = create_sentence_transformer("Qwen/Qwen3-Embedding-0.6B")
+        cold, warm = TurnMetrics(), TurnMetrics()
+        with bind_metrics(cold):
+            first = create_sentence_transformer("qwen3-embedding-0.6b")
+        with bind_metrics(warm):
+            second = create_sentence_transformer("Qwen/Qwen3-Embedding-0.6B")
 
         assert first is second
         assert loaded == [("Qwen/Qwen3-Embedding-0.6B", {"local_files_only": True})]
+        assert "embedding_load" in cold.phases
+        assert "embedding_load" not in warm.phases
         clear_sentence_transformer_cache()
 
     def test_frozen_runtime_never_downloads_embedding_model(self, monkeypatch):

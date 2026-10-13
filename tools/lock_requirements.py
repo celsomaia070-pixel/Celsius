@@ -15,7 +15,9 @@ HASH_PREFIX = "# Celsius requirements.in sha256: "
 
 
 def input_digest() -> str:
-    return hashlib.sha256(INPUT.read_bytes()).hexdigest()
+    # O checkout Windows converte LF para CRLF; isso não altera as dependências.
+    canonical = INPUT.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def check_lock() -> int:
