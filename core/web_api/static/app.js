@@ -690,12 +690,12 @@ async function apiBinary(path, options = {}) {
 }
 
 function setTheme(theme) {
-  const value = ["light", "green", "dark"].includes(theme) ? theme : "light";
+  const value = ["light", "dark", "orange", "green"].includes(theme) ? theme : "light";
   elements.body.dataset.theme = value;
   elements.themeButtons.forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.themeOption === value));
   });
-  const themeColors = { light: "#f4f7f6", green: "#101715", dark: "#050505" };
+  const themeColors = { light: "#f6f7fd", dark: "#0c111d", orange: "#fffaf5", green: "#f7fdfa" };
   elements.themeColor.setAttribute("content", themeColors[value]);
   localStorage.setItem("celsius-theme-v2", value);
 }
@@ -787,8 +787,14 @@ function showToast(message, type = "info") {
 function setConnected(connected) {
   elements.localState.classList.toggle("offline", !connected);
   elements.localState.querySelector("span:last-child").textContent = connected
-    ? "IA local"
+    ? "IA local ativa"
     : "Reconectando";
+  const pill = document.querySelector(".privacy-state");
+  if (pill) {
+    pill.classList.toggle("offline", !connected);
+    const label = pill.querySelector("span:not(.home-status-dot)");
+    if (label) label.textContent = connected ? "IA local ativa" : "Reconectando";
+  }
 }
 
 function renderMemories(items) {
@@ -5294,9 +5300,7 @@ async function loadSession() {
     const data = await api("/session");
     const company = data.company || {};
     elements.companyLabel.textContent = company.name || "Celsius Project AI";
-    elements.emptySubtitle.textContent = company.name
-      ? `Assistente local de ${company.name}.`
-      : "Celsius, seu agente multimodal local.";
+    // Preserve the reference home screen copy; tenant identity stays in the topbar.
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -6515,7 +6519,7 @@ async function markAllNotificationsRead() {
 async function initialize() {
   const savedTheme = localStorage.getItem("celsius-theme-v2");
   const legacyTheme = localStorage.getItem("celsius-theme");
-  setTheme(savedTheme || (legacyTheme === "dark" ? "green" : legacyTheme) || "light");
+  setTheme(savedTheme || legacyTheme || "light");
   if (localStorage.getItem("celsius-sidebar-collapsed") === "1") setSidebarCollapsed(true);
   syncWorkModeUI();
   bindEvents();

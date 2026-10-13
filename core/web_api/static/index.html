@@ -8,6 +8,7 @@
     <title>Celsius Project AI</title>
     <link rel="icon" href="/app/assets/brand.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/app/assets/app.css?v=20261010.relationship-pages">
+    <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261013.frontend-v3">
   </head>
   <body data-theme="light">
     <!-- LOGIN SCREEN -->
@@ -65,11 +66,10 @@
       <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
       <aside class="sidebar" id="sidebar" aria-label="Navegacao principal">
         <div class="brand-row">
-          <svg class="wordmark" viewBox="0 0 252 48" role="img" aria-label="Celsius Project AI">
-            <text x="0" y="32" class="wordmark-main">Celsius</text>
-            <text x="96" y="32" class="wordmark-project">Project</text>
-            <text x="172" y="32" class="wordmark-ai">AI</text>
-          </svg>
+          <div class="celsius-brand" aria-label="Celsius, sua inteligência local">
+            <span class="celsius-brand-orb" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M14 33c8-18 16-18 25 0 4 9 9 9 13 0"/></svg></span>
+            <span><strong>Celsius</strong><small>Sua inteligência local</small></span>
+          </div>
           <button class="icon-button sidebar-collapse" id="sidebar-collapse" type="button" aria-label="Recolher menu" title="Recolher menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
           </button>
@@ -78,11 +78,14 @@
           </button>
         </div>
 
-        <button class="new-chat-button" id="new-chat" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          <span>Nova conversa</span>
-        </button>
-
+        <nav class="celsius-home-nav" aria-label="Navegação simplificada">
+          <button type="button" id="home-start" class="home-nav-item active" data-home-destination="home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3z"/></svg><span>Início</span></button>
+          <button type="button" id="home-conversations" class="home-nav-item" data-home-destination="conversations"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-8 8 9 9 0 0 1-4-1l-5 2 2-5a8 8 0 1 1 15-4z"/><path d="M8 12h.01M12 12h.01M16 12h.01"/></svg><span>Conversas</span></button>
+          <button type="button" id="home-files" class="home-nav-item" data-home-destination="documents"><svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6zM14 2v6h5"/></svg><span>Arquivos</span></button>
+          <button type="button" id="home-tasks" class="home-nav-item" data-home-destination="agenda"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Tarefas</span></button>
+          <button type="button" id="home-tools" class="home-nav-item" data-home-destination="tools" aria-expanded="false"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Ferramentas</span></button>
+          <button type="button" id="home-settings" class="home-nav-item" data-home-destination="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M4 12H2m20 0h-2M12 4V2m0 20v-2M6 6 4 4m16 16-2-2M18 6l2-2M4 20l2-2"/></svg><span>Configurações</span></button>
+        </nav>
         <div class="sidebar-menu-heading">
           <span>Seu espaço</span>
           <button class="sidebar-customize" id="sidebar-customize" type="button" aria-haspopup="dialog" title="Escolher módulos e organizar o menu">Personalizar menu</button>
@@ -140,7 +143,8 @@
 
         <div class="conversation-section">
           <div class="section-heading">
-            <span>Conversas</span>
+            <span>Conversas recentes</span>
+            <button class="new-chat-button" id="new-chat" type="button" aria-label="Nova conversa" title="Nova conversa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
             <button class="icon-button compact" id="refresh-conversations" type="button" aria-label="Atualizar conversas" title="Atualizar conversas">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/></svg>
             </button>
@@ -164,8 +168,9 @@
             </div>
             <div class="theme-switch" role="group" aria-label="Modo de exibicao">
               <button type="button" data-theme-option="light" aria-pressed="true">LIGHT</button>
-              <button type="button" data-theme-option="green" aria-pressed="false">GREEN</button>
               <button type="button" data-theme-option="dark" aria-pressed="false">DARK</button>
+              <button type="button" data-theme-option="orange" aria-pressed="false">ORANGE</button>
+              <button type="button" data-theme-option="green" aria-pressed="false">GREEN</button>
             </div>
           </div>
         </div>
@@ -180,18 +185,6 @@
             <h1 id="conversation-title">Nova conversa</h1>
             <span id="company-label">Celsius Project AI</span>
           </div>
-          <div class="privacy-state" title="Processamento executado neste computador">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            <span>Local</span>
-          </div>
-
-          <button class="icon-button notification-bell" id="notification-bell" type="button" aria-label="Notificacoes" title="Notificacoes">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-            <span class="notification-badge" id="notification-badge" hidden>0</span>
-          </button>
-          <button class="icon-button" id="settings-btn" type="button" aria-label="Configurações" title="Configurações">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
           <div class="user-menu" id="user-menu">
             <button class="icon-button user-avatar" id="user-avatar-btn" type="button" aria-label="Menu do usuario">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
@@ -200,6 +193,14 @@
             </button>
             <div class="user-dropdown" id="user-dropdown" hidden>
               <button id="user-profile-btn" type="button">Meu perfil</button>
+              <button class="icon-button notification-bell" id="notification-bell" type="button" aria-label="Notificações" title="Notificações">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                <span>Notificações</span><span class="notification-badge" id="notification-badge" hidden>0</span>
+              </button>
+              <button class="icon-button" id="settings-btn" type="button" aria-label="Configurações" title="Configurações">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M4 12H2m20 0h-2M12 4V2m0 20v-2M6 6 4 4m16 16-2-2M18 6l2-2M4 20l2-2"/></svg>
+                <span>Configurações</span>
+              </button>
               <button id="user-logout-btn" type="button">Sair</button>
             </div>
           </div>
@@ -222,9 +223,20 @@
         <section class="chat-stage" id="chat-stage" aria-label="Conversa com o Celsius">
           <div class="messages" id="messages" aria-live="polite">
             <div class="empty-state" id="empty-state">
-              <div class="empty-mark" aria-hidden="true">C</div>
+              <svg class="home-waves" viewBox="0 0 1100 370" preserveAspectRatio="none" aria-hidden="true">
+                <path class="home-wave-back" d="M0 260 C130 195 170 300 285 220 S415 125 505 235 S680 350 815 205 S1030 150 1100 188 L1100 370 L0 370Z"/>
+                <path class="home-wave-mid" d="M0 290 C160 140 290 390 420 246 S530 195 660 285 S875 145 965 195 S1050 240 1100 248 L1100 370 L0 370Z"/>
+                <path class="home-wave-front" d="M0 326 C170 220 270 275 380 322 S590 386 735 278 S895 225 1100 303 L1100 370 L0 370Z"/>
+              </svg>
+              <button type="button" class="home-jarvis-orb" id="home-jarvis-orb" title="Abrir visualizador Jarvis" aria-label="Ativar visualizador Jarvis">
+                <span class="home-orbit home-orbit-outer"></span>
+                <span class="home-orbit home-orbit-inner"></span>
+                <span class="home-orb-core"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M24 63c18-36 31-36 49 0 11 22 19 22 27 0"/></svg></span>
+              </button>
+              <strong class="home-identity">Celsius</strong>
+              <p class="home-identity-subtitle">Sua inteligência local</p>
               <h2>Como posso ajudar hoje?</h2>
-              <p id="empty-subtitle">Celsius, seu agente multimodal local.</p>
+              <p id="empty-subtitle">Fale ou digite um comando. Eu entendo e executo localmente no seu computador.</p>
             </div>
           </div>
           <button class="scroll-latest" id="scroll-latest" type="button" aria-label="Ir para a resposta mais recente" title="Ir para o final" hidden>
@@ -740,12 +752,7 @@
         <footer class="composer-band" id="composer-band">
           <div class="composer-wrap">
             <div class="attachment-list" id="attachment-list" aria-live="polite"></div>
-            <div class="composer-options">
-              <button class="work-mode-toggle" id="work-mode-toggle" type="button" aria-pressed="false" aria-label="Ativar modo Work" title="Work: planeja e acompanha tarefas com agentes especializados">
-                <svg class="work-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
-                <span class="work-label">Work</span>
-                <span class="work-indicator" id="work-indicator" hidden aria-hidden="true"></span>
-              </button>
+            <div class="composer-options" id="celsius-composer-options">
               <label class="model-control" title="Escolher o modelo usado nesta conversa">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
                 <span class="visually-hidden">Modelo de linguagem</span>
@@ -753,7 +760,6 @@
                   <option value="">Automatico (recomendado)</option>
                 </select>
               </label>
-              <!-- Mode selector removed - replaced by Work toggle in top bar -->
               <span id="mode-health" class="mode-health" aria-live="polite" title="Estado da camada Jev"></span>
               <div class="mode-controls" aria-label="Modos do assistente">
                 <label class="mode-toggle" title="Ler as respostas em voz alta">
@@ -773,21 +779,39 @@
               </div>
             </div>
             <div class="composer" id="composer">
+              <span class="home-composer-sparkle" aria-hidden="true">✧</span>
               <button class="icon-button composer-action" id="attach-button" type="button" aria-label="Anexar arquivo" title="Anexar arquivo">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               </button>
-              <textarea id="message-input" rows="1" maxlength="20000" placeholder="Mensagem para o Celsius" aria-label="Mensagem para o Celsius"></textarea>
+              <textarea id="message-input" rows="1" maxlength="20000" placeholder="Digite um comando ou fale agora..." aria-label="Mensagem para o Celsius"></textarea>
               <button class="icon-button composer-action voice-input-button" id="voice-input-button" type="button" aria-label="Fazer pergunta por audio" title="Fazer pergunta por audio">
                 <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>
                 <svg class="stop-recording-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
               </button>
               <button class="send-button" id="send-button" type="button" aria-label="Enviar mensagem" title="Enviar mensagem">
-                <svg class="send-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                <svg class="send-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
                 <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
               </button>
               <input id="file-input" type="file" multiple hidden>
+              <button type="button" id="home-search-chip" class="home-search-chip" title="Abrir pesquisa nos documentos locais"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg><span>Pesquisar localmente</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button class="work-mode-toggle" id="work-mode-toggle" type="button" aria-pressed="false" aria-label="Ativar modo Work" title="Work: planeja e acompanha tarefas com agentes especializados">
+                <svg class="work-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
+                <span class="work-label">Work</span>
+                <span class="work-indicator" id="work-indicator" hidden aria-hidden="true"></span>
+              </button>
+              <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Opções de modelo, voz e Jarvis" title="Opções de modelo, voz e Jarvis"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M4 12H2m20 0h-2M12 4V2m0 20v-2M6 6 4 4m16 16-2-2M18 6l2-2M4 20l2-2"/></svg></button>
             </div>
             <p class="composer-note"><span id="voice-input-status" class="voice-input-status" hidden></span><span id="composer-default-note">Respostas geradas localmente podem conter imprecisoes.</span></p>
+          </div>
+          <div class="home-shortcut-grid" id="home-shortcut-grid" aria-label="Ações rápidas do Celsius">
+            <button type="button" data-home-action="open-file" class="home-shortcut"><span class="home-tile-icon home-icon-violet"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span><strong>Abrir arquivo</strong><small>Encontre e abra arquivos no seu PC</small></span></button>
+            <button type="button" data-home-action="organize-folder" class="home-shortcut"><span class="home-tile-icon home-icon-red"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span><strong>Organizar pasta</strong><small>Mova, renomeie e organize arquivos</small></span></button>
+            <button type="button" data-home-action="summarize" class="home-shortcut"><span class="home-tile-icon home-icon-blue"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM10 12h5M10 16h5"/></svg></span><span><strong>Resumir texto</strong><small>Simplifique documentos longos</small></span></button>
+            <button type="button" data-home-action="create-task" class="home-shortcut"><span class="home-tile-icon home-icon-green"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></span><span><strong>Criar tarefa</strong><small>Adicione à sua lista de tarefas</small></span></button>
+            <button type="button" data-home-action="search" class="home-shortcut"><span class="home-tile-icon home-icon-blue"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></span><span><strong>Pesquisar localmente</strong><small>Encontre arquivos, apps e informações</small></span></button>
+            <button type="button" data-home-action="work" class="home-shortcut"><span class="home-tile-icon home-icon-violet"><svg viewBox="0 0 24 24"><path d="m8 4 12 8-12 8z"/></svg></span><span><strong>Executar tarefas</strong><small>Abra apps, execute comandos e mais</small></span></button>
+            <button type="button" data-home-action="voice" class="home-shortcut"><span class="home-tile-icon home-icon-pink"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 6v12M12 3v18M16 8v8M20 10v4"/></svg></span><span><strong>Comandos de voz</strong><small>Fale naturalmente em português</small></span></button>
+            <button type="button" data-home-action="shortcut" class="home-shortcut"><span class="home-tile-icon home-icon-slate"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1M10 9h1M14 9h1M18 9h1M6 13h1M10 13h1M14 13h1M6 16h12"/></svg></span><span><strong>Atalho do chat</strong><small>Ctrl+K para voltar ao comando</small></span></button>
           </div>
         </footer>
       </main>
@@ -1470,7 +1494,8 @@
       </div>
     </dialog>
     <div class="toast-region" id="toast-region" aria-live="assertive"></div>
-    <script src="/app/assets/app.js?v=20261010.relationship-pages" defer></script>
+    <script src="/app/assets/app.js?v=20261013.home-v3" defer></script>
+    <script src="/app/assets/celsius-home.js?v=20261013.home-v3" defer></script>
   </body>
 </html>
 

@@ -193,6 +193,8 @@ class TestWebApi:
             session = client.get("/api/v1/session")
             stylesheet = client.get("/app/assets/app.css")
             script = client.get("/app/assets/app.js")
+            home_stylesheet = client.get("/app/assets/celsius-home.css")
+            home_script = client.get("/app/assets/celsius-home.js")
 
         assert page.status_code == 200
         assert "Celsius Project AI" in page.text
@@ -200,6 +202,12 @@ class TestWebApi:
         assert session.status_code == 200
         assert stylesheet.status_code == 200
         assert script.status_code == 200
+        assert home_stylesheet.status_code == 200
+        assert home_script.status_code == 200
+        assert 'id="work-mode-toggle"' in page.text
+        assert 'id="home-work-button"' not in page.text
+        assert page.text.index('id="work-mode-toggle"') > page.text.index('id="composer"')
+        assert 'id="home-options-button"' in page.text
         assert 'id="memory-button"' in page.text
         assert 'id="model-select"' in page.text
         assert 'id="voice-toggle"' in page.text
@@ -214,6 +222,9 @@ class TestWebApi:
         assert 'body[data-theme="dark"]' in stylesheet.text
         assert "--page: #050505" in stylesheet.text
         assert "celsius-theme-v2" in script.text
+        assert 'classList.toggle("celsius-design", !shell.hidden)' in home_script.text
+        assert 'workModeToggle.addEventListener("click", toggleWorkMode)' in script.text
+        assert "body.celsius-design .composer-band" in home_stylesheet.text
         assert "celsius-jarvis-position" in script.text
         assert "conversation-delete" in script.text
         assert 'api("/voice/transcribe"' in script.text
