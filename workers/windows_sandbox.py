@@ -31,7 +31,7 @@ JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 CREATE_NO_WINDOW = 0x08000000
 ERROR_NOT_FOUND = 1168
 
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
 
 
 @dataclass
@@ -65,7 +65,7 @@ def _create_job_object() -> ctypes.wintypes.HANDLE:
     """Cria um Job Object do Win32."""
     job_handle = kernel32.CreateJobObjectW(None, None)
     if not job_handle:
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
     return job_handle
 
 
@@ -152,7 +152,7 @@ def _configure_job_limits(job_handle: ctypes.wintypes.HANDLE, config: WindowsSan
         len(struct_data),
     )
     if not success:
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
 
 
 def _sandbox_env() -> dict[str, str]:
@@ -205,8 +205,8 @@ def executar_codigo_windows(
         try:
             _configure_job_limits(job_handle, config)
 
-            startup_info = subprocess.STARTUPINFO()
-            startup_info.dwFlags = subprocess.STARTF_USESHOWWINDOW
+            startup_info = subprocess.STARTUPINFO()  # type: ignore[attr-defined]
+            startup_info.dwFlags = subprocess.STARTF_USESHOWWINDOW  # type: ignore[attr-defined]
             startup_info.wShowWindow = 0  # SW_HIDE
 
             process = subprocess.Popen(
@@ -237,7 +237,7 @@ def executar_codigo_windows(
                     )
                 assigned = kernel32.AssignProcessToJobObject(job_handle, proc_handle)
                 if not assigned:
-                    err = ctypes.get_last_error()
+                    err = ctypes.get_last_error()  # type: ignore[attr-defined]
                     process.kill()
                     process.wait()
                     return WindowsSandboxResult(

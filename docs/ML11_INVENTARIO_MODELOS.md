@@ -1,0 +1,30 @@
+# ML.1.1 — inventário de modelos locais, sem inferência
+
+**Data:** 13/10/2026. **Estado:** primeiro contrato de catálogo e disponibilidade **em laboratório**, não aceite ML.1 completo.
+
+O comando `scripts/inventory_ml11_models.py` é intencionalmente de leitura, só inspeciona arquivos de modelos mapeados no catálogo de produto e registra um JSON **sem caminhos absolutos** em `.tmp`. Sem `--scan-local`, não toca nos modelos. Por padrão, apenas consulta nomes, tamanho de arquivos GGUF regulares dentro das pastas de recursos configuradas, e presença de `config.json` no cache Hugging Face, sem acesso à rede. Modelos não cadastrados não podem aproveitar o fallback genérico `model.gguf`. Links simbólicos para fora das pastas permitidas são recusados. O SHA-256 de arquivo de peso completo requer `--hash-local-gguf` explícito e é lido em blocos, limitado a 16 GiB. Nenhuma ferramenta altera o arquivo inspecionado ou configura o gerenciador de inferência.
+
+## Observações no PC de desenvolvimento
+
+| Categoria | IDs identificados | Interpretação |
+| --- | --- | --- |
+| GGUF presente | `qwen3-8b-q4km`; `qwen2.5-vl-7b-q4km`; `deepseek-r1-distill-qwen-7b-q4km` | Arquivo existe; **não comprova modelo carregável** |
+| Metadados HF em cache | `qwen3-embedding-0.6b` | Só `config.json`; **não comprova pesos completos** |
+| Demais modelos | 7 dos 11 IDs catalogados | Não encontrados, sem mapeamento ou não cacheados conforme relatório |
+
+Tamanhos reais observados: Qwen3 8B **5.027.783.488 bytes**, Qwen2.5-VL 7B **4.683.072.032 bytes**, DeepSeek R1 Distill Qwen 7B **4.683.073.248 bytes**. São números de arquivo, não RAM/VRAM consumida.
+
+O catálogo agora fornece um relatório por ID com formato previsto, backend previsto, tarefas e requisitos de RAM/VRAM **estimados**, diferenciados de observações locais. Os campos `license`, `model_revision`, `multilingual_supported`, `gpu_offload_verified`, `measured_inference_cost` permanecem ausentes/não verificados. O indicador histórico `commercial_friendly` do catálogo **não substitui análise da licença da versão concreta** — não autoriza redistribuir modelos em instaladores.
+
+**Testes:** 12 testes novos de segurança, isolamento de cache e hashing explícito, além dos 4 testes existentes do catálogo, **16 aprovados**. Relatório descartável local: `.tmp/enterprise-plan/ML11-model-inventory.json` (não commitado).
+
+## Uso seguro
+
+```powershell
+cd E:\PythonProjectCELSIUS
+.\.venv\Scripts\python.exe scripts\inventory_ml11_models.py --scan-local
+# Apenas se houver necessidade de verificar hashes de arquivos já instalados:
+# .\.venv\Scripts\python.exe scripts\inventory_ml11_models.py --scan-local --hash-local-gguf
+```
+
+**Próximos gates:** ML.1.1 precisa de licenças e revisões verificadas externamente e documentadas para cada modelo que seria distribuído; hash integral versionado por escolha explícita; benchmark frio/quente separado do relatório de metadados. ML.1.2/ML.1.3 exigem estado de carga/queda/cancelamento e memória medidos sem bloqueio da UI. ML.2 classificador leve permanece inativo até haver golden set representativo. A validação do CI Linux/Windows segue independente.

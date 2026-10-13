@@ -141,8 +141,15 @@ def test_drop_indexes_is_atomic_when_second_drop_is_denied(tmp_path):
         with pytest.raises(sqlite3.DatabaseError):
             drop_staged_indexes(db)
         db.set_authorizer(None)
-        assert ready(db)
-        names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+
+    # Python/SQLite 3.10 can retain a denied cached prepared statement on
+    # the authorizer connection after schema rollback. Reopen to verify
+    # durable, process-visible atomic restoration rather than cached state.
+    with connect(service.data_file) as fresh_db:
+        assert ready(fresh_db)
+        names = {
+            row[0] for row in fresh_db.execute("SELECT name FROM sqlite_master WHERE type='index'")
+        }
         assert {VALID_SORT_INDEX, INVALID_INDEX}.issubset(names)
 
 

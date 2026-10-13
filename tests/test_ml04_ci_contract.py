@@ -55,6 +55,7 @@ def test_current_workflow_contract():
             "third_party_audit_inventory_missing",
         ),
         ("--no-deps --disable-pip", "--no-deps", "strict_third_party_vulnerability_gate_missing"),
+        ("setuptools>=83.0.0", "setuptools>=78.0.0", "patched_setuptools_security_gate_missing"),
     ],
 )
 def test_unsafe_ci_edits_are_detected(tmp_path, old, new, expected):

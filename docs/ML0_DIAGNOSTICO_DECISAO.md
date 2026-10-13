@@ -406,3 +406,69 @@ Não foi instalado modelo, atualizado banco, pareado serviço,
 reiniciado o app ou treinado classificador neste pacote.
 
 **Fechamento da validação local em 13/10/2026:** a suíte Python completa foi repetida após corrigir a regressão de preenchimento e terminou com **3.539 testes aprovados, 3 ignorados, 10 não selecionados, zero falhas, exit 0** em **438,96 s**. Log e JUnit: `.tmp/ml04-ci/final/full-postfix.log` e `.tmp/ml04-ci/final/full-postfix.xml`. Ruff lint/format passou nos módulos alterados, mypy manteve **0 erros**, a matriz de 47 testes JavaScript passou e o smoke nativo Windows teve **19 aprovados e um ignorado**. Esses resultados não substituem o CI hospedado, a auditoria de vulnerabilidades nem avaliação com encoder real.
+
+
+## ML.0.4 — segunda rodada de portabilidade + ML.1.1 (13/10/2026)
+
+A execução hospedada `38423265397` do commit `5e799cc`
+foi inspecionada pelos logs de cada job, sem inferir aprovação
+dos jobs que falharam. **Lint aprovado e Windows Python 3.14 aprovado**
+(3490 testes, 3 ignorados, 10 não selecionados, cobertura medida).
+Linux 3.12/3.14 executaram 3489 testes aprovados cada e produziram
+cobertura de 77%, **mas encerraram com exit 139 após a suíte**
+(`QObject: shared QObject was deleted directly`). Linux 3.10
+falhou antes de concluir porque dois testes alteravam `os.name`
+para `nt` no processo Linux, envenenando `pathlib.WindowsPath`.
+O Type Check Linux relatou 14 erros de tipos de APIs Win32 e
+de normalização NumPy. O Native Smoke Linux esperava ajuste
+`flash_attn=False` mesmo quando o backend sem GPU não acionava
+segundo construtor de fallback. Os testes Windows 3.10/3.12
+detectaram, respectivamente, autorizer SQLite cacheado após
+rollback (teste E7.4) e espera curta de thread sob runner
+saturado (fila de consultas). Build Wheel ficou ignorado pelos
+gates anteriores. **Não foi declarado CI verde.**
+
+**Correções sem redução de qualidade ou cobertura:**
+- APIs de `ctypes` Win32 e `subprocess` têm supressões
+  **somente de atributo de plataforma** em `workers/windows_sandbox.py`;
+  módulos multiplataforma usam import dinâmico de `msvcrt`
+  somente no Windows, proteção de `CREATE_NO_WINDOW` e
+  normalização explícita NumPy. Verificação local
+  `mypy --platform linux core/ workers/ ai/` passou com 0 erros.
+- Testes que exigem executar `icacls` têm marcador específico
+  para Windows; no Windows permanecem ativos.
+- Native Smoke mantém validação de fallback real; confirma
+  `flash_attn` e `offload_kqv` desativados somente quando
+  o segundo carregamento em CPU efetivamente acontece.
+- Teste de rollback E7.4 confirma os índices restaurados
+  em **nova conexão SQLite**, evitando plano SQL autorizado
+  previamente cacheado no Python 3.10.
+- Teste de fila de consultas permanece com limite e cancelamento,
+  com prazo finito ajustado para contensão de runner.
+- Fixture Qt UI fecha janelas e processa `DeferredDelete`
+  na liberação da sessão. **A correção do segfault Linux ainda
+  requer verificação hospedada**, não é declarada conclusiva.
+- O job Security agora instala a versão corrigida do
+  `setuptools>=83,<85` **antes** do inventário e executa
+  `pip check`; os alertas `PYSEC-2025-49` e
+  `PYSEC-2026-3447` não são ignorados. O contrato do CI
+  exige esse gate.
+
+**Evidência local das correções recentes:** suíte dirigida
+de Linux-portabilidade/Qt/arquivos/agentes 116 aprovados,
+2 ignorados; Native Smoke 19 aprovados/1 ignorado;
+mypy Linux 0 erros; Ruff aprovado; revisão CI, concorrência
+de leituras, rollback e inventário ML.1.1 **50 testes aprovados**.
+Testes completos Windows permanecem validados no commit anterior,
+com 3539 aprovados; uma nova suíte completa do commit atual não
+foi ainda executada. Arquivos pessoais/rabiscos E7.7/E8.1
+permanecem excluídos.
+
+**ML.1.1 iniciado sem modelos residentes:** script
+`scripts/inventory_ml11_models.py`, testes
+`tests/test_ml11_model_inventory.py` e
+[relatório de inventário e limites](ML11_INVENTARIO_MODELOS.md).
+Presença de GGUF, existência de metadados HF em cache,
+estimativa de recursos, licença não verificada e ausência de
+telemetria têm estados distintos. Sem downloads, serviços,
+alteração de bancos ou acesso a perguntas privadas.

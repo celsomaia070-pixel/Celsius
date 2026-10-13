@@ -16,6 +16,7 @@ from core.file_security import (
 )
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows icacls identity contract")
 def test_restrict_private_file_keeps_file_when_windows_identity_times_out(tmp_path, monkeypatch):
     path = tmp_path / "conversation.json"
     path.write_text("{}", encoding="utf-8")
@@ -66,6 +67,7 @@ def test_restrict_private_directory_uses_inheritable_windows_acl(tmp_path, monke
     assert "WORKGROUP\\celsius:(OI)(CI)F" in calls[-1]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows icacls inheritance contract")
 def test_restrict_private_directory_does_not_recurse_into_children(tmp_path, monkeypatch):
     # "/T" aplica "/inheritance:r" aos arquivos filhos, enquanto "(OI)(CI)F" só vale
     # para pastas, então o icacls deixa esses arquivos sem ACE e ninguém consegue lê-los.

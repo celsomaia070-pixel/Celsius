@@ -100,7 +100,7 @@ e [backends de compilação llama.cpp](https://github.com/ggml-org/llama.cpp/blo
 | Etapa | Entrega central | Dependências | Estado inicial |
 | --- | --- | --- | --- |
 | ML.0 | Diagnóstico, baseline e plano de estabilização do CI | Estado atual E0–E9 | Em validação: baseline real e correções locais; medições completas/CI pendentes |
-| ML.1 | Contratos de execução local e orçamento de recursos | ML.0 | Pendente |
+| ML.1 | Contratos de execução local e orçamento de recursos | ML.0 | **Parcial:** cache de catálogo ML.1.2 já validado e [inventário conservador ML.1.1](ML11_INVENTARIO_MODELOS.md) implementado; licenças, revisões, carga/fallback e orçamento completo ainda pendentes |
 | ML.2 | Comparação de classificadores leves de intenção | ML.0/ML.1 | Pendente |
 | ML.3 | Recuperação e seleção semântica avaliadas | ML.0/ML.1; resultados de ML.2 | Pendente |
 | ML.4 | Decisão híbrida e orquestração com confiança | ML.2/ML.3; controles E1/E2 | Pendente |

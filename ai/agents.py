@@ -179,7 +179,7 @@ def _classify_by_embedding(pergunta: str) -> SubAgent | None:
     try:
         import numpy as np
 
-        query_embedding = model.encode([pergunta])[0]
+        query_embedding = np.asarray(model.encode([pergunta])[0], dtype=np.float32)
         from core.operation_control import check_control
 
         check_control()

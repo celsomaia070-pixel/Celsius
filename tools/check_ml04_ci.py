@@ -104,6 +104,12 @@ def inspect_workflow(source: Path, *, development_branch: str) -> dict:
             "tools/audit_ci_dependencies.py" in str(step.get("run", "")) for step in security_steps
         ):
             errors.append("third_party_audit_inventory_missing")
+        if not any(
+            "setuptools>=83.0.0" in str(step.get("run", ""))
+            and "pip check" in str(step.get("run", ""))
+            for step in security_steps
+        ):
+            errors.append("patched_setuptools_security_gate_missing")
         audit_command = next(
             (
                 str(step.get("run", ""))

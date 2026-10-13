@@ -106,8 +106,11 @@ def lifecycle():
         # directly; on a GPU host the synthetic failure must fall back.
         layers = [entry["n_gpu_layers"] for entry in attempts]
         assert layers in ([1, 0], [0])
-        assert attempts[-1]["flash_attn"] is False
-        assert attempts[-1]["offload_kqv"] is False
+        # Fallback disables GPU-specific options only when a second CPU
+        # constructor ran. A CPU-only backend may accept the original request.
+        if layers[-1] == 0:
+            assert attempts[-1]["flash_attn"] is False
+            assert attempts[-1]["offload_kqv"] is False
         native = manager._llm
         # A cached model is reused only when its original load request
         # still matches; the no-argument defaults are a different profile.

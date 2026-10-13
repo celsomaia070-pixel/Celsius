@@ -11,6 +11,15 @@ def qapp():
     if app is None:
         app = QApplication([])
     yield app
+    # Let Qt release windows and queued QObject deletions while the event
+    # dispatcher still exists; Linux headless runners previously crashed on
+    # interpreter shutdown after all assertions had already passed.
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    app.closeAllWindows()
+    app.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
 
 
 class TestTheme:

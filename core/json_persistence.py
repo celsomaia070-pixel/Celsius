@@ -43,8 +43,9 @@ def locked_path(path: Path, timeout: float = 10.0) -> Iterator[None]:
                 try:
                     handle.seek(0)
                     if os.name == "nt":
-                        import msvcrt
+                        import importlib
 
+                        msvcrt = importlib.import_module("msvcrt")
                         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                     else:
                         import fcntl
@@ -70,8 +71,9 @@ def locked_path(path: Path, timeout: float = 10.0) -> Iterator[None]:
             finally:
                 handle.seek(0)
                 if os.name == "nt":
-                    import msvcrt
+                    import importlib
 
+                    msvcrt = importlib.import_module("msvcrt")
                     msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                 else:
                     import fcntl

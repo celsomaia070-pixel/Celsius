@@ -15,7 +15,9 @@ from core.web_api.events import EventHub
 
 
 def wait(chat, job):
-    limit = time.monotonic() + 3
+    # Hosted Windows runners run the full coverage suite under contention.
+    # Keep a finite wait without assuming a fast scheduler.
+    limit = time.monotonic() + 15
     while time.monotonic() < limit:
         state = chat.get_job(job["id"])
         if state["status"] in {"completed", "cancelled", "failed"}:
@@ -113,7 +115,7 @@ def test_read_queue_is_bounded_and_cancel_removes_backlog(tmp_path, monkeypatch)
         calls.append(prompt["pergunta"])
         if len(calls) == 1:
             entered.set()
-            assert release.wait(3)
+            assert release.wait(15)
         return "Consulta concluída"
 
     chat = coordinator(tmp_path, monkeypatch, responder, read_queue_limit=2)
