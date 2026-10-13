@@ -15,7 +15,9 @@ HASH_PREFIX = "# Celsius requirements.in sha256: "
 
 
 def input_digest() -> str:
-    return hashlib.sha256(INPUT.read_bytes()).hexdigest()
+    # Git checkout may use CRLF on Windows; the generated manifest and lock
+    # are canonical LF. Hash normalized bytes so checks agree across runners.
+    return hashlib.sha256(INPUT.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def check_lock() -> int:

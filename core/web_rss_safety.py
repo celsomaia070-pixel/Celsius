@@ -7,7 +7,11 @@ unexpected XML. Public RSS titles/descriptions remain untrusted text.
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
+
+from defusedxml import ElementTree
+
+# Preserve the module alias used by tests/integrations, now backed by defusedxml.
+ET = ElementTree
 
 MAX_RSS_BYTES = 512_000
 MAX_RSS_ITEMS = 30
@@ -56,7 +60,9 @@ def parse_public_news_rss(payload: bytes) -> list[dict[str, str]]:
                 "url": item.findtext("link", ""),
                 "body": item.findtext("description", ""),
                 "date": item.findtext("pubDate", ""),
-                "source": source.text if source is not None else "Google Notícias",
+                "source": (source.text or "Google Notícias")
+                if source is not None
+                else "Google Notícias",
             }
         )
     return rows
