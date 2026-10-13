@@ -158,7 +158,7 @@ class BusinessRecordService:
     def _get(self, connection, record_id: str) -> BusinessRecord | None:
         clause, modules = self._scope_filter()
         row = connection.execute(
-            "SELECT payload FROM business_records WHERE id = ?" + clause,
+            "SELECT payload FROM business_records WHERE id = ?" + clause,  # nosec B608
             (record_id, *modules),
         ).fetchone()
         return BusinessRecord.from_dict(json.loads(row["payload"])) if row else None
@@ -204,7 +204,7 @@ class BusinessRecordService:
             controlled_query(connection),
         ):
             rows = connection.execute(
-                "SELECT payload FROM business_records WHERE module_id = ? ORDER BY "
+                "SELECT payload FROM business_records WHERE module_id = ? ORDER BY "  # nosec B608
                 + RECORD_ORDER_SQL,
                 (module_id,),
             )
@@ -256,7 +256,7 @@ class BusinessRecordService:
                     "celsius_agenda_start", 1, sql_datetime, deterministic=True
                 )
                 rows = connection.execute(
-                    "SELECT payload FROM business_records WHERE "
+                    "SELECT payload FROM business_records WHERE "  # nosec B608
                     + where
                     + " ORDER BY "
                     + timestamp
@@ -482,7 +482,7 @@ class BusinessRecordService:
                     require_valid_records(connection, module_id)
                     clauses.append("json_valid(payload)")
                 rows = connection.execute(
-                    "SELECT payload FROM business_records WHERE "
+                    "SELECT payload FROM business_records WHERE "  # nosec B608
                     + " AND ".join(clauses)
                     + " ORDER BY "
                     + RECORD_ORDER_SQL

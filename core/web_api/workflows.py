@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -115,7 +116,7 @@ def _mapped(payload: BaseModel, mapping: dict[str, str]) -> dict[str, str]:
 
 
 def _quote_values(payload: QuoteRequest) -> dict:
-    data = _mapped(payload, QUOTE_MAP)
+    data: dict[str, Any] = _mapped(payload, QUOTE_MAP)
     if payload.line_items is not None:
         data["line_items"] = [line.model_dump() for line in payload.line_items]
     if payload.revision is not None:

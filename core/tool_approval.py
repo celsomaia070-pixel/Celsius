@@ -157,6 +157,7 @@ class ToolApprovalStore:
 
             scope = access_scope(scope)
             self._purge()
+            pending: PendingToolApproval | None
             if self.path is not None:
                 from core.sqlite_store import connect
 

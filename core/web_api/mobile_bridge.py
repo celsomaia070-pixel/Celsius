@@ -171,7 +171,9 @@ class MobileChatBridge:
                 delivered.append(stored.public_dict())
         with self._lock:
             for item in delivered:
-                self._delivered_ids[item["id"]] = None
+                item_id = item.get("id")
+                if isinstance(item_id, str):
+                    self._delivered_ids[item_id] = None
             # Limita a sessão sem liberar o restante dos arquivos da conta.
             while len(self._delivered_ids) > 100:
                 self._delivered_ids.pop(next(iter(self._delivered_ids)))

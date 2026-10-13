@@ -2,6 +2,14 @@
 
 Registro: 07/10/2026. Plano principal: `PLANO_EVOLUCAO_EMPRESARIAL.md`.
 
+**Manutenção transversal 13/10/2026 — CI e qualidade:** diagnóstico da execução
+GitHub #38290844913, isolamento dos testes que realmente exigem encoder Qwen,
+redução de dependências CUDA/voz no CI comum, auditoria do lock completo e
+correções de tipagem e isolamento do Golden Set. O escopo e os resultados
+localmente comprovados estão em [CI_STABILIZATION_2026-10-13.md](CI_STABILIZATION_2026-10-13.md).
+Esta intervenção não altera os status de E1–E9; validação remota do CI permanece
+um gate independente.
+
 ## E0.1/E0.2 — referência local e protocolo
 
 Estado: concluídos no escopo de inventário, contratos e medições sintéticas sem inferência.

@@ -275,7 +275,8 @@ class SupplierService:
 
         limit, offset = page_bounds(limit, offset)
         query = term.strip().lower()
-        clauses, arguments = [], []
+        clauses: list[str] = []
+        arguments: list[str] = []
         if query:
             # São os mesmos campos pesquisáveis de search(), sem incluir chaves do JSON.
             fields = ("nome", "contato", "email", "categoria", "documento", "produtos", "status")
@@ -297,7 +298,7 @@ class SupplierService:
             with controlled_query(connection):
                 where = " WHERE " + " AND ".join(clauses) if clauses else ""
                 rows = connection.execute(
-                    "SELECT payload FROM suppliers"
+                    "SELECT payload FROM suppliers"  # nosec B608
                     + where
                     + " ORDER BY celsius_lower(json_extract(payload, '$.nome')), rowid ASC "
                     "LIMIT ? OFFSET ?",

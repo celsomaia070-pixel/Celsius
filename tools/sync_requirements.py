@@ -35,6 +35,14 @@ def _header(group: str) -> str:
 #: instalem o runtime completo (o ``pip install celsius`` sozinho continua
 #: leve; use ``celsius[all]`` para todos os recursos).
 APP_EXTRA_GROUPS = ("docker", "documents", "voice", "web")
+# Tests and static checks mock model and speech backends. Keep these heavy
+# providers in the full runtime lock; do not install them six times in CI.
+CI_OPTIONAL_BACKENDS = {
+    "sentence-transformers",
+    "llama-cpp-python",
+    "openai-whisper",
+    "faster-whisper",
+}
 
 
 def runtime_requirements(project: dict) -> list[str]:
@@ -62,10 +70,18 @@ def render_files() -> dict[Path, str]:
 
     runtime = "\n".join(runtime_requirements(project)) + "\n"
     development = "\n".join(project["optional-dependencies"]["dev"]) + "\n"
+    ci_base = [
+        requirement
+        for requirement in runtime_requirements(project)
+        if requirement.split("[", 1)[0].split(">", 1)[0].split("=", 1)[0].lower()
+        not in CI_OPTIONAL_BACKENDS
+    ]
+    ci_tests = list(dict.fromkeys([*ci_base, *project["optional-dependencies"]["test"]]))
     return {
         ROOT / "requirements.in": _header("runtime") + runtime,
         ROOT / "requirements.txt": _header("runtime") + runtime,
         ROOT / "requirements-dev.in": _header("development") + development,
+        ROOT / "requirements-ci.in": _header("CI lightweight tests") + "\n".join(ci_tests) + "\n",
     }
 
 

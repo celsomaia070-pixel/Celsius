@@ -856,6 +856,8 @@ class WhatsAppService:
 
     def _complete_active(self, job):
         active = self._active
+        if active is None:
+            return
         authorization = None
         if active.get("restricted"):
             authorization = {

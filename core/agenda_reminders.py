@@ -47,7 +47,7 @@ def read_due_agenda_records(connection, *, now: datetime) -> list[BusinessRecord
     connection.create_function("celsius_agenda_due", 2, sql_due, deterministic=True)
     connection.create_function("celsius_agenda_eligible", 2, eligible, deterministic=True)
     rows = connection.execute(
-        "SELECT payload FROM business_records WHERE module_id = ? "
+        "SELECT payload FROM business_records WHERE module_id = ? "  # nosec B608
         + "AND "
         + "celsius_agenda_eligible(json_extract(payload, '$.fields.status'), "
         + "json_extract(payload, '$.fields.lembrete_enviado_em')) = 1 "

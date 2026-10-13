@@ -105,7 +105,7 @@ def answer_general(prompt, *, history=None, fn_status=None, fn_chunk=None, shoul
     decision = manager.get_last_decision()
     if decision is not None and decision.notice and fn_status:
         fn_status(decision.notice)
-    runtime = getattr(model, "runtime_info", lambda: {})()
+    runtime: dict = getattr(model, "runtime_info", lambda: {})()
     context = runtime.get("effective_context")
     if not isinstance(context, int) or context <= 0:
         context = settings.num_ctx

@@ -296,8 +296,11 @@ def run_multi_agent_work(
             }
             retained_paths = {item["caminho"] for item in retained.get("documentos_anexados", [])}
             checkpoint["retained_inputs"] = retained
+            bound_access = current_access()
+            if bound_access is None:
+                raise PermissionError("Acesso privado exige autorizacao valida.")
             checkpoint["authorization"] = capture_access(
-                paths=(current_access().grant.attached_paths - original_paths) | retained_paths
+                paths=(bound_access.grant.attached_paths - original_paths) | retained_paths
             )
         store.save(checkpoint)
 

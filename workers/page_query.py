@@ -43,12 +43,12 @@ class PageQuery(QObject):
         self._base_context = copy_context()
         self._condition = threading.Condition()
         self._closed = threading.Event()
-        self._pending = None
-        self._active_cancel = None
-        self._thread = None
+        self._pending: _Request | None = None
+        self._active_cancel: threading.Event | None = None
+        self._thread: threading.Thread | None = None
         self._sequence = 0
-        self._loaded.connect(self._deliver, Qt.QueuedConnection)
-        self._failed.connect(self._deliver_error, Qt.QueuedConnection)
+        self._loaded.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
+        self._failed.connect(self._deliver_error, Qt.ConnectionType.QueuedConnection)
 
     def request(self, query: Callable) -> bool:
         with self._condition:
@@ -116,6 +116,8 @@ class PageQuery(QObject):
                 if self._closed.is_set():
                     return
                 request, self._pending = self._pending, None
+                if request is None:
+                    continue
                 self._active_cancel = request.cancel
             try:
                 result = request.context.run(self._execute, request)
