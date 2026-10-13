@@ -4123,3 +4123,93 @@ A E7 **global** segue aberta: benchmark vetorial, qualidade de RAG,
 orçamento de memória, CPU/GPU/VRAM e cenários de concorrência real.
 A E6 e o aceite documental E5 continuam com os gates físicos já
 registrados, sem atualização das bases do usuário.
+
+
+## E7.2 — comparação de índices e ordenação em SQLite isolado (12/10/2026)
+
+**Escopo:** linha de base E7.1 com 100 mil clientes e 100 mil fornecedores
+fictícios; comparação real de uma proposta de índice de expressão na
+consulta `BusinessRecordService.search_page` com a implementação legada.
+A consulta/ordenação de produção, as ACLs, os dados e os serviços ativos
+não foram alterados. O novo `RECORD_SORT_EXPRESSION` apenas reutiliza
+literalmente a expressão anterior de `RECORD_ORDER_SQL` na medição.
+
+Executar manualmente:
+`python scripts/benchmark_e72_indexes.py --rows 100000 --samples 12
+--output .tmp/enterprise-plan/E72-index-comparison-100k.json`.
+
+**Resultado exploratório no PC de teste, p95 nearest-rank/12 amostras:**
+
+| Consulta clientes 100 mil | Antes ms | Índice candidato ms | Aceleração |
+| --- | ---: | ---: | ---: |
+| Primeira página de 50 | 231,128 | 2,333 | 99,07x |
+| Segunda página de 50 | 217,818 | 2,217 | 98,25x |
+| Filtro por status | 290,083 | 2,487 | 116,64x |
+| Busca textual `MARÍLIA` | 444,167 | 28,223 | 15,74x |
+
+O `EXPLAIN QUERY PLAN` passou de
+`SEARCH ... USING INDEX business_records_module` +
+`USE TEMP B-TREE FOR ORDER BY` para
+`SEARCH ... USING INDEX business_records_module_date_e72`,
+sem ordenação temporária para esta consulta. O índice temporário
+acrescentou estimados **2.686.976 bytes** ao arquivo SQLite e levou
+**297,492 ms** para construir na base sintética. O aumento de disco é
+aproximado (diferença em `PRAGMA page_count`), não uma medição de
+memória de processo nem uma cota para a instalação real.
+
+**Candidato NÃO ativado:** uma primeira tentativa de criar o índice
+no carregamento normal do serviço falhou no teste existente
+`test_sql_failure_releases_transaction_and_lock_without_reporting_empty_success[customers]`:
+a atualização de um registro com JSON inválido, antes permitida para
+testar recuperação/falha na leitura, passou a falhar antecipadamente
+com `sqlite3.OperationalError: malformed JSON` durante a escrita.
+A alteração foi **revertida antes do pacote final**; o serviço normal
+continua criando somente os índices anteriores. Na próxima proposta
+de aplicação real, exigir migração/índice que preserve a recuperação
+de dados históricos e o protocolo de auditoria, com testes de
+corrupção, rollback e impacto em escritas.
+
+**Fornecedor:** índice `COLLATE NOCASE` com `json_extract(nome)`
+foi **rejeitado** em fixture de nomes Unicode porque muda a ordem
+estável em relação a `celsius_lower` (Python `str.lower`), especialmente
+em maiúsculas acentuadas e desempates pelo `rowid`. Não será instalado
+sem estratégia de chave normalizada segura e sincronizada entre
+processos e escritores externos.
+
+A medição compara apenas cenários sintéticos quentes e páginas
+limitadas; não representa SLA, inferência CPU/GPU, VRAM, p95 da
+interface real, concorrência entre várias máquinas ou garantia
+de ganho em bases verdadeiras. O índice candidato existe **apenas
+nos bancos temporários que são descartados ao terminar o script**.
+
+O cabeçalho e a tabela de estágios em
+`docs/PLANO_EVOLUCAO_EMPRESARIAL.md` foram reconciliados com os
+recortes E5.1–E5.5, E6.1–E6.9, E7.1–E7.2 e seus gates pendentes.
+A inspeção histórica de 07/10 foi preservada como marco inicial;
+o estado atualizado é de 12/10. E5 PDF João 4 permanece
+explicitamente reprovado/adiado, sem representar E5–E7 como
+homologadas integralmente.
+
+**Evidência de saída (não versionada):**
+`.tmp/enterprise-plan/E72-index-comparison-100k.json`.
+Testes focados adicionais em `tests/test_index_comparison_e72.py`
+protegem índice experimental não instalado, semântica de erro do
+JSON inválido, ordenação Unicode, plano de consulta/identidade de
+registros, limites de CLI e preservação da ordenação legada.
+
+
+**Validação e decisão E7.2 — 12/10/2026:** a tentativa de
+instalação automática do índice foi inteiramente revertida após
+detectar a regressão de JSON inválido (1 falha em 90 testes no
+primeiro ensaio). A bateria repetida sem esse índice na produção:
+**90/90 aprovados**. A bateria final com casos novos, legado,
+relacionamentos, escala E7.1 e SQLite: **114/114 aprovados**, sem
+falhas, 2.715 avisos de bibliotecas. JavaScript **47/47 aprovados**;
+Ruff lint/formato e `git diff --check` sem falhas. Os oito testes
+E7.2 conferem que nenhum índice experimental é instalado pelo
+`BusinessRecordService`, que JSON inválido conserva sua semântica
+de erro na leitura, e que a alternativa Unicode incorreta é
+rejeitada. A suíte Python integral não foi reexecutada neste
+pacote: não houve mudança comportamental no serviço. Não houve
+push de dados privados, alterações em bancos reais ou reinício
+de serviços durante os ensaios.

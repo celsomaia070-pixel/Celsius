@@ -1,13 +1,16 @@
 # Celsius — diagnóstico e plano de evolução empresarial
 
-Data da inspeção e revisão: 07/10/2026. Revisão 2: plano consolidado após comparação com o Muse Spark.
-Estado: E0 e E1.1/E1.2/E1.3 validadas no escopo registrado; E1.4 tem preparação,
-verificação e recuperação implementadas em cópias isoladas. E1 continua em andamento:
-ativação/aceite na base real e limites de auditoria ainda pendentes. E2.1/E2.2 validadas no escopo
-incremental registrado; E2.3.1/E2.3.2/E2.3.3 validadas em 09/10/2026 no escopo descrito.
-E3.1/E3.2 e E4.1 validadas em 09/10/2026; E4.2 validada em 10/10/2026 no escopo registrado. E2/E3/E4 continuam
-em andamento; E5–E9 pendentes.
-Registro atual: [progresso empresarial](enterprise-progress.md).
+Inspeção inicial: 07/10/2026 (revisão 2, comparação com Muse Spark).
+**Situação atualizada em 12/10/2026 — revisão 3:** E0 concluída no escopo local; E1–E4
+continuam em andamento, com vários recortes técnicos validados. E5.1–E5.5 possuem recortes
+automatizados, porém o aceite real de `Biblia.pdf` (João 4:12–33) está **reprovado e adiado**.
+E6.1–E6.9 têm entregas de pesquisa/segurança/idempotência validadas em recortes, mas a E6
+global continua sem aceite físico de entrega WhatsApp/reconexão e depende do gate E5.
+E7.1 estabeleceu uma linha de base sintética 1k/10k/100k; E7.2 comparou índices e
+estratégias de ordenação em bancos descartáveis, **sem ativação de índices experimentais**
+nas instalações reais. E7 global ainda depende de benchmarks de modelos, RAG e memória;
+E8 e E9 permanecem pendentes. Nenhum resultado de teste equivale a homologação integral.
+**Registro detalhado e fonte de verdade:** [progresso empresarial](enterprise-progress.md).
 
 ## O que mudou nesta revisão
 
@@ -220,9 +223,9 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | E2 | E0; E1 nas fontes alteradas | Consultas independentes e cancelamento; depois partida/stream/refresh | E2.1–E2.3.3 validadas no escopo registrado; chamada geral única, leituras independentes e prioridade/espera justa implementadas; corpus detalhado medido, ainda com truncamento e geração lenta; filtros/paginação e concorrência Qt pendentes |
 | E3 | E0; instrumentação de E2 | Configuração efetiva e fallback; depois orçamento de contexto | Em andamento |
 | E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Em andamento |
-| E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | Pendente |
-| E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1–E6.8 validadas em recortes; E6.9 adiciona reserva persistente de request_id para bloquear repetição Web após reiniciar, com resposta conservadora sem reexecução. Gate documental E5, envio/reconexão físicos e aceite E6 global ainda pendentes |
-| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1: medição sintética isolada de consultas em 1k/10k/100k, páginas limitadas, p50/p95, amostras RSS e carga concorrente. E7 global pendente: vetor/RAG, LLM CPU/GPU, VRAM, qualidade, isolamento físico e critérios de aceite |
+| E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | E5.1–E5.5 com recortes técnicos automatizados; aceite real de `Biblia.pdf` João 4:12–33 **reprovado e adiado**; E5 global aberta |
+| E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1–E6.9 com recortes automatizados e pesquisa pública verificada; idempotência Web/WhatsApp endurecida, sem alegar entrega exatamente uma vez. Reconexão física/WhatsApp real e gate documental E5 pendentes para E6 global |
+| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1 benchmark 1k/10k/100k com p50/p95 e leituras concorrentes; E7.2 comparação de índice de data/ordenação e alternativa Unicode em SQLite **temporário**. Índice de produção não adotado por compatibilidade com falhas de JSON e Unicode; E7 global ainda pendente de RAG, CPU/GPU, VRAM e aceite real |
 | E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | Pendente |
 | E9 | Etapas aprovadas no escopo do piloto | Piloto, comparação e dossiê | Pendente |
 
