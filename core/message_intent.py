@@ -162,7 +162,7 @@ def classify_intent(
     ) or words in {"quem sou eu", "o que voce sabe sobre mim"}
     conceptual = bool(
         re.match(
-            r"^(?:(?:me |pode me )?explique|defina|conceitue|o que e|o que sao|qual (?:e )?a diferenca|como (?:funciona|organizar|criar|gerar|preencher))\b",
+            r"^(?:(?:me |pode me )?explique|defina|conceitue|o que e|o que sao|qual (?:e )?a diferenca|como (?:funciona|organizar|criar|gerar|preencher|montar))\b",
             remainder or words,
         )
     )
@@ -173,7 +173,13 @@ def classify_intent(
         or bool(re.search(r"\b(?:informacoes atuais|mercado atual)\b", words))
         or bool(re.search(r"\b(?:acesse|acessar|consulte|consultar)\b.*\bwebhook\b", words))
     ) and not conceptual
-    write = bool(re.search(_WRITE, words)) and not conceptual
+    artifact_build = bool(
+        re.search(
+            r"\b(?:monte|montar)\b.*\b(?:apresentacao|relatorio|planilha|arquivo|documento)\b",
+            words,
+        )
+    )
+    write = (bool(re.search(_WRITE, words)) or artifact_build) and not conceptual
     code_request = (
         bool(re.search(r"\b(?:codigo|script|programa|funcao)\b", words))
         and bool(

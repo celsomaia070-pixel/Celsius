@@ -212,3 +212,31 @@ def test_known_mode_does_not_load_another_semantic_specialist(monkeypatch, actua
 
     monkeypatch.setattr(agents, "_compute_agent_embeddings", lambda: pytest.fail("semantic"))
     assert agents.classificar_tarefa("Consulte meu estoque", semantic=False) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Leia os documentos e monte uma apresentação.",
+        "Consulte o estoque e monte um relatório de vendas.",
+        "Monte uma planilha com os resultados.",
+        "Por favor monte um documento de exemplo.",
+    ],
+)
+def test_compound_artifact_creation_uses_task_intent_without_granting_access(text):
+    intent = classify_intent(text)
+    assert intent.kind == "task"
+    assert not intent.quick_key
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Explique como montar uma apresentação.",
+        "Como montar uma planilha de orçamento?",
+        "O que é um relatório comercial?",
+        "Monte Everest fica em qual país?",
+    ],
+)
+def test_artifact_topic_or_explanation_does_not_mean_write(text):
+    assert classify_intent(text).kind != "task"
