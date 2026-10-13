@@ -4479,3 +4479,70 @@ diff sem problemas. Confirmados três relatórios adicionais
 zero commits perdidos e rollback das duas quedas. Os relatórios
 de estresse guardam apenas totais e métricas, não cadastros.
 O resultado não substitui aceite em instalações de clientes.
+
+
+## E7.6 — RAG real com dados sintéticos e inferência GGUF CPU/GPU (12/10/2026)
+
+**Entregas:** `scripts/benchmark_e76_rag.py`,
+`scripts/benchmark_e76_inference.py`,
+`tests/test_benchmark_e76_rag_inference.py` e
+[relatório técnico E7.6](E76_BENCHMARK_RAG_CPU_GPU.md).
+**Nenhum código de produção foi alterado** nesta etapa. Nenhum modelo
+foi baixado, dados de cliente abertos, solicitações externas enviadas,
+configurações alteradas ou serviços reiniciados.
+
+**RAG:** ensaio de `RAGService` com chunking, vetores no SQLite,
+BM25 e fusão/reordenação; encoders foram substituídos por proxies
+determinísticos para não baixar/carregar modelos reais nem usar
+documentos pessoais. Em 32/128/512 trechos sintéticos, p95 da
+busca híbrida 2,220 / 3,484 / 8,999 ms, respectivamente.
+O marcador de fonte esperada foi recuperado em todas as consultas
+de teste (proxy recall@3=100%); **não é escore de relevância semântica
+real**. Indexação: 159 / 558 / 2.559 ms, respectivamente.
+RSS ao fim da execução de cada corpus 554 / 635 / 932 MiB,
+incluindo o processo completo, suas bibliotecas e caches.
+
+**GGUF já instalado:** `qwen3-8b-q4km`, no Windows com CPU
+6 núcleos / 12 threads, 32 GiB RAM, GPU AMD RX 7600 8 GiB,
+llama.cpp Vulkan com suporte informado ao offload. Dois processos
+isolados e sequenciais, configuração de CPU `n_gpu_layers=0`
+e GPU `n_gpu_layers=-1`, `n_ctx=2048`, 32 tokens máximos,
+prompt sintético sem texto persistido. Rodada de duas amostras:
+p95 total GPU 1.401,866 ms / CPU 3.231,551 ms.
+Rodada de **três amostras**: p95 total GPU **565,298 ms** / CPU
+**3.695,351 ms**; TTFC p95 GPU **163,270 ms** / CPU
+**2.703,659 ms**; taxa nativa média de geração GPU
+**46,76 tokens/s** / CPU **5,94 tokens/s**. Pico RSS amostrado:
+GPU ~5.184 MiB, CPU ~5.085 MiB. O modo GPU não caiu
+em fallback de CPU segundo a interface do gerenciador.
+
+**Ressalva comparativa:** GPU gerou 18/19/19 tokens; CPU gerou
+6/7/7. Assim, latências totais **não são de saídas equivalentes**;
+a taxa de tokens indica ~7,9× de diferença na geração para
+este ensaio, mas o comportamento real precisa de maior amostra.
+A telemetria disponível não informa a quantidade de camadas
+efetivamente alocadas ou o pico de VRAM por processo, logo
+`gpu_vram_peak_bytes=null` consta do relatório e **nenhum
+valor de VRAM consumida foi inventado**. Não se avaliou a
+correção ou qualidade das respostas do modelo.
+
+**Validação:** bateria dirigida RAG/embeddings/hardware/model router
++ novos testes: **194/194 Python aprovados**, 14.921 warnings,
+zero falhas; **47/47 JavaScript aprovados**; Ruff lint/format
+sem erros. Suíte Python integral **não reexecutada**, pois
+os artefatos não alteram o caminho de produção.
+
+**Relatórios locais, não comitados:**
+`.tmp/enterprise-plan/E76-rag-{32,128,512}.json`,
+`.tmp/enterprise-plan/E76-inference-{cpu,gpu}.json`,
+`.tmp/enterprise-plan/E76-inference-{cpu,gpu}-3.json`.
+Os bancos sintéticos foram descartados; uma pasta do ensaio
+inicial com falha de limpeza do Windows foi removida depois.
+Logs/modelo e dados sensíveis não foram incluídos no commit.
+
+**Estado:** E7.6 baseline concluída no escopo reportado;
+E7 global continua em andamento. Sugestão E7.7: corpus
+com gabarito, embedding/reranker local real **offline**
+somente se modelo já disponível, VRAM confiável ou campo
+indisponível, tamanho de resposta controlado e amostragem
+repetida; além dos gates operacionais E7.4/E7.5 pendentes.
