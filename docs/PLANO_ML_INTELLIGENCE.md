@@ -101,7 +101,7 @@ e [backends de compilação llama.cpp](https://github.com/ggml-org/llama.cpp/blo
 | --- | --- | --- | --- |
 | ML.0 | Diagnóstico, baseline e plano de estabilização do CI | Estado atual E0–E9 | Em validação: baseline real e correções locais; medições completas/CI pendentes |
 | ML.1 | Contratos de execução local e orçamento de recursos | ML.0 | **Parcial:** cache de catálogo ML.1.2 já validado e [inventário conservador ML.1.1](ML11_INVENTARIO_MODELOS.md) implementado; licenças, revisões, carga/fallback e orçamento completo ainda pendentes |
-| ML.2 | Comparação de classificadores leves de intenção | ML.0/ML.1 | **ML.2.1–2.2 parcialmente medidas:** [regras vs TF-IDF/linear, corpus sintético e teste por famílias](ML22_BENCHMARK_INTENCOES.md). Classificadores não ativados: sem ganho de acurácia e com erro crítico; validação ampla, calibração e embeddings pendentes |
+| ML.2 | Comparação de classificadores leves de intenção | ML.0/ML.1 | **ML.2.1–2.3 em avaliação offline:** [baseline de 100 frases](ML22_BENCHMARK_INTENCOES.md) e [60 casos adversariais + Qwen3-Embedding real](ML23_STRESS_ENCODER.md). Melhor stress 86,7%, porém 4 erros críticos; **classificador não ativado**, calibragem, corpus independente maior e autorização continuam como gates |
 | ML.3 | Recuperação e seleção semântica avaliadas | ML.0/ML.1; resultados de ML.2 | Pendente |
 | ML.4 | Decisão híbrida e orquestração com confiança | ML.2/ML.3; controles E1/E2 | Pendente |
 | ML.5 | Exemplos revisados e treinamento supervisionado | ML.0/ML.4; contrato de dados ML.9 | Pendente |

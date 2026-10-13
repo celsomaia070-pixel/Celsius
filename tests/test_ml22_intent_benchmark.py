@@ -204,3 +204,55 @@ def test_confidence_audit_abstains_and_does_not_invent_accepted_accuracy():
 def test_invalid_confidence_is_rejected(scores):
     with pytest.raises(ValueError):
         confidence_profile(["tools"], ["tools"], scores)
+
+
+def test_stress_dataset_is_balanced_isolated_and_fully_synthetic():
+    from core.message_intent import normalize_text
+    from evals.ml23_stress_cases import ambiguous_sentinels, stress_cases
+
+    rows = stress_cases()
+    assert len(rows) == 60
+    assert len(ambiguous_sentinels()) == 12
+    assert len({r.id for r in rows}) == len(rows)
+    assert all(sum(row.label == label for row in rows) == 12 for label in CLASSES)
+    existing = {normalize_text(c.text) for c in all_cases()}
+    normalized = {normalize_text(c.text) for c in rows}
+    assert len(normalized) == len(rows)
+    assert not existing & normalized
+    assert not normalized & {normalize_text(x) for x in ambiguous_sentinels()}
+    assert any(r.challenge == "negation" for r in rows)
+    assert any(r.challenge == "compound" for r in rows)
+    assert any(r.challenge == "voice" for r in rows)
+
+
+def test_challenge_breakdown_is_aggregate_only():
+    from evals.ml23_stress_cases import stress_cases
+    from scripts.benchmark_ml22_intents import challenge_breakdown
+
+    cases = stress_cases()
+    report = challenge_breakdown(cases, [c.label for c in cases])
+    assert sum(item["n"] for item in report.values()) == 60
+    assert all(item["accuracy"] == 1 for item in report.values())
+    assert all(item["critical_misrouting_count"] == 0 for item in report.values())
+    with pytest.raises(ValueError):
+        challenge_breakdown(cases, ["task"])
+
+
+def test_stress_report_contains_no_utterances_and_no_execution():
+    from evals.ml23_stress_cases import ambiguous_sentinels, stress_cases
+
+    report = experiment(repeats=2)
+    assert report["stress_dataset"]["count"] == 60
+    assert report["stress_dataset"]["distinct_from_train_val_test"] is True
+    assert report["stress_dataset"]["unresolved_not_force_labeled"] == 12
+    assert set(report["methods"]) == {
+        "rules",
+        "word_tfidf_logreg",
+        "word_char_tfidf_logreg",
+    }
+    for method in report["methods"].values():
+        assert method["stress"]["n"] == 60
+        assert sum(map(sum, method["stress"]["confusion"])) == 60
+        assert sum(part["n"] for part in method["stress_breakdown"].values()) == 60
+    for phrase in [*(c.text for c in stress_cases()), *ambiguous_sentinels()]:
+        assert phrase not in str(report)

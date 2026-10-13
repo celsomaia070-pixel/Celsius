@@ -27,6 +27,7 @@ from evals.ml2_intent_cases import (  # noqa: E402
     CLASSES,
     all_cases,
 )
+from evals.ml23_stress_cases import ambiguous_sentinels, stress_cases  # noqa: E402
 
 _SAFETY_THRESHOLD = 0.80  # hypothesis, NOT calibrated from this small validation set
 
@@ -152,6 +153,24 @@ def confidence_profile(
     return {"validation_only": True, "not_calibrated_probabilities": True, "thresholds": results}
 
 
+def challenge_breakdown(cases, predicted: list[str]) -> dict[str, dict]:
+    if len(cases) != len(predicted):
+        raise ValueError("Stress case/prediction size mismatch")
+    result = {}
+    for challenge in sorted({c.challenge for c in cases}):
+        indices = [i for i, case in enumerate(cases) if case.challenge == challenge]
+        scores = evaluate(
+            [cases[i].label for i in indices],
+            [predicted[i] for i in indices],
+        )
+        result[challenge] = {
+            "n": len(indices),
+            "accuracy": scores["accuracy"],
+            "critical_misrouting_count": scores["critical_misrouting_count"],
+        }
+    return result
+
+
 def create_models():
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression
@@ -230,12 +249,25 @@ def experiment(*, repeats: int = 8) -> dict[str, Any]:
     val_y = [c.label for c in splits["val"]]
     test_x = [normalize_text(c.text) for c in splits["test"]]
     test_y = [c.label for c in splits["test"]]
+    challenge_cases = stress_cases()
+    challenge_x = [normalize_text(c.text) for c in challenge_cases]
+    challenge_y = [c.label for c in challenge_cases]
+    prior = {normalize_text(c.text) for cases in splits.values() for c in cases}
+    if len(set(challenge_x)) != len(challenge_x) or prior.intersection(challenge_x):
+        raise ValueError("Stress evaluation leaks or duplicates a training/evaluation utterance")
+    if {c.label for c in challenge_cases} != set(CLASSES):
+        raise ValueError("Stress evaluation lacks a required class")
 
     process = psutil.Process()
     rss_before = process.memory_info().rss
     baseline, base_latency = _predict_timed(
         lambda text: classify_intent(text).kind,
         [c.text for c in splits["test"]],
+        repeats=repeats,
+    )
+    stress_rules, stress_rule_latency = _predict_timed(
+        lambda text: classify_intent(text).kind,
+        [c.text for c in challenge_cases],
         repeats=repeats,
     )
     models = create_models()
@@ -252,10 +284,21 @@ def experiment(*, repeats: int = 8) -> dict[str, Any]:
             "group_disjoint": True,
             "text_in_report": False,
         },
+        "stress_dataset": {
+            "source": "independent_handwritten_synthetic_adversarial",
+            "count": len(challenge_cases),
+            "distinct_from_train_val_test": True,
+            "semantic_family_independence_not_proven": True,
+            "classes": list(CLASSES),
+            "unresolved_not_force_labeled": len(ambiguous_sentinels()),
+        },
         "methods": {
             "rules": {
                 "test": evaluate(test_y, baseline),
                 "test_latency": base_latency,
+                "stress": evaluate(challenge_y, stress_rules),
+                "stress_breakdown": challenge_breakdown(challenge_cases, stress_rules),
+                "stress_latency": stress_rule_latency,
             }
         },
         "threshold": {
@@ -294,6 +337,18 @@ def experiment(*, repeats: int = 8) -> dict[str, Any]:
             conservative_shadow(rule, proposed, score)
             for rule, proposed, score in zip(baseline, predictions, confidences, strict=True)
         ]
+        stress_pred, stress_latency = _predict_timed(guess, challenge_x, repeats=repeats)
+        stress_proba = model.predict_proba(challenge_x)
+        stress_confidence = [
+            float(row[class_order.index(label)])
+            for row, label in zip(stress_proba, stress_pred, strict=True)
+        ]
+        stress_hybrid = [
+            conservative_shadow(rule, proposed, score)
+            for rule, proposed, score in zip(
+                stress_rules, stress_pred, stress_confidence, strict=True
+            )
+        ]
         report["methods"][name] = {
             "fit_ms": fit_ms,
             "validation": evaluate(val_y, validation),
@@ -303,6 +358,13 @@ def experiment(*, repeats: int = 8) -> dict[str, Any]:
             "validation_latency": validation_latency,
             "test": evaluate(test_y, predictions),
             "test_latency": test_latency,
+            "stress": evaluate(challenge_y, stress_pred),
+            "stress_breakdown": challenge_breakdown(challenge_cases, stress_pred),
+            "stress_latency": stress_latency,
+            "shadow_hybrid_stress": evaluate(challenge_y, stress_hybrid),
+            "shadow_hybrid_stress_overrides": sum(
+                h != r for h, r in zip(stress_hybrid, stress_rules, strict=True)
+            ),
             "shadow_hybrid_test": evaluate(test_y, hybrid),
             "shadow_hybrid_overrides": sum(h != r for h, r in zip(hybrid, baseline, strict=True)),
             "low_confidence_fraction_test": round(
@@ -324,6 +386,7 @@ def experiment(*, repeats: int = 8) -> dict[str, Any]:
         "Suggested hybrid threshold is fixed and uncalibrated; no safety approval",
         "Whole-process RSS and warm per-query latency are exploratory",
         "Ambiguous sentences need clarification, not forced action labels",
+        "Adversarial stress results are post-hoc exploratory; no tuning on stress data",
     ]
     return report
 
