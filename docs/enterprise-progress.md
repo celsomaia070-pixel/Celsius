@@ -4213,3 +4213,114 @@ rejeitada. A suíte Python integral não foi reexecutada neste
 pacote: não houve mudança comportamental no serviço. Não houve
 push de dados privados, alterações em bancos reais ou reinício
 de serviços durante os ensaios.
+
+
+## E7.3 — estratégia segura de índices parciais (12/10/2026)
+
+**Objetivo:** manter a redução de custo de paginação observada na
+E7.2 sem antecipar falhas de JSON inválido para o caminho de escrita,
+sem esconder corrupção de leitura nem alterar a ordenação Unicode.
+Código novo `core/record_query_indexes.py` define dois índices
+**opt-in**, instaláveis apenas por chamada explícita a
+`create_staged_indexes(connection)` em base previamente autorizada:
+
+1. `business_records_valid_sort_e73` na expressão exata
+   `RECORD_SORT_EXPRESSION` por módulo, `WHERE json_valid(payload)`.
+   Ignora payloads inválidos durante a manutenção do índice; preserva
+   a ordenação legada `DESC, rowid ASC` para registros válidos.
+2. `business_records_invalid_json_e73` por módulo,
+   `WHERE NOT json_valid(payload)`, para detectar registros inválidos
+   com consulta específica e barata.
+
+Os dois `CREATE INDEX` usam um savepoint de SQLite. Se o segundo
+falhar, o primeiro é revertido, sem deixar instalação parcialmente
+ativa. `BusinessRecordService.search_page` checa os dois nomes no
+catálogo; **somente se ambos estiverem presentes** realiza preflight
+`require_valid_records`, e caso não haja JSON inválido no módulo
+consultado restringe o SQL a `json_valid(payload)` para permitir o
+índice parcial. Se houver qualquer payload inválido no módulo, lança
+`sqlite3.OperationalError("malformed JSON")`, como o legado,
+antes de retornar página parcial. Se os índices não existirem, o SQL
+anterior continua intacto, sem alteração dos dados ou inicialização.
+
+**Importante:** a nova versão de `_load()` **não cria esses índices**.
+Nenhum banco real foi migrado, reiniciado, indexado nem modificado.
+Não há comando CLI para aplicar isso em bases reais: a ativação depende
+de checklist específico de backup, restauração, carga de escritas,
+dados históricos, concorrência e aceite humano posterior.
+
+**Medição em SQLite temporário descartável, 100 mil clientes fictícios,
+12 amostras e cache aquecido:** script
+`scripts/benchmark_e73_safe_indexes.py --rows 100000 --samples 12
+--output .tmp/enterprise-plan/E73-100k-safe-index.json`.
+
+| Consulta | p95 legado (ms) | p95 dois índices (ms) | Ganho |
+| --- | ---: | ---: | ---: |
+| Primeira página | 207,941 | 2,616 | 79,49x |
+| Segunda página | 215,505 | 2,635 | 81,79x |
+| Filtro por status | 352,965 | 2,997 | 117,77x |
+| Busca `MARÍLIA` | 440,988 | 28,801 | 15,31x |
+
+Construção dos dois índices no teste: **330,912 ms**; crescimento
+estimado de **2.691.072 bytes** no arquivo SQLite; não mede VRAM nem
+impacto de escrita/backup. `EXPLAIN QUERY PLAN` confirmou que o
+índice válido atende a ordenação e que o índice inválido atende ao
+preflight. Inserir JSON inválido foi permitido após a instalação,
+mas a leitura recusou o resultado e a exclusão/reparo permitiu
+voltar ao estado saudável. Índices e dados foram criados em
+`TemporaryDirectory`, sem envio de dados/contato nem execução GGUF.
+
+**Limites:** compatibilidade testada em SQLite e em registros
+sintéticos. A política de ativação em produção, migração sob tráfego,
+rebuild/rollback operacional, custo de atualizações de grandes bases,
+garantia de velocidade em máquinas de clientes e observabilidade
+do erro de corrupção continuam pendentes. Nem a E7 total nem os
+aceites reais de E5/E6 foram encerrados.
+
+
+**Revisão de segurança adicional da E7.3, em 12/10/2026:** duas
+regressões sintéticas novas confirmaram que índices parciais podem
+ser preparados *depois* de um JSON inválido já existir, sem deixar
+esse erro oculto, e que um conflito no segundo `CREATE INDEX`
+causa rollback do primeiro via savepoint. Os dez testes específicos
+de `tests/test_safe_index_strategy_e73.py` passaram, incluindo
+sinalização de corrupção, reordenação após UPDATE, exclusão,
+recorte de módulo, cancelamento, índice ausente, unicode e índices
+ausentes por padrão. Bateria dirigida de relacionamentos, SQLite,
+segurança e E7.1–E7.3 (antes dos dois últimos casos): **164/164
+aprovados**, 4.641 warnings. JavaScript **47/47** aprovado; Ruff
+lint/formato sem problemas.
+
+**Escala pequena:** execução exploratória separada com 1.000
+registros mostrou ganho de ~2x para primeira/segunda página, mas
+busca Unicode teve 0,98x, praticamente sem ganho. Reforça que o
+índice não deve ser ativado indiscriminadamente e que o custo de
+escrita e a qualidade precisam de aceite próprio.
+
+A suíte Python ampla final ainda está sendo registrada separadamente
+em `.tmp/enterprise-plan/E73-safe-index-20261012/full.log` e
+`full.xml`, sem modificar os dados ativos da máquina.
+
+
+**Fechamento automatizado E7.3, 12/10/2026:** após a inclusão dos
+dois testes de migração (JSON já inválido e reversão parcial de
+índice), `tests/test_safe_index_strategy_e73.py` concluiu com
+**10/10 aprovados**. A suíte Python geral
+`pytest -q -m "not slow and not integration and not real_model"
+--disable-warnings` encerrou com **3.395 aprovados, 3 ignorados,
+10 excluídos, zero falhas e código de saída 0**, em **556,57 s**.
+Houve **698.707 avisos** de bibliotecas/testes, triagem futura.
+JavaScript: **47/47 aprovados**. Ruff lint/formato passaram.
+
+Relatórios locais não versionados em
+`.tmp/enterprise-plan/E73-safe-index-20261012/full.xml` e
+`full.log`. A medição 100k permanece em
+`.tmp/enterprise-plan/E73-100k-safe-index.json`;
+smoke 1k em
+`.tmp/enterprise-plan/E73-safe-index-20261012/smoke-1000.json`.
+Nenhum documento, arquivo pessoal, banco operacional,
+configuração GGUF, serviço ou sessão WhatsApp foi alterado pelos
+ensaios. Índices E7.3 só foram criados em bancos descartáveis.
+**Próxima fatia:** custo de UPDATE/INSERT e restauração em cópia,
+procedimento de rollback e critérios de rollout com aceite humano,
+antes de permitir ativação na instalação operacional.

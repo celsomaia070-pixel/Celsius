@@ -445,6 +445,7 @@ class BusinessRecordService:
     ):
         from core.operation_control import cancellable_lock, check_control
         from core.query_page import RECORD_ORDER_SQL, QueryPage, controlled_query, page_bounds
+        from core.record_query_indexes import ready, require_valid_records
 
         require_sources(module_id)
         limit, offset = page_bounds(limit, offset)
@@ -471,6 +472,11 @@ class BusinessRecordService:
         with cancellable_lock(self._lock), connect(self.data_file) as connection:
             self._check_legacy_signature()
             with controlled_query(connection):
+                if ready(connection):
+                    # The partial sort index excludes malformed rows. Preserve
+                    # legacy fail-on-read behavior before returning any page.
+                    require_valid_records(connection, module_id)
+                    clauses.append("json_valid(payload)")
                 rows = connection.execute(
                     "SELECT payload FROM business_records WHERE "
                     + " AND ".join(clauses)

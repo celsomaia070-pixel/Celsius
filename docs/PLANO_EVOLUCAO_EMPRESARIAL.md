@@ -6,9 +6,10 @@ continuam em andamento, com vários recortes técnicos validados. E5.1–E5.5 po
 automatizados, porém o aceite real de `Biblia.pdf` (João 4:12–33) está **reprovado e adiado**.
 E6.1–E6.9 têm entregas de pesquisa/segurança/idempotência validadas em recortes, mas a E6
 global continua sem aceite físico de entrega WhatsApp/reconexão e depende do gate E5.
-E7.1 estabeleceu uma linha de base sintética 1k/10k/100k; E7.2 comparou índices e
-estratégias de ordenação em bancos descartáveis, **sem ativação de índices experimentais**
-nas instalações reais. E7 global ainda depende de benchmarks de modelos, RAG e memória;
+E7.1 estabeleceu a linha de base sintética 1k/10k/100k; E7.2 comparou índices em
+bancos descartáveis. E7.3 implementou suporte condicional a índices parciais seguros,
+com testes de JSON inválido e reversão atômica, **sem criar índices na instalação real**.
+E7 global ainda depende de benchmarks de modelos, RAG e memória;
 E8 e E9 permanecem pendentes. Nenhum resultado de teste equivale a homologação integral.
 **Registro detalhado e fonte de verdade:** [progresso empresarial](enterprise-progress.md).
 
@@ -225,7 +226,7 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Em andamento |
 | E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | E5.1–E5.5 com recortes técnicos automatizados; aceite real de `Biblia.pdf` João 4:12–33 **reprovado e adiado**; E5 global aberta |
 | E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1–E6.9 com recortes automatizados e pesquisa pública verificada; idempotência Web/WhatsApp endurecida, sem alegar entrega exatamente uma vez. Reconexão física/WhatsApp real e gate documental E5 pendentes para E6 global |
-| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1 benchmark 1k/10k/100k com p50/p95 e leituras concorrentes; E7.2 comparação de índice de data/ordenação e alternativa Unicode em SQLite **temporário**. Índice de produção não adotado por compatibilidade com falhas de JSON e Unicode; E7 global ainda pendente de RAG, CPU/GPU, VRAM e aceite real |
+| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1 linha de base 1k/10k/100k; E7.2 comparação de índice de data/Unicode em bases descartáveis; E7.3 suporte condicional a **dois índices parciais** e verificação de JSON inválido antes da consulta, com rollback de migração. Índices não ativados automaticamente em dados reais; homologação de restauração/escritas, RAG, CPU/GPU, VRAM e aceite de E7 global pendentes |
 | E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | Pendente |
 | E9 | Etapas aprovadas no escopo do piloto | Piloto, comparação e dossiê | Pendente |
 
