@@ -121,7 +121,8 @@ def bind_module_access(decision: ModuleAccessDecision | None):
             _TURN_OUTPUTS.reset(outputs_token)
         if trace_token is not None:
             _TURN_ACCESS.reset(trace_token)
-            _APPROVAL_OUTCOMES.reset(outcome_token)
+            if outcome_token is not None:
+                _APPROVAL_OUTCOMES.reset(outcome_token)
 
 
 @contextmanager
@@ -457,6 +458,7 @@ def _validated_prompt_paths(prompt: dict, settings) -> tuple[str, ...]:
 def prepare_ingress(prompt: dict, settings) -> tuple[dict, ModuleAccessDecision | None]:
     check_control()
     parent = current_access()
+    decision: ModuleAccessDecision | None
     if parent is not None:
         request = parse_module_access(str(prompt.get("pergunta", "")))
         required = required_modules(
@@ -486,6 +488,8 @@ def prepare_ingress(prompt: dict, settings) -> tuple[dict, ModuleAccessDecision 
             selected_modules=prompt.get("access_modules") or (),
             attached_paths=("pending-validation",) if has_attachment else (),
         )
+        if decision is None:
+            raise PermissionError("Não foi possível verificar a autorização deste pedido.")
         if access_reply(decision) is None:
             paths = _validated_prompt_paths(prompt, settings)
             check_control()
@@ -494,7 +498,7 @@ def prepare_ingress(prompt: dict, settings) -> tuple[dict, ModuleAccessDecision 
                 paths = ("inline-content",)
             decision = decide_module_access(
                 decision.request,
-                permitted_modules=decision.available_modules,
+                permitted_modules=decision.available_modules or frozenset(),
                 scope=decision.grant.scope,
                 attached_paths=paths,
             )
@@ -508,9 +512,9 @@ def prepare_ingress(prompt: dict, settings) -> tuple[dict, ModuleAccessDecision 
     if decision is not None and not decision.denial:
         from core.file_security import validate_agent_path
 
-        paths = _prompt_paths(prompt)
+        candidate_paths = _prompt_paths(prompt)
         with bind_module_access(decision):
-            for path in paths:
+            for path in candidate_paths:
                 check_control()
                 validate_agent_path(path, settings=settings)
     return prepare_access_prompt(cleaned, decision), decision

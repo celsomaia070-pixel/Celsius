@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -109,7 +110,7 @@ REPORT_MAP = {
 }
 
 
-def _mapped(payload: BaseModel, mapping: dict[str, str]) -> dict[str, str]:
+def _mapped(payload: BaseModel, mapping: dict[str, str]) -> dict[str, Any]:
     values = payload.model_dump()
     return {target: values[source] for source, target in mapping.items()}
 

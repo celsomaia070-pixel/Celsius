@@ -208,7 +208,12 @@ class TestSandboxEnvironmentIsAnAllowlist:
 
         root = Path(__file__).resolve().parent.parent
         builders = [build_sandbox_env]
-        for name in ("workers/code_worker.py", "workers/windows_sandbox.py"):
+        # ctypes.WinDLL is unavailable on Linux. Windows CI still validates
+        # windows_sandbox; Linux validates the portable environment builders.
+        modules = ["workers/code_worker.py"]
+        if sys.platform == "win32":
+            modules.append("workers/windows_sandbox.py")
+        for name in modules:
             path = root / name
             spec = importlib.util.spec_from_file_location(f"_real_{path.stem}", path)
             assert spec is not None and spec.loader is not None

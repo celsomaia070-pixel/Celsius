@@ -16,6 +16,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+from typing import Any
 
 from core.file_security import (
     restrict_private_directory,
@@ -85,7 +86,7 @@ def _wal(path: Path) -> bool:
 
 def _entry(path: Path, *, verify: bool = True) -> dict:
     stat = path.stat()
-    result = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    result: dict[str, Any] = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
     if verify:
         result["sha256"] = _sha256(path)
     if path.suffix.lower() in _DATABASE_SUFFIXES:
@@ -477,7 +478,10 @@ def prepare_migration(
         manifest["state"] = "failed"
         atomic_write_json(bundle / _MANIFEST, manifest)
         raise
-    return {"state": "prepared", "policy": manifest["policy"], "files": len(manifest["candidate"])}
+    candidate = manifest.get("candidate")
+    if not isinstance(candidate, dict):
+        raise ValueError("Manifesto de arquivos candidatos inválido.")
+    return {"state": "prepared", "policy": manifest["policy"], "files": len(candidate)}
 
 
 def _verify_parts(bundle: Path, parts: tuple[str, ...]) -> None:

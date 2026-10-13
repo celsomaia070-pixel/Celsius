@@ -192,10 +192,10 @@ class LlamaManager:
         self._configured_gpu_layers: int | None = None
         self._gpu_available: bool | None = None
         self._cpu_fallback = False
-        self._load_request = None
-        self._runtime_details = {}
-        self._prompt_formatter = None
-        self._prompt_formatter_key = None
+        self._load_request: dict[str, Any] | None = None
+        self._runtime_details: dict[str, Any] = {}
+        self._prompt_formatter: Any = None
+        self._prompt_formatter_key: tuple[int, str, int, int] | None = None
 
     def runtime_info(self) -> dict:
         return {

@@ -235,7 +235,7 @@ def model_start_kwargs(model_id: str, *, settings=None) -> dict[str, Any]:
     """Configuração explícita vence o perfil; todos os caminhos usam os mesmos ajustes."""
     n_ctx, n_gpu_layers = model_runtime_defaults(model_id)
     cfg = getattr(settings or get_settings(), "model", None)
-    explicit = getattr(cfg, "model_fields_set", set())
+    explicit: set[str] = set(getattr(cfg, "model_fields_set", set()))
     start_kwargs: dict[str, Any] = {}
     for field, argument, profile in (
         ("num_ctx", "n_ctx", n_ctx),

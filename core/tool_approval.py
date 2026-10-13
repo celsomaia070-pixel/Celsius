@@ -168,7 +168,9 @@ class ToolApprovalStore:
                     ).fetchone()
                     if row is None:
                         return None
-                    pending = PendingToolApproval(**json.loads(row["checkpoint"]))
+                    pending: PendingToolApproval | None = PendingToolApproval(
+                        **json.loads(row["checkpoint"])
+                    )
                     db.execute("DELETE FROM tool_approvals WHERE code=?", (code.upper(),))
             else:
                 pending = self._pending.get(code.upper())

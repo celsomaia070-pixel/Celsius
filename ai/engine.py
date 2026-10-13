@@ -366,9 +366,11 @@ def gerar_resposta(
                 try:
                     restored = None
                     if current_bound_access() is not None or access_policy_enabled(get_settings()):
+                        if pending.authorization is None:
+                            raise PermissionError("Autorização ausente para retomar a ferramenta.")
                         restored = restore_access(pending.authorization, settings=get_settings())
-                        mode = get_mode(pending.authorization.get("mode"))
-                        if not mode.allows(pending.tool):
+                        authorized_mode = get_mode(pending.authorization.get("mode"))
+                        if not authorized_mode.allows(pending.tool):
                             raise PermissionError(
                                 "Ferramenta fora do modo originalmente autorizado."
                             )

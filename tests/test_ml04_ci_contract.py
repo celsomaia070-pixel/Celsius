@@ -49,6 +49,12 @@ def test_current_workflow_contract():
         ),
         ("--fail-under=50", "--skip-empty", "coverage_gate_disabled"),
         ("--run-native-smoke", "--not-running-native-smoke", "native_smoke_not_executed"),
+        (
+            "tools/audit_ci_dependencies.py",
+            "tools/not_a_real_audit.py",
+            "third_party_audit_inventory_missing",
+        ),
+        ("--no-deps --disable-pip", "--no-deps", "strict_third_party_vulnerability_gate_missing"),
     ],
 )
 def test_unsafe_ci_edits_are_detected(tmp_path, old, new, expected):

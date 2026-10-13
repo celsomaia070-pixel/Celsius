@@ -319,3 +319,90 @@ No plano ML.1, o cache de descrições estáticas funciona offline
 quando existe cache validado, mas encoder ainda leva ~21 s para
 carregar; não treinar classificador/acionar serviços antes de
 homologar.
+
+
+## ML.0.4 — estabilização da tipagem, smoke e matriz CI (13/10/2026)
+
+Continuação após o commit do cache `0199742` e as revisões remotas
+`a8b4b39` e `5b126cc`. A branch local foi atualizada
+exclusivamente por *fast-forward* depois de preservar, em um stash e
+um patch sob `.tmp/ml04-ci`, a edição preexistente do CI.
+Os rascunhos E7.7/E8.1 e scripts pessoais continuam fora do commit,
+e o aplicativo Celsius que estava executando não foi encerrado.
+
+**Tipagem:** revisão conservadora em `core/`, `ai/` e `workers/`
+reduziu **62 erros restantes a 0**, com o comando original, sem
+`--disable-error-code` e sem excluir diretórios:
+
+```powershell
+.\.venv\Scripts\python.exe -m mypy core/ workers/ ai/ --ignore-missing-imports --no-error-summary
+```
+
+Os ajustes estabelecem as anotações de filas/retornos e conexões
+SQLite concretas, verificam estado nulo antes de operações que
+exigem autorização, preservam o snapshot WAL, evitam confundir
+as variáveis de template/pesquisa e impedem a reutilização acidental
+de nomes de resultados. Os acessos sem contexto requerido passam
+a falhar explicitamente; **nenhuma permissão foi concedida**.
+Uma regressão no preenchimento de documento foi detectada na
+primeira suíte, reproduzida isoladamente, corrigida (referências
+`template_arguments` e `allowed_template_tools`) e revalidada.
+
+**Native Smoke:** o caso `llama.lifecycle` foi ajustado para
+reutilizar apenas modelo com o mesmo pedido de configuração,
+e para aceitar inicialização diretamente em CPU em runners sem
+offload Vulkan; continua exigindo a tentativa GPU→CPU quando
+o backend informa suporte a GPU. Na máquina Windows:
+**19 testes aprovados, 1 ignorado, 0 falhas**, sem carregar
+modelo GGUF real.
+
+**Compatibilidade Linux/Python 3.10:**
+- `datetime.UTC` (introduzido em Python 3.11) substituído por
+  `timezone.utc` em documentos e simulação de retenção;
+- verificações reais de `icacls` continuam no Windows e
+  só esses dois testes de ACL são ignorados no Linux;
+- no Linux a verificação de allowlist da sandbox carrega os
+  executores multiplataforma sem importar `ctypes.WinDLL`,
+  mas o módulo específico Windows continua validado no runner
+  Windows.
+
+**Auditoria de dependências:** o CI passou a gerar um manifesto
+temporário de todas as distribuições de terceiros instaladas,
+retirando apenas a distribuição interna `celsius` que não é
+publicada no PyPI. Somente o sufixo local PyTorch `+cpu` é
+normalizado para versão pública na consulta de avisos; qualquer
+outro build local desconhecido interrompe a auditoria. O
+`pip-audit` permanece **estrito**, com avisos/regras sem alteração
+e incluindo PyTorch. O comando usa `--no-deps --disable-pip` e
+o manifesto com versões fixas para não tentar resolver ou baixar
+wheels durante a verificação. Testes novos verificam proteção de
+paths, ausência de falsos resultados e que desativar a auditoria
+fará o contrato de CI falhar.
+
+**Importante — risco de segurança ainda aberto:** a consulta local
+à base pública de advisories, sobre 267 distribuições no ambiente
+de desenvolvimento, apontou **75 vulnerabilidades em 11 pacotes**,
+após exceções já existentes. Essa lista não representa
+automaticamente a instalação do CI; o resultado do novo job
+hospedado precisa ser conferido. Esses achados não foram
+silenciados, nem se declarou Security verde.
+
+**Verificações locais já concluídas:** mypy 0 erros, tests dirigidos
+de funções autorizadas, memória, migração e agenda **375 aprovados**;
+testes de compatibilidade **232 aprovados/1 ignorado**;
+testes de chat/arquivos e contexto **94 aprovados**;
+inventário e contrato de CI **20 aprovados**; 47 testes JavaScript
+aprovados; e smoke nativo **19 aprovados/1 ignorado**.
+A primeira suíte ampla registrou 3538 aprovados, 3 ignorados,
+10 excluídos, 1 falha real no preenchimento de documentos;
+a correção passou 94 testes dirigidos. O resultado da **nova
+suíte ampla pós-correção** é registrado separadamente ao terminar.
+
+**Gates que permanecem externos:** Windows/Linux com Python
+3.10/3.12/3.14 no GitHub, resultados integrais de vulnerabilidades,
+eventual instabilidade em testes longos do runner e
+qualidade/velocidade do encoder real sob contexto novo.
+Não foi instalado modelo, atualizado banco, pareado serviço,
+reiniciado o app ou treinado classificador neste pacote.
+
+**Fechamento da validação local em 13/10/2026:** a suíte Python completa foi repetida após corrigir a regressão de preenchimento e terminou com **3.539 testes aprovados, 3 ignorados, 10 não selecionados, zero falhas, exit 0** em **438,96 s**. Log e JUnit: `.tmp/ml04-ci/final/full-postfix.log` e `.tmp/ml04-ci/final/full-postfix.xml`. Ruff lint/format passou nos módulos alterados, mypy manteve **0 erros**, a matriz de 47 testes JavaScript passou e o smoke nativo Windows teve **19 aprovados e um ignorado**. Esses resultados não substituem o CI hospedado, a auditoria de vulnerabilidades nem avaliação com encoder real.

@@ -226,9 +226,9 @@ def create_app(
         if getattr(workflow_service, "event_hub", None) is None:
             workflow_service.event_hub = event_hub
     if getattr(workflow_service, "operations_service", None) is None:
-        workflow_service.operations_service = operations_service
+        workflow_service._operations_service = operations_service
     if getattr(workflow_service, "relationship_service", None) is None:
-        workflow_service.relationship_service = relationship_service
+        workflow_service._relationship_service = relationship_service
     if getattr(workflow_service, "event_hub", None) is None:
         workflow_service.event_hub = event_hub
     access_token = resolve_access_token(settings)

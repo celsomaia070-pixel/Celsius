@@ -821,7 +821,10 @@ def handle_task_command(
                     retained = {
                         item["caminho"] for item in task["prompt"].get("documentos_anexados", [])
                     }
-                    paths = (current_access().grant.attached_paths - originals) | retained
+                    access = current_access()
+                    if access is None:
+                        raise PermissionError("Acesso a anexos não autorizado.")
+                    paths = (access.grant.attached_paths - originals) | retained
                     task["authorization"] = capture_access(mode=mode_id, paths=paths)
                 # Tell the model where task-owned outputs belong. The directory
                 # is below the local data root and is later inventoried by the

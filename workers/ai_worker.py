@@ -68,7 +68,7 @@ class AIWorker(QRunnable):
         self.signals = WorkerSignals()
         self.cancel_event = cancel_event or threading.Event()
         self.output_store_factory = output_store_factory
-        self._generated_outputs = []
+        self._generated_outputs: list[dict] = []
         from core.resource_access import current_principal, current_resolver
 
         self.principal = current_principal()

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-import pytest
 import subprocess
+import sys
+
+import pytest
 
 from core import file_security
 from core.file_security import (
@@ -29,6 +31,7 @@ def test_restrict_private_file_keeps_file_when_windows_identity_times_out(tmp_pa
     assert path.read_text(encoding="utf-8") == "{}"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows icacls contract")
 def test_restrict_private_file_reports_successful_windows_acl(tmp_path, monkeypatch):
     path = tmp_path / "conversation.json"
     path.write_text("{}", encoding="utf-8")
@@ -45,6 +48,7 @@ def test_restrict_private_file_reports_successful_windows_acl(tmp_path, monkeypa
     assert file_security.restrict_private_file(path) is True
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows icacls contract")
 def test_restrict_private_directory_uses_inheritable_windows_acl(tmp_path, monkeypatch):
     path = tmp_path / "private-cache"
     monkeypatch.setattr(file_security.os, "name", "nt")

@@ -93,11 +93,27 @@ def inspect_workflow(source: Path, *, development_branch: str) -> dict:
         for step in jobs["native-smoke"].get("steps", [])
     ):
         errors.append("native_smoke_not_executed")
-    if "security" in jobs and not all(
-        any(token in str(step.get("run", "")) for step in jobs["security"].get("steps", []))
-        for token in ("pip_audit", "bandit")
-    ):
-        errors.append("security_scan_disabled")
+    if "security" in jobs:
+        security_steps = jobs["security"].get("steps", [])
+        if not all(
+            any(token in str(step.get("run", "")) for step in security_steps)
+            for token in ("pip_audit", "bandit")
+        ):
+            errors.append("security_scan_disabled")
+        if not any(
+            "tools/audit_ci_dependencies.py" in str(step.get("run", "")) for step in security_steps
+        ):
+            errors.append("third_party_audit_inventory_missing")
+        audit_command = next(
+            (
+                str(step.get("run", ""))
+                for step in security_steps
+                if step.get("name") == "pip-audit"
+            ),
+            "",
+        )
+        if not all(flag in audit_command for flag in ("--strict", "--no-deps", "--disable-pip")):
+            errors.append("strict_third_party_vulnerability_gate_missing")
     return {
         "ok": not errors,
         "errors": errors,

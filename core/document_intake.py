@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -366,7 +366,7 @@ def extract_source_values(path: str | Path) -> dict[str, Any]:
     original_bytes = source.read_bytes()
     validate_file_content(source.name, original_bytes)
     digest = hashlib.sha256(original_bytes).hexdigest()
-    modified_at = datetime.fromtimestamp(source.stat().st_mtime, UTC).isoformat()
+    modified_at = datetime.fromtimestamp(source.stat().st_mtime, timezone.utc).isoformat()
     suffix = source.suffix.lower()
     evidence: list[dict[str, Any]] = []
     if suffix == ".docx":

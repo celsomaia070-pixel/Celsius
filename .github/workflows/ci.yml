@@ -128,11 +128,14 @@ jobs:
           python -m pip install --only-binary=:all: torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r requirements.txt
           python -m pip install -r requirements-dev.in
+      - name: Prepare dependency audit inventory
+        run: python tools/audit_ci_dependencies.py --output "$RUNNER_TEMP/third-party-pinned.txt"
       - name: pip-audit
         run: |
           # Excecoes temporarias de dependencias transitivas sem correcao compativel.
           # Revisar em toda atualizacao do Dependabot e remover assim que houver patch.
-          python -m pip_audit --strict --desc \
+          python -m pip_audit --strict --desc --no-deps --disable-pip \
+            -r "$RUNNER_TEMP/third-party-pinned.txt" \
             --ignore-vuln PYSEC-2026-2447 \
             --ignore-vuln PYSEC-2025-217 \
             --ignore-vuln PYSEC-2026-2288 \

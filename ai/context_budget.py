@@ -455,7 +455,7 @@ def prepare_agent_context(
     from core.operation_control import check_control
     from core.response_budget import available_output_tokens
 
-    runtime = getattr(model, "runtime_info", lambda: {})()
+    runtime: dict[str, Any] = getattr(model, "runtime_info", lambda: {})()
     context = runtime.get("effective_context") if isinstance(runtime, dict) else None
     if not isinstance(context, int) or isinstance(context, bool) or context <= 0:
         context = num_ctx
@@ -474,7 +474,11 @@ def prepare_agent_context(
             else None
         )
         native = isinstance(counted, int) and not isinstance(counted, bool) and counted >= 0
-        prompt_tokens = counted if native else estimate_messages_tokens(messages) + schema_tokens
+        prompt_tokens = (
+            counted
+            if native and isinstance(counted, int)
+            else estimate_messages_tokens(messages) + schema_tokens
+        )
         output = available_output_tokens(context, prompt_tokens, requested_output)
         if output == requested_output:
             break

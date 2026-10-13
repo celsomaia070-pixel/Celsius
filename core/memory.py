@@ -9,7 +9,7 @@ import threading
 import unicodedata
 from contextvars import copy_context
 from datetime import datetime
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 
@@ -454,6 +454,14 @@ class MemoryService:
             self._embeddings_cache.clear()
             self._save_unlocked()
             return removed
+
+    @overload
+    def _change_user_memory(self, memory_id: int, expected_text: str, replacement: str) -> dict: ...
+
+    @overload
+    def _change_user_memory(
+        self, memory_id: int, expected_text: str, replacement: None
+    ) -> bool: ...
 
     def _change_user_memory(
         self, memory_id: int, expected_text: str, replacement: str | None

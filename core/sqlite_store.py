@@ -20,7 +20,7 @@ import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from core.file_security import restrict_private_file, validate_managed_path
 from core.json_persistence import locked_path
@@ -123,7 +123,7 @@ def db_path_for(json_path: Path) -> Path:
 
 
 @contextmanager
-def connect(path: Path, *, exact_path: bool = False) -> Iterator[sqlite3.Connection]:
+def connect(path: Path, *, exact_path: bool = False) -> Iterator[_StoreConnection]:
     """Open (creating if needed) a SQLite database with durable defaults.
 
     Writes inside the ``with`` block are committed atomically on normal exit
@@ -132,7 +132,10 @@ def connect(path: Path, *, exact_path: bool = False) -> Iterator[sqlite3.Connect
     db_path = Path(path) if exact_path else db_path_for(path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     created = not db_path.exists()
-    connection = sqlite3.connect(str(db_path), timeout=10.0, factory=_StoreConnection)
+    connection = cast(
+        _StoreConnection,
+        sqlite3.connect(str(db_path), timeout=10.0, factory=_StoreConnection),
+    )
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
@@ -223,6 +226,8 @@ class _StoreConnection(sqlite3.Connection):
 
 class _StoreCursor(sqlite3.Cursor):
     def executescript(self, script):
+        if not isinstance(self.connection, _StoreConnection):
+            raise RuntimeError("Cursor sem conexão auditada.")
         if self.connection._intent is not None:
             raise RuntimeError(
                 "Scripts com commit implícito não são permitidos em gravação auditada."

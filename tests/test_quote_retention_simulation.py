@@ -1,6 +1,6 @@
 """E4.4d.2 - simulação de descarte bloqueada, testes isolados e contrato HTTP."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,7 @@ from core.web_api import EventHub, create_app
 from core.workflows import BusinessWorkflowService
 
 
-_NOW = datetime(2026, 10, 11, 14, 0, tzinfo=UTC)
+_NOW = datetime(2026, 10, 11, 14, 0, tzinfo=timezone.utc)
 
 
 def _row(status="stale_revision", *, age=90, name="a", duplicate=False, timestamp=None):

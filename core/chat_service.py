@@ -205,12 +205,12 @@ class ChatCoordinator:
             raise ValueError("Os limites da fila devem estar entre 1 e 64.")
         self._queue_limit = queue_limit
         self._identity_limit = queue_per_identity
-        self._pending = deque()
+        self._pending: deque[tuple[ChatJob, str, Any, Any, str]] = deque()
         self._scheduler = QueueScheduler()
         self._draining = False
         self._read_limit = read_queue_limit
         self._read_identity_limit = read_queue_per_identity
-        self._read_pending = deque()
+        self._read_pending: deque[tuple[ChatJob, str, Any, Any, str]] = deque()
         self._read_draining = False
 
     def submit(
@@ -483,7 +483,10 @@ class ChatCoordinator:
                 )
                 job, *arguments = queue[index]
                 del queue[index]
-                if not job.future.set_running_or_notify_cancel():
+                # Only queued jobs have a Future; enforce this invariant.
+                future = job.future
+                assert future is not None
+                if not future.set_running_or_notify_cancel():
                     continue
                 if lane == "model":
                     self._scheduler.dispatched(job)
@@ -497,7 +500,7 @@ class ChatCoordinator:
 
                 with bind_principal(job.principal):
                     self._finish_cancelled(job)
-                job.future.set_result(None)
+                future.set_result(None)
             except Exception as exc:
                 # Uma falha antes do turno não pode deixar a fila inteira presa.
                 with self._lock:
@@ -516,9 +519,9 @@ class ChatCoordinator:
                         self.event_hub.publish(
                             "chat.failed", {"job_id": job.id, "error": job.error}
                         )
-                job.future.set_exception(exc)
+                future.set_exception(exc)
             else:
-                job.future.set_result(None)
+                future.set_result(None)
 
     def get_job(self, job_id: str) -> dict[str, Any]:
         with self._lock:
@@ -978,6 +981,7 @@ class ChatCoordinator:
             self.memory_service = get_memory_service()
         from core.memory import memory_query_context
 
+        bound_access = current_access()
         user_messages = [message]
         if conversation_id and not is_local_memory_read(message):
             conversation = self.conversations.load(conversation_id)
@@ -985,10 +989,8 @@ class ChatCoordinator:
                 user_messages.extend(
                     str(item["content"])
                     for item in (
-                        filter_access_history(
-                            conversation.get("messages", []), current_access().grant
-                        )
-                        if current_access() is not None
+                        filter_access_history(conversation.get("messages", []), bound_access.grant)
+                        if bound_access is not None
                         else conversation.get("messages", [])
                     )
                     if item.get("role") == "user" and item.get("content")
@@ -1021,7 +1023,8 @@ class ChatCoordinator:
         conversation = self.conversations.load(conversation_id)
         if not conversation:
             return
-        if current_access() is not None:
+        bound_access = current_access()
+        if bound_access is not None:
             last_user = next(
                 (
                     item
@@ -1032,7 +1035,7 @@ class ChatCoordinator:
             )
             if not last_user or not memory_learning_candidate(last_user.get("content", "")):
                 return
-            messages = filter_access_history([last_user], current_access().grant)
+            messages = filter_access_history([last_user], bound_access.grant)
             if messages:
                 from core.memory import extract_and_store_async
 
@@ -1041,8 +1044,8 @@ class ChatCoordinator:
         messages = [
             {"role": item.get("role"), "content": item.get("content")}
             for item in (
-                filter_access_history(conversation.get("messages", []), current_access().grant)
-                if current_access() is not None
+                filter_access_history(conversation.get("messages", []), bound_access.grant)
+                if bound_access is not None
                 else conversation.get("messages", [])
             )
             if item.get("role") in {"user", "assistant"} and item.get("content")

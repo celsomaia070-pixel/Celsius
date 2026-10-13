@@ -46,7 +46,7 @@ def read_agenda_page(
     """Totais e página no mesmo snapshot WAL; os filtros usam apenas agenda."""
     if (start is None) != (end is None):
         raise ValueError("Informe as duas datas do intervalo.")
-    if start is not None and end < start:
+    if start is not None and end is not None and end < start:
         raise ValueError("A data final deve ser igual ou posterior à inicial.")
     limit, offset = page_bounds(limit, offset)
     reference_day = date.today()
@@ -75,7 +75,7 @@ def read_agenda_page(
     if status:
         clauses.append(_STATUS_EXPR + " = ?")
         arguments.append(status)
-    if start is not None:
+    if start is not None and end is not None:
         clauses.append(_START_EXPR + " BETWEEN ? AND ?")
         arguments.extend((start.isoformat() + " 00:00:00", end.isoformat() + " 23:59:59.999999"))
     term = search.strip().lower()

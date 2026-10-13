@@ -2,6 +2,7 @@
 
 import contextlib
 from datetime import datetime
+from typing import Any
 
 from ai.context_budget import estimate_message_tokens, estimate_messages_tokens
 from ai.system_prompt import build_general_prompt
@@ -105,7 +106,7 @@ def answer_general(prompt, *, history=None, fn_status=None, fn_chunk=None, shoul
     decision = manager.get_last_decision()
     if decision is not None and decision.notice and fn_status:
         fn_status(decision.notice)
-    runtime = getattr(model, "runtime_info", lambda: {})()
+    runtime: dict[str, Any] = getattr(model, "runtime_info", lambda: {})()
     context = runtime.get("effective_context")
     if not isinstance(context, int) or context <= 0:
         context = settings.num_ctx

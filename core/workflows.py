@@ -107,13 +107,14 @@ class BusinessWorkflowService:
             except QuoteLinesError as exc:
                 raise WorkflowError(str(exc)) from exc
             fields["itens_estruturados"] = structured
-            fields["valor"] = total
+            fields["valor"] = total if total is not None else ""
         elif fields.get("itens_estruturados"):
             try:
-                _, total = quote_snapshot(fields)
+                _, snapshot_total = quote_snapshot(fields)
             except QuoteLinesError as exc:
                 raise WorkflowError(str(exc)) from exc
-            fields["valor"] = total
+            # An empty optional quote value must never become None in a string field.
+            fields["valor"] = snapshot_total if snapshot_total is not None else ""
         title = fields.get("titulo", existing.title if existing else "").strip()
         if not title:
             raise WorkflowError("Titulo do orcamento e obrigatorio.")
