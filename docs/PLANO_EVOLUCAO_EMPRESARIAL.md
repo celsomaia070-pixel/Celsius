@@ -17,6 +17,12 @@ qualidade semântica real, VRAM e aceite operacional ainda pendentes.
 E8 e E9 permanecem pendentes. Nenhum resultado de teste equivale a homologação integral.
 **Registro detalhado e fonte de verdade:** [progresso empresarial](enterprise-progress.md).
 
+**13/10/2026 — manutenção transversal de CI:** a estabilização das dependências,
+dos testes, da tipagem e do Golden Set está registrada separadamente em
+[CI_STABILIZATION_2026-10-13.md](CI_STABILIZATION_2026-10-13.md).
+Esta atividade não constitui avanço nem aceite das próximas etapas E1–E9.
+A homologação depende do resultado da matriz GitHub Actions e das pendências documentadas.
+
 ## O que mudou nesta revisão
 
 - Mantidos os identificadores E0–E9 para permitir retomada sem confundir planos anteriores.
