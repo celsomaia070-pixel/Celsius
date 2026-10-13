@@ -48,6 +48,23 @@ def create_staged_indexes(connection: sqlite3.Connection) -> None:
     connection.execute("RELEASE SAVEPOINT celsius_e73_indexes")
 
 
+def drop_staged_indexes(connection: sqlite3.Connection) -> None:
+    """Atomically roll back the opt-in indexes; never called on startup.
+
+    The caller must authorize this schema change and own the connection.
+    Does not delete, rewrite, or reorder business records.
+    """
+    connection.execute("SAVEPOINT celsius_e74_index_rollback")
+    try:
+        connection.execute("DROP INDEX IF EXISTS " + VALID_SORT_INDEX)
+        connection.execute("DROP INDEX IF EXISTS " + INVALID_INDEX)
+    except BaseException:
+        connection.execute("ROLLBACK TO SAVEPOINT celsius_e74_index_rollback")
+        connection.execute("RELEASE SAVEPOINT celsius_e74_index_rollback")
+        raise
+    connection.execute("RELEASE SAVEPOINT celsius_e74_index_rollback")
+
+
 def ready(connection: sqlite3.Connection) -> bool:
     """Fail closed to legacy SQL if the paired indexes are not installed."""
     rows = connection.execute(

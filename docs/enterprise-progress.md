@@ -4324,3 +4324,72 @@ ensaios. Índices E7.3 só foram criados em bancos descartáveis.
 **Próxima fatia:** custo de UPDATE/INSERT e restauração em cópia,
 procedimento de rollback e critérios de rollout com aceite humano,
 antes de permitir ativação na instalação operacional.
+
+
+## E7.4 — custo de escrita, backup, restauração e rollback em bases sintéticas (12/10/2026)
+
+**Entregas:** `scripts/benchmark_e74_write_restore.py`, testes em
+`tests/test_index_write_restore_e74.py`,
+`core/record_query_indexes.drop_staged_indexes` (desinstala o par de índices E7.3
+com SAVEPOINT transacional) e [checklist de gates E7.4](E74_INDEX_ROLLOUT_CHECKLIST.md).
+Nenhum serviço ou banco operacional foi alterado, e **não existe CLI de ativação em produção**.
+
+As comparações utilizam o mesmo corpus, hash SHA-256 determinístico dos bytes de
+`id`, `module_id` e `payload`, e 30 transações individuais duráveis por operação
+INSERT, UPDATE e DELETE, cada uma com seu `COMMIT`. A origem e o backup são bancos
+SQLite descartáveis e isolados em `.tmp`; a cópia é feita pelo método oficial
+`sqlite3.Connection.backup` em modo WAL, e a restauração é aplicada em um
+**terceiro banco novo**. Cada cenário exige `PRAGMA integrity_check=ok`,
+mesmo hash de dados e esquema de índices restaurado corretamente.
+A rotina também simula corrupção de JSON **apenas na cópia restaurada**:
+a leitura recusa a resposta até o reparo, e o rollback remove os índices
+mantendo conteúdo e primeira página de resultados. Testes extra cobrem
+transação sem commit (não aparece no backup), backup existente (não
+sobrescrever), rollback transacional do primeiro DROP caso o segundo falhe,
+JSON inválido restaurado e parâmetros CLI restritos.
+
+**Amostra local, cache do SO não controlado, p95 em milissegundos:**
+
+| Registros | INSERT sem/com índice (ms) | UPDATE sem/com (ms) | DELETE sem/com (ms) | Crescimento lógico SQLite |
+| --- | --- | --- | --- | --- |
+| 1.000 | 4,344 / 4,245 | 4,840 / 4,057 | 4,157 / 3,975 | +36.864 bytes |
+| 10.000 | 4,073 / 5,814 | 4,094 / 5,957 | 3,678 / 4,572 | +270.336 bytes |
+| 100.000 | 3,970 / 4,063 | 3,530 / 3,837 | 3,807 / 3,935 | +2.691.072 bytes |
+
+São **30 amostras de cada operação e por cenário**, medidas incluindo abertura
+de conexão e confirmação da transação. Uma rodada anterior independente de
+100 mil registros teve p95 INSERT 3,983/4,543 ms, UPDATE 3,723/4,250 ms,
+DELETE 3,964/6,169 ms; a diferença evidencia sensibilidade a cache,
+interferência e escalonamento. Nenhuma rodada isolada demonstra o SLA ou
+justifica ativação física.
+
+**Artefatos locais gerados (não versionados):**
+`.tmp/enterprise-plan/E74-write-1k.json`,
+`.tmp/enterprise-plan/E74-write-10k.json`,
+`.tmp/enterprise-plan/E74-write-100k.json`,
+além de `E74-100k-write-restore.json` da primeira medição.
+
+**Decisão:** gates de integridade/backup/rollback passaram em dados sintéticos.
+G4 (escritores concorrentes/queda), G6 (cópia restaurada de dados realmente
+operacionais) e G7 (aprovação e janela) seguem PENDENTES. G5 exige várias
+rodadas de leitura/escrita em hardware piloto; o limite provisório
+`p95 write <= 2x baseline e <= +5ms` consta apenas como critério proposto
+no checklist. **Não há implantação automática** nem mudança de índices
+em arquivos do usuário. E7 global (GGUF CPU/GPU, RAG, VRAM) permanece aberta.
+
+
+**Validação final E7.4:** a bateria dirigida
+`tests/test_index_write_restore_e74.py`,
+`test_safe_index_strategy_e73.py`, `test_index_comparison_e72.py`,
+`test_scale_benchmark_e71.py`, `test_relationship_pages.py`,
+`test_relationship_views.py`, `test_business_records.py` e
+`test_sqlite_store.py` terminou com **135 aprovados, 0 falhas,
+3.813 warnings** (código de saída 0). Testes JavaScript da interface e
+fluxos operacionais: **47/47 aprovados**. Ruff lint/format aprovados.
+A suíte Python integral (3.395 aprovados na E7.3) **não foi repetida**
+neste pacote porque a única mudança no core é um helper explícito de
+reversão; não houve alteração de produção no fluxo de escrita ou
+criação automática de índices. Os 11 novos casos da E7.4 verificam
+backup sem sobrescrita, WAL confirmado versus não confirmado, rollback
+transacional e dados sintéticos, inclusive JSON inválido. A E7 continua
+aberta para homologação operacional e carga real.
