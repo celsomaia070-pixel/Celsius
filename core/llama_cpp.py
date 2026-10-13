@@ -26,7 +26,13 @@ from core.file_validation import validate_image_content
 from core.inference_guard import LockedIterator
 from core.metrics import MetricNames, get_metrics
 from core.network_security import validate_public_http_url
-from core.operation_control import acquire_cancellable, cancellable_lock, check_control
+from core.operation_control import (
+    OperationCancelled,
+    OperationTimeoutError,
+    acquire_cancellable,
+    cancellable_lock,
+    check_control,
+)
 from core.settings import get_settings
 from core.turn_metrics import current_metrics, phase
 
@@ -192,6 +198,8 @@ class LlamaManager:
         self._configured_gpu_layers: int | None = None
         self._gpu_available: bool | None = None
         self._cpu_fallback = False
+        self._loading = False
+        self._last_load_error_type: str | None = None
         self._load_request: dict[str, Any] | None = None
         self._runtime_details: dict[str, Any] = {}
         self._prompt_formatter: Any = None
@@ -200,6 +208,8 @@ class LlamaManager:
     def runtime_info(self) -> dict:
         return {
             "loaded": self._llm is not None,
+            "loading": getattr(self, "_loading", False),
+            "last_load_error_type": getattr(self, "_last_load_error_type", None),
             "model_id": self._current_model_id,
             "gpu_offload_available": self._gpu_available,
             "configured_gpu_layers": self._configured_gpu_layers,
@@ -325,7 +335,10 @@ class LlamaManager:
             deadline=deadline,
             phase_name="model_wait",
         )
+        original_native = self._llm
+        self._loading = True
         try:
+            check_control(should_cancel, deadline)
             with phase("model_load"):
                 started = self._start_unlocked(
                     model_id=model_id,
@@ -340,8 +353,27 @@ class LlamaManager:
                     verbose=verbose,
                 )
             check_control(should_cancel, deadline)
+            self._last_load_error_type = None
             return started
+        except (OperationCancelled, OperationTimeoutError) as exc:
+            # A native constructor cannot be interrupted safely. If control
+            # expired during loading, release only a newly constructed model;
+            # preserve an earlier still-loaded instance on cache hits.
+            if self._llm is not original_native:
+                self._stop_unlocked()
+            self._last_load_error_type = type(exc).__name__
+            raise
+        except Exception as exc:
+            # Keep a verified previous model when the replacement path failed
+            # before the old instance was released. Do not expose paths.
+            if not self._started and self._llm is not original_native:
+                # A constructor can succeed and a later diagnostic can fail.
+                # Do not leave that uncommitted native context resident.
+                self._stop_unlocked()
+            self._last_load_error_type = type(exc).__name__
+            raise
         finally:
+            self._loading = False
             self._inference_lock.release()
 
     def _start_unlocked(
@@ -571,6 +603,7 @@ class LlamaManager:
         """Free model resources."""
         with self._inference_lock:
             self._stop_unlocked()
+            self._last_load_error_type = None
 
     def _stop_unlocked(self) -> None:
         self._prompt_formatter = None

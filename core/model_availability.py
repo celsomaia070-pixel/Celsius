@@ -39,7 +39,13 @@ def passive_model_status(manager: Any, *, requested_model_id: str) -> dict[str, 
     actual = runtime.get("model_id") if isinstance(runtime.get("model_id"), str) else None
     busy = runtime.get("inference_busy") is True
     fallback = runtime.get("cpu_fallback") is True
-    if not loaded:
+    loading = runtime.get("loading") is True
+    had_failure = isinstance(runtime.get("last_load_error_type"), str)
+    if loading:
+        state = "loading"
+    elif not loaded and had_failure:
+        state = "failed_to_load"
+    elif not loaded:
         state = "unloaded_or_loading"
     elif actual is None:
         state = "identity_unknown"
@@ -57,6 +63,8 @@ def passive_model_status(manager: Any, *, requested_model_id: str) -> dict[str, 
         "loaded_model_id": actual if loaded else None,
         "state": state,
         "busy": busy,
+        "loading": loading,
+        "last_load_failed": had_failure,
         "cpu_fallback": fallback if loaded else None,
         # Runtime_info reports backend availability, NOT verified real offload.
         "gpu_offload_verified": False,

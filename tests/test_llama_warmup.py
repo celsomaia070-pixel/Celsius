@@ -372,3 +372,177 @@ def test_invalid_saved_arguments_release_native_lock(real_llama_cpp):
     assert not native.completions
     assert manager._inference_lock.acquire(blocking=False)
     manager._inference_lock.release()
+
+
+def test_ml13_reports_loading_and_clears_state_after_success(real_llama_cpp, monkeypatch):
+    from core.model_availability import passive_model_status
+
+    entered, release = threading.Event(), threading.Event()
+    manager = real_llama_cpp.LlamaManager()
+    native = object()
+    failures = []
+
+    def fake_load(**_kwargs):
+        entered.set()
+        assert release.wait(3)
+        manager._llm = native
+        manager._started = True
+        manager._current_model_id = "synthetic"
+        return True
+
+    monkeypatch.setattr(manager, "_start_unlocked", fake_load)
+
+    def worker():
+        try:
+            manager.start(model_id="synthetic")
+        except BaseException as exc:
+            failures.append(exc)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert entered.wait(2)
+        state = passive_model_status(manager, requested_model_id="synthetic")
+        assert state["state"] == "loading"
+        assert state["busy"] is True
+    finally:
+        release.set()
+        thread.join(3)
+    assert not thread.is_alive()
+    assert not failures
+    assert manager.runtime_info()["loading"] is False
+    assert manager.runtime_info()["loaded"] is True
+    manager.stop()
+
+
+def test_ml13_cancel_during_native_load_does_not_leave_model_resident(real_llama_cpp, monkeypatch):
+    from core.model_availability import passive_model_status
+    from core.operation_control import OperationCancelled
+
+    entered, release, cancelled = threading.Event(), threading.Event(), threading.Event()
+    manager = real_llama_cpp.LlamaManager()
+    caught = []
+
+    def fake_load(**_kwargs):
+        entered.set()
+        assert release.wait(3)
+        manager._llm = object()
+        manager._started = True
+        manager._current_model_id = "synthetic"
+        return True
+
+    monkeypatch.setattr(manager, "_start_unlocked", fake_load)
+
+    def worker():
+        try:
+            manager.start(model_id="synthetic", should_cancel=cancelled.is_set)
+        except BaseException as exc:
+            caught.append(exc)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    try:
+        assert entered.wait(2)
+        cancelled.set()
+    finally:
+        release.set()
+        thread.join(3)
+    assert not thread.is_alive()
+    assert len(caught) == 1 and isinstance(caught[0], OperationCancelled)
+    assert manager._llm is None
+    assert manager.runtime_info()["loading"] is False
+    assert manager.runtime_info()["last_load_error_type"] == "OperationCancelled"
+    assert not manager._inference_lock.locked()
+    assert (
+        passive_model_status(manager, requested_model_id="synthetic")["state"] == "failed_to_load"
+    )
+
+
+def test_ml13_cancel_while_waiting_does_not_enter_native_loader(real_llama_cpp, monkeypatch):
+    from core.operation_control import OperationCancelled
+
+    manager = real_llama_cpp.LlamaManager()
+    cancelled = threading.Event()
+    called = []
+    caught = []
+
+    def forbidden_load(**_kwargs):
+        called.append(True)
+        return True
+
+    monkeypatch.setattr(manager, "_start_unlocked", forbidden_load)
+    manager._inference_lock.acquire()
+    thread = threading.Thread(target=lambda: _start_and_capture(manager, cancelled, caught))
+    thread.start()
+    try:
+        time.sleep(0.08)
+        cancelled.set()
+        thread.join(2)
+    finally:
+        manager._inference_lock.release()
+    assert not thread.is_alive()
+    assert len(caught) == 1 and isinstance(caught[0], OperationCancelled)
+    assert not called
+    assert manager.runtime_info()["loading"] is False
+
+
+def _start_and_capture(manager, cancelled, caught):
+    try:
+        manager.start(model_id="synthetic", should_cancel=cancelled.is_set)
+    except BaseException as exc:
+        caught.append(exc)
+
+
+def test_ml13_failed_load_preserves_previous_native_and_releases_lock(real_llama_cpp, monkeypatch):
+    from core.model_availability import passive_model_status
+
+    manager = real_llama_cpp.LlamaManager()
+    native = object()
+    manager._llm = native
+    manager._started = True
+    manager._current_model_id = "previous"
+
+    def failing_load(**_kwargs):
+        raise FileNotFoundError("private/path/not-exposed")
+
+    monkeypatch.setattr(manager, "_start_unlocked", failing_load)
+    with pytest.raises(FileNotFoundError):
+        manager.start(model_id="new-model")
+    assert manager._llm is native
+    assert manager._current_model_id == "previous"
+    assert manager.runtime_info()["loading"] is False
+    assert not manager._inference_lock.locked()
+    state = passive_model_status(manager, requested_model_id="new-model")
+    assert state["state"] == "different_model_loaded"
+    assert "private" not in str(state)
+    manager.stop()
+
+
+def test_ml13_expired_deadline_does_not_start_native_loader(real_llama_cpp, monkeypatch):
+    from core.operation_control import OperationTimeoutError
+
+    manager = real_llama_cpp.LlamaManager()
+    called = []
+    monkeypatch.setattr(manager, "_start_unlocked", lambda **_: called.append(True))
+    with pytest.raises(OperationTimeoutError):
+        manager.start(model_id="synthetic", deadline=time.monotonic() - 1)
+    assert not called
+    assert not manager._inference_lock.locked()
+    assert manager.runtime_info()["loading"] is False
+
+
+def test_ml13_partial_native_failure_is_released(real_llama_cpp, monkeypatch):
+    manager = real_llama_cpp.LlamaManager()
+
+    def fail_after_allocation(**_kwargs):
+        manager._llm = object()
+        manager._started = False
+        raise RuntimeError("simulated post-constructor diagnostics")
+
+    monkeypatch.setattr(manager, "_start_unlocked", fail_after_allocation)
+    with pytest.raises(RuntimeError):
+        manager.start(model_id="synthetic")
+    assert manager._llm is None
+    assert manager.runtime_info()["loading"] is False
+    assert manager.runtime_info()["last_load_error_type"] == "RuntimeError"
+    assert not manager._inference_lock.locked()

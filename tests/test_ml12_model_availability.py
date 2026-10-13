@@ -11,6 +11,12 @@ from core.model_availability import passive_model_status
     ("runtime", "expected"),
     [
         ({"loaded": False, "model_id": None}, "unloaded_or_loading"),
+        ({"loaded": False, "model_id": None, "loading": True}, "loading"),
+        (
+            {"loaded": False, "model_id": None, "last_load_error_type": "ValueError"},
+            "failed_to_load",
+        ),
+        ({"loaded": True, "model_id": "sample", "loading": True}, "loading"),
         ({"loaded": True, "model_id": None}, "identity_unknown"),
         ({"loaded": True, "model_id": "other"}, "different_model_loaded"),
         ({"loaded": True, "model_id": "sample", "inference_busy": True}, "busy"),
