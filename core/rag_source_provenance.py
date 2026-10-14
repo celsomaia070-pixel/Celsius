@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from core.file_security import restrict_private_file
+from core.rag_revocation_authority import ENV_ROOT, RevocationAuthority
 from core.resource_access import current_principal
 
 _MAX_SOURCE_BYTES = 128 * 1024 * 1024
@@ -68,6 +70,15 @@ class SourceLedger:
         self.data_dir = Path(data_dir)
         self.root = (self.data_dir / "documents" / "files").resolve()
         self.path = self.data_dir / "documents" / "rag_source_ledger.sqlite3"
+        authority_location = os.environ.get(ENV_ROOT, "").strip()
+        # Opt-in guarded deployment: external tombstones are outside the
+        # normal restorable RAG data directory. An unavailable configured
+        # authority denies access, never silently falls back to local state.
+        self.authority = (
+            RevocationAuthority(Path(authority_location), data_dir=self.data_dir)
+            if authority_location
+            else None
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS managed_sources (
@@ -225,6 +236,12 @@ class SourceLedger:
     def validate_source(self, receipt: SourceReceipt) -> bool:
         if self._owner() != receipt.owner_id:
             return False
+        if self.authority is not None:
+            try:
+                if self.authority.is_revoked(receipt.owner_id, receipt.record_id):
+                    return False
+            except PermissionError:
+                return False  # fail closed when the external authority is down
         with self._connect() as db:
             row = db.execute(
                 "SELECT stored_filename, file_sha256, revision, revoked "
@@ -284,6 +301,10 @@ class SourceLedger:
     def revoke(self, record_id: str) -> None:
         """Commit tombstone before deleting vectors or the managed file."""
         owner = self._owner()
+        if self.authority is not None:
+            # Persist the external tombstone FIRST. A crash before touching
+            # the restorable ledger must still deny any later restoration.
+            self.authority.revoke(owner, record_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -309,9 +330,17 @@ class SourceLedger:
                 "WHERE owner_id=? AND record_id=?",
                 (self._owner(), record_id),
             ).fetchone()
+        if self.authority is not None:
+            try:
+                if self.authority.is_revoked(self._owner(), record_id):
+                    return False
+            except PermissionError:
+                return False
         return bool(row and row[0] == stored_filename and not row[1])
 
     def source_is_revoked(self, record_id: str) -> bool:
+        if self.authority is not None and self.authority.is_revoked(self._owner(), record_id):
+            return True
         with self._connect() as db:
             row = db.execute(
                 "SELECT revoked FROM managed_sources WHERE owner_id=? AND record_id=?",
