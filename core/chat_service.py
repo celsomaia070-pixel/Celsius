@@ -169,6 +169,7 @@ class ChatCoordinator:
             Path(settings.data_dir) / "web_uploads",
             allowed_extensions=settings.all_extensions,
             max_size_mb=settings.max_file_size_mb,
+            max_pdf_size_mb=settings.file.max_pdf_size_mb,
         )
         # Arquivos gerados ficam após o turno para o usuário ainda baixar
         # da conversa, ao contrário dos envios temporários acima.

@@ -121,13 +121,30 @@ class AttachmentStore:
 
     _VALID_ID = re.compile(r"^[a-f0-9]{32}$")
 
-    def __init__(self, root: Path, *, allowed_extensions, max_size_mb: int):
+    def __init__(
+        self,
+        root: Path,
+        *,
+        allowed_extensions,
+        max_size_mb: int,
+        max_pdf_size_mb: int | None = None,
+    ):
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.allowed_extensions = {str(ext).lower() for ext in allowed_extensions}
         self.max_bytes = max(1, int(max_size_mb)) * 1024 * 1024
+        # PDF has a separately configured, larger safe ceiling. Every other
+        # attachment keeps the ordinary per-file ceiling.
+        self.max_pdf_bytes = (
+            self.max_bytes
+            if max_pdf_size_mb is None
+            else max(1, int(max_pdf_size_mb)) * 1024 * 1024
+        )
         self._items: dict[str, StoredAttachment] = {}
         self._lock = RLock()
+
+    def max_bytes_for(self, filename: str) -> int:
+        return self.max_pdf_bytes if Path(filename).suffix.lower() == ".pdf" else self.max_bytes
 
     def save(self, filename: str, content: bytes) -> StoredAttachment:
         clean_name = Path(filename or "").name.strip()
@@ -138,9 +155,10 @@ class AttachmentStore:
             raise AttachmentError(f"Formato '{suffix or 'sem extensao'}' nao suportado.")
         if not content:
             raise AttachmentError("O arquivo enviado esta vazio.")
-        if len(content) > self.max_bytes:
+        ceiling = self.max_bytes_for(clean_name)
+        if len(content) > ceiling:
             raise AttachmentError(
-                f"O arquivo excede o limite local de {self.max_bytes // (1024 * 1024)} MB."
+                f"O arquivo excede o limite local de {ceiling // (1024 * 1024)} MB."
             )
         try:
             validate_file_content(clean_name, content)

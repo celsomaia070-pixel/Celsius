@@ -81,17 +81,19 @@ async def upload_attachment(
     filename: Annotated[str, Header(alias="X-Celsius-Filename")],
 ) -> dict:
     store = request.app.state.chat_coordinator.attachments
+    clean_filename = unquote(filename)
+    limit = store.max_bytes_for(clean_filename)
     declared_length = request.headers.get("Content-Length", "")
-    if declared_length.isdigit() and int(declared_length) > store.max_bytes:
+    if declared_length.isdigit() and int(declared_length) > limit:
         raise HTTPException(status_code=413, detail="Arquivo maior que o limite configurado.")
 
     content = bytearray()
     async for chunk in request.stream():
         content.extend(chunk)
-        if len(content) > store.max_bytes:
+        if len(content) > limit:
             raise HTTPException(status_code=413, detail="Arquivo maior que o limite configurado.")
     try:
-        attachment = store.save(unquote(filename), bytes(content))
+        attachment = store.save(clean_filename, bytes(content))
     except AttachmentError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "attachment": attachment.public_dict()}

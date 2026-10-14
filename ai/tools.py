@@ -508,10 +508,21 @@ def _ler_janela_texto(caminho: Path, inicio: int, linhas: int) -> str:
 
 
 def _tool_ler_arquivo(
-    caminho: str, inicio: int = 1, linhas: int = 200, termo_busca: str = ""
+    caminho: str,
+    inicio: int = 1,
+    linhas: int = 200,
+    termo_busca: str = "",
+    paginas: int = 0,
 ) -> str:
     path = _validate_path(caminho)
     extensao = path.suffix.lower()
+    if extensao == ".pdf" and paginas:
+        if termo_busca.strip():
+            raise ValueError("Use paginas para leitura sequencial ou termo_busca para busca.")
+        from core.pdf_staged_read import read_pdf_page_batch
+
+        result = read_pdf_page_batch(path, start_page=inicio, pages=paginas)
+        return json.dumps(result, ensure_ascii=False)
     if extensao == ".pdf" and termo_busca.strip():
         from core.pdf_focus import search_pdf_topic
 
@@ -1765,7 +1776,7 @@ REGISTRO_FERRAMENTAS = [
     ),
     Ferramenta(
         nome="ler_arquivo",
-        descricao="Le arquivo de texto ou documento. Para PDF longo e pedido de um assunto especifico (ex.: Sermão do Monte), prefira 'termo_busca' para obter páginas reais e trechos curtos. Se complete_scan=false, a ausência de resultados não prova ausência no documento: continue a partir de next_page com 'inicio' se necessário. Para texto grande, use 'inicio' e 'linhas'.",
+        descricao="Le arquivo de texto ou documento. Para PDF longo/digitalizado use paginas=8 e inicio=1 para ler por partes com OCR local; continue de next_page, extraindo e sintetizando as evidencias por lote, sem afirmar leitura total antes de atingir a ultima pagina. Para buscar assunto especifico em PDF pesquisavel use termo_busca. Se a leitura for parcial ou houver paginas sem texto, informe o limite. Texto comum: inicio e linhas.",
         schema={
             "type": "object",
             "properties": {
@@ -1783,7 +1794,13 @@ REGISTRO_FERRAMENTAS = [
                 },
                 "termo_busca": {
                     "type": "string",
-                    "description": "Opcional para PDF extenso: buscar literalmente uma secao/termo em paginas fisicas; inicio passa a ser numero de pagina. A busca pode ser parcial e informa next_page.",
+                    "description": "Busca literal em PDF pesquisavel. Para PDF digitalizado, use paginas e OCR.",
+                },
+                "paginas": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 20,
+                    "description": "Para PDF grande/digitalizado, le ate 20 paginas com OCR local, devolve next_page e escopo. Continue da pagina indicada sem inventar partes nao lidas.",
                 },
             },
             "required": ["caminho"],

@@ -15,11 +15,12 @@ logger = logging.getLogger(__name__)
 
 MAX_REPRESENTATIVE_PAGES = 24
 MAX_OCR_PAGES = 6
+MAX_OCR_PAGES_LONG = 18  # Broader chapter sampling for scanned books >100 pages.
 OCR_RENDER_SCALE = 1.5
 OCR_TARGET_CHARS = 7000
 OCR_MIN_CONFIDENCE = 0.45
 EXTRACTION_FAILURE_MARKER = "EXTRACAO_INSUFICIENTE"
-PDF_CACHE_VERSION = 1
+PDF_CACHE_VERSION = 2  # Older OCR previews sampled too few long-book pages.
 MAX_PDF_CACHE_ENTRIES = 32
 _RAPID_OCR_ENGINE = None
 _RAPID_OCR_LOCK = threading.Lock()
@@ -37,6 +38,7 @@ def _pdf_cache_file(path: Path, settings) -> Path:
         "page_limit": int(settings.file.large_pdf_page_limit),
         "representative_pages": MAX_REPRESENTATIVE_PAGES,
         "ocr_pages": MAX_OCR_PAGES,
+        "ocr_pages_long": MAX_OCR_PAGES_LONG,
         "ocr_scale": OCR_RENDER_SCALE,
         "ocr_target_chars": OCR_TARGET_CHARS,
         "ocr_min_confidence": OCR_MIN_CONFIDENCE,
@@ -266,7 +268,11 @@ def _extract_with_rapidocr(path: Path, page_indices: list[int]) -> dict[int, str
             finally:
                 _close_pdfium_object(bitmap)
                 _close_pdfium_object(page)
-            if processed_count >= 3 and _useful_text_length(extracted) >= OCR_TARGET_CHARS:
+            minimum_spread = 12 if len(page_indices) >= 12 else 3
+            if (
+                processed_count >= minimum_spread
+                and _useful_text_length(extracted) >= OCR_TARGET_CHARS
+            ):
                 break
     finally:
         _close_pdfium_object(pdf)
@@ -363,7 +369,11 @@ class ProcessadorPDF(ProcessadorArquivo):
                 extraction_method = "pdfplumber"
 
         if _useful_text_length(page_texts) < minimum_chars:
-            ocr_page_limit = min(configured_page_limit, MAX_OCR_PAGES)
+            # A six-page preview barely represents a scanned book. For long
+            # books, spread OCR across more chapters without processing all
+            # pages synchronously or claiming full coverage.
+            ocr_ceiling = MAX_OCR_PAGES_LONG if total_paginas > 100 else MAX_OCR_PAGES
+            ocr_page_limit = min(configured_page_limit, ocr_ceiling)
             ocr_page_indices = _representative_page_indices(total_paginas, ocr_page_limit)
             ocr_texts = _extract_with_rapidocr(path, ocr_page_indices)
             if _useful_text_length(ocr_texts) > _useful_text_length(page_texts):
@@ -396,8 +406,10 @@ class ProcessadorPDF(ProcessadorArquivo):
         if pdf_grande:
             result_lines.append(
                 "Aviso: PDF acima do limite normal de "
-                f"{limite_normal_mb} MB. Foi feita uma amostra local segura e "
-                "representativa do inicio, meio e fim do documento."
+                f"{limite_normal_mb} MB, mas aceito dentro do limite especifico "
+                f"de PDF ({limite_pdf_mb} MB). Nao foi recusado pelo tamanho. "
+                "Foi feita uma amostra local segura e representativa do inicio, "
+                "meio e fim do documento; a leitura integral requer lotes adicionais."
             )
 
         if useful_chars < minimum_chars:

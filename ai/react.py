@@ -2412,8 +2412,16 @@ def loop_react(
                 "Nao invente um relatorio nem use memorias como conteudo do arquivo.\n"
             )
         else:
-            doc_info += "Conteudo ja extraido abaixo. NAO chame processar_arquivo novamente.\n"
-            doc_info += "Analise o conteudo e responda diretamente ao pedido do usuario.\n"
+            doc_info += "Conteudo inicial extraido abaixo; nao repita processar_arquivo.\n"
+            doc_info += (
+                "Quando a fonte for PDF longo ou digitalizado e o usuario pedir "
+                "resumo abrangente, uma amostra NAO representa o documento inteiro. "
+                "Se houver ferramenta ler_arquivo, use inicio e paginas para ler "
+                "lotes adicionais com OCR, prosseguindo de next_page; sintetize "
+                "as evidencias a cada lote e informe a cobertura efetiva. "
+                "Nunca apresente a amostra como resumo integral.\n"
+            )
+            doc_info += "Analise o conteudo comprovado e responda ao pedido do usuario.\n"
         if len(texto_doc) > max_doc_chars:
             doc_info += (
                 f"TRECHO PARCIAL: {max_doc_chars} de {len(texto_doc)} caracteres. "
