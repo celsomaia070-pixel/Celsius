@@ -32,6 +32,18 @@ MAX_BYTES = 512 * 1024 * 1024
 NEAR_TIE_MARGIN = 0.001
 
 
+def _file_identity(path: Path) -> tuple[int, int, int, int, int]:
+    """Detect replacement and in-place restoration that PRAGMA data_version misses.
+
+    This is a conservative invalidation heuristic, not an authenticated file
+    signature; an adversary able to forge all file metadata remains out of scope.
+    """
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError("SQLite source disappeared or became a symlink.")
+    info = path.stat()
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
 def _readonly(path: Path):
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError("Account index must exist; no legacy auto migration.")
@@ -95,6 +107,8 @@ class AccountMatrix:
             self.norms = np.linalg.norm(self.matrix, axis=1)
             self.bytes = int(self.matrix.nbytes + self.norms.nbytes)
             self.vector_version = self._db.execute("PRAGMA data_version").fetchone()[0]
+            self.vector_file_identity = _file_identity(self.path)
+            self.ledger_file_identity = _file_identity(self.ledger_path)
             self.ledger_version = self._ledger_connection.execute("PRAGMA data_version").fetchone()[
                 0
             ]
@@ -115,6 +129,10 @@ class AccountMatrix:
             raise RuntimeError("Cache already evicted.")
         if rag_owner_id() != self.owner:
             raise PermissionError("Cache belongs to another account.")
+        if _file_identity(self.path) != self.vector_file_identity:
+            raise RuntimeError("Vector DB changed: SQLite file identity or metadata differs.")
+        if _file_identity(self.ledger_path) != self.ledger_file_identity:
+            raise RuntimeError("Ledger changed: SQLite file identity or metadata differs.")
         if self._db.execute("PRAGMA data_version").fetchone()[0] != self.vector_version:
             raise RuntimeError("Vector DB changed: invalidate snapshot.")
         if (
