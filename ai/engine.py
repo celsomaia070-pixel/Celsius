@@ -9,6 +9,7 @@ serviços de ferramentas; este arquivo não concede permissões.
 """
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 
@@ -197,6 +198,36 @@ def _responder_rapido(pergunta: str) -> str | None:
     return quick_response(pergunta)
 
 
+def _simple_attached_summary(prompt: dict, question: str, intent) -> bool:
+    """Apenas leitura/sintese do anexo, sem misturar acao empresarial."""
+    if (
+        not prompt.get("documento")
+        or not prompt.get("documentos_anexados")
+        or prompt.get("caminho_imagem")
+        or prompt.get("task_id")
+        or prompt.get("work_agents")
+        or intent.explicit_task
+    ):
+        return False
+    access = current_access()
+    if access is not None and (access.denial or access.grant.modules):
+        return False
+    text = question.casefold()
+    summary = re.search(
+        r"\b(resum\w*|sintetiz\w*|s[ií]ntese|pontos principais|dados principais)\b",
+        text,
+    )
+    action = re.search(
+        r"\b(consult\w*|list\w*|cadastr\w*|registr\w*|alter\w*|"
+        r"atualiz\w*|modific\w*|envi\w*|cri\w*|ger\w*|"
+        r"export\w*|salv\w*|execut\w*|pesquis\w*|busc\w*|"
+        r"compar\w*|moviment\w*|remov\w*|exclu\w*|"
+        r"apag\w*|delet\w*|agend\w*)\b",
+        text,
+    )
+    return bool(summary) and not bool(action)
+
+
 def _normalizar_historico_recente(history: object, pergunta_atual: str) -> list[dict]:
     """Prepara o histórico recente para o LLM sem repetir o turno atual."""
     if not isinstance(history, list):
@@ -287,6 +318,19 @@ def gerar_resposta(
     if prompt_dict.get("_local_read_only"):
         # Uma mudança de política não pode transformar o worker local em inferência.
         raise PermissionError("A consulta local deixou de estar permitida.")
+    if _simple_attached_summary(prompt_dict, pergunta_direta, intent):
+        # Rota de leitura sem ferramentas: evita um loop ReAct para um resumo.
+        from ai.general_response import answer_general
+
+        return answer_general(
+            {**prompt_dict, "_read_only_document_excerpt": prompt_dict["documento"]},
+            history=_normalizar_historico_recente(
+                prompt_dict.get("historico", []), pergunta_direta
+            ),
+            fn_status=fn_status,
+            fn_chunk=fn_chunk,
+            should_cancel=should_cancel,
+        )
     if (
         plan.general_answer
         and not has_attachment

@@ -1,0 +1,36 @@
+"""Regressoes da rota de resumo simples: nunca autoriza modulos da empresa."""
+
+from ai.engine import _simple_attached_summary
+from core.message_intent import classify_intent
+
+
+def _route(question, *, document=True, workers=False):
+    prompt = {
+        "documento": "### Anexo: manual.pdf\nPrazo: 3 dias uteis. Estoque: 12 unidades." if document else "",
+        "documentos_anexados": [{"nome": "manual.pdf"}] if document else [],
+        "work_agents": ["pesquisador", "executor"] if workers else [],
+    }
+    return _simple_attached_summary(
+        prompt, question, classify_intent(question, has_attachment=document)
+    )
+
+
+def test_pdf_simple_summary_goes_to_direct_model():
+    assert _route("Leia o PDF anexado e resuma os dois dados principais (prazo e estoque). Nao invente.")
+    assert _route("Sintetize os dados principais deste arquivo.")
+
+
+def test_pdf_summary_does_not_intercept_enterprise_actions():
+    for question in (
+        "Resuma o PDF e consulte meu estoque.",
+        "Resuma o PDF e liste o estoque atual.",
+        "Resuma e compare com o estoque cadastrado.",
+        "Resuma o anexo e registre uma saida no estoque.",
+        "Resuma o documento e salve um relatorio.",
+    ):
+        assert not _route(question), question
+
+
+def test_summary_needs_attachment_and_does_not_intercept_workers():
+    assert not _route("Resuma o PDF anexado", document=False)
+    assert not _route("Resuma o PDF anexado", workers=True)
