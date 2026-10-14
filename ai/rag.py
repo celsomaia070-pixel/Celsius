@@ -218,6 +218,14 @@ class RAGService:
             documents = [entry[1] for entry in authorized]
             metadatas = [entry[2] for entry in authorized]
             self._bm25_corpus_tokens = [_tokenize_for_bm25(doc) for doc in documents]
+            if not self._bm25_doc_ids:
+                # All rows may have been revoked/tampered; BM25Okapi([])
+                # raises ZeroDivisionError. Fail closed without ranking.
+                self._bm25 = None
+                self._bm25_documents_by_id = {}
+                self._bm25_metadata_by_id = {}
+                self._bm25_dirty = False
+                return
             self._bm25_documents_by_id = dict(zip(self._bm25_doc_ids, documents, strict=False))
             self._bm25_metadata_by_id = dict(zip(self._bm25_doc_ids, metadatas, strict=False))
             self._bm25 = BM25Okapi(self._bm25_corpus_tokens)
