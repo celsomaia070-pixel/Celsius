@@ -20,6 +20,7 @@ from core.file_security import restrict_private_file
 from core.file_validation import UnsafeFileContentError, validate_file_content
 from core.module_tool_access import protect_service, protect_source
 from core.modules import MODULE_KNOWLEDGE
+from core.rag_source_provenance import SourceLedger, sha256, trusted_file_bytes
 from core.resource_access import current_principal, owns
 from core.settings import get_settings
 
@@ -139,6 +140,7 @@ class DocumentLibraryService:
             "observacoes": "",
             "nome_arquivo": clean_name,
             "arquivo_local": stored_path.name,
+            "owner_id": current_principal().id,
             "tamanho_bytes": str(len(content)),
             "criado_em": datetime.now().isoformat(timespec="minutes"),
         }
@@ -146,7 +148,8 @@ class DocumentLibraryService:
             (
                 record
                 for record in self.record_service.list_by_module(MODULE_KNOWLEDGE)
-                if record.fields.get("nome_arquivo", "").casefold() == clean_name.casefold()
+                if self._owns_record(record)
+                and record.fields.get("nome_arquivo", "").casefold() == clean_name.casefold()
             ),
             None,
         )
@@ -158,6 +161,21 @@ class DocumentLibraryService:
                 fields,
                 record_id=existing.id if existing is not None else "",
             )
+            try:
+                SourceLedger(self.settings.data_dir).enroll(record.id, clean_name, stored_path.name)
+            except Exception:
+                # Never leave an account-visible record claiming an unenrolled
+                # source. Restore an older record if an upload replacement fails.
+                if existing is not None:
+                    self.record_service.save_record(
+                        MODULE_KNOWLEDGE,
+                        existing.title,
+                        existing.fields,
+                        record_id=existing.id,
+                    )
+                else:
+                    self.record_service.delete(record.id)
+                raise
             if old_path is not None and old_path != stored_path:
                 old_path.unlink(missing_ok=True)
             return record
@@ -228,7 +246,7 @@ class DocumentLibraryService:
                 job.status = "completed"
         self._publish("documents.job", {"job": job.public_dict()})
         record = self.record_service.get(job.document_id)
-        if record:
+        if record and self._owns_record(record):
             self._publish(
                 "documents.changed", {"action": job.status, "document": self._item(record)}
             )
@@ -244,21 +262,37 @@ class DocumentLibraryService:
             processor = processar_arquivo
         else:
             processor = self._processor
+        before_digest = sha256(trusted_file_bytes(self.storage_dir, path.name))
         text = str(processor(str(path), base_dir=path.parent)).strip()
+        after_digest = sha256(trusted_file_bytes(self.storage_dir, path.name))
+        if after_digest != before_digest:
+            raise DocumentLibraryError(
+                "Arquivo modificado durante a extração; reenvie o documento."
+            )
         if len(text) < 10 or text.lower().startswith(("erro", "formato '")):
             raise DocumentLibraryError(text or "Nenhum texto util foi extraido do documento.")
         fields = dict(record.fields)
         original_name = fields.get("nome_arquivo", record.title)
-        chunks = self.rag_service.index_document(
-            text,
-            original_name,
-            {
-                "record_id": record.id,
-                "category": fields.get("categoria", ""),
-                "document_type": fields.get("tipo", "Outro"),
-                "origin": fields.get("origem", ""),
-            },
-        )
+        metadata = {
+            "record_id": record.id,
+            "category": fields.get("categoria", ""),
+            "document_type": fields.get("tipo", "Outro"),
+            "origin": fields.get("origem", ""),
+        }
+        # The managed-file ledger is independent of caller-provided metadata.
+        from ai.rag import RAGService
+
+        if isinstance(self.rag_service, RAGService):
+            receipt = SourceLedger(self.settings.data_dir).enroll(
+                record.id, original_name, path.name
+            )
+            if receipt.sha256 != before_digest:
+                raise DocumentLibraryError("Arquivo de origem mudou após a extração.")
+            chunks = self.rag_service.index_document(
+                text, original_name, metadata, _source_receipt=receipt
+            )
+        else:
+            chunks = self.rag_service.index_document(text, original_name, metadata)
         if chunks <= 0:
             raise DocumentLibraryError("Nao foi possivel criar trechos pesquisaveis.")
         fields.update(
@@ -279,7 +313,7 @@ class DocumentLibraryService:
 
     def _mark_failed(self, document_id: str, error: str) -> None:
         record = self.record_service.get(document_id)
-        if record is None:
+        if record is None or not self._owns_record(record):
             return
         fields = dict(record.fields)
         fields["status"] = "Revisar"
@@ -303,6 +337,8 @@ class DocumentLibraryService:
         items = []
         managed_names = set()
         for record in self.record_service.list_by_module(MODULE_KNOWLEDGE):
+            if not self._owns_record(record):
+                continue
             name = record.fields.get("nome_arquivo", record.title)
             managed_names.add(name)
             items.append(self._item(record, summaries.get(name)))
@@ -364,7 +400,11 @@ class DocumentLibraryService:
     def delete(self, document_id: str) -> bool:
         record = self.record_service.get(document_id)
         if record is not None and record.module_id == MODULE_KNOWLEDGE:
+            if not self._owns_record(record):
+                raise DocumentLibraryError("Documento não pertence à conta autorizada.")
             name = record.fields.get("nome_arquivo", record.title)
+            # Tombstone before vector/file deletion: interrupted deletes fail closed.
+            SourceLedger(self.settings.data_dir).revoke(record.id)
             self.rag_service.remove_document(name)
             path = self._record_path(record)
             if path:
@@ -418,6 +458,8 @@ class DocumentLibraryService:
         name = key(filename)
         matches = set()
         for record in self.record_service.list_by_module(MODULE_KNOWLEDGE):
+            if not self._owns_record(record):
+                continue
             path = self._record_path(record)
             if path is None or not path.is_file():
                 continue
@@ -437,6 +479,8 @@ class DocumentLibraryService:
         phrases = {" ".join(tokens[i : i + 3]) for i in range(max(0, len(tokens) - 2))}
         hits = []
         for record in self.record_service.list_by_module(MODULE_KNOWLEDGE):
+            if not self._owns_record(record):
+                continue
             path = self._record_path(record)
             if path is None or not path.is_file():
                 continue
@@ -449,17 +493,29 @@ class DocumentLibraryService:
                 hits.append(path)
         return hits
 
+    def _owns_record(self, record: BusinessRecord) -> bool:
+        owner = record.fields.get("owner_id", "local")
+        if owner != current_principal().id:
+            return False
+        if owner == "local":
+            return True  # Preserve backward-compatible single-user records.
+        stored_filename = record.fields.get("arquivo_local", "")
+        return SourceLedger(self.settings.data_dir).owns_record(record.id, stored_filename)
+
     def _managed_record(self, document_id: str) -> BusinessRecord:
         record = self.record_service.get(document_id)
-        if record is None or record.module_id != MODULE_KNOWLEDGE:
-            raise DocumentLibraryError("Documento nao encontrado.")
+        if record is None or record.module_id != MODULE_KNOWLEDGE or not self._owns_record(record):
+            raise DocumentLibraryError("Documento nao encontrado na conta autorizada.")
         return record
 
     def _record_path(self, record: BusinessRecord) -> Path | None:
         filename = record.fields.get("arquivo_local", "")
-        if not filename:
+        if not filename or Path(filename).name != filename:
             return None
-        path = (self.storage_dir / Path(filename).name).resolve()
+        file_candidate = self.storage_dir / filename
+        if file_candidate.is_symlink():
+            return None
+        path = file_candidate.resolve()
         return path if path.parent == self.storage_dir else None
 
     @staticmethod

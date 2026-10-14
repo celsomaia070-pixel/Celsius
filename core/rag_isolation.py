@@ -45,6 +45,13 @@ _RESERVED = frozenset(
         "page_verified",
         "source_file_verified",
         "source_sha256",
+        "source_record_id",
+        "source_file_sha256",
+        "source_revision",
+        "stored_filename",
+        "provenance_mode",
+        "source_page",
+        "page_text_sha256",
     }
 )
 

@@ -31,6 +31,7 @@ from core.rag_isolation import (
     rag_owner_id,
     trusted_chunk_metadata,
 )
+from core.rag_source_provenance import SourceLedger, SourceReceipt, sha256
 from core.settings import get_settings
 from core.turn_metrics import phase
 from core.vector_store import LocalVectorCollection
@@ -177,6 +178,14 @@ class RAGService:
         assert self._collection is not None
         return self._collection
 
+    def _trusted_rag_chunk(self, owner: str, chunk_id: str, text: str, meta: dict) -> bool:
+        """Require current managed-source ledger proof, or old unverified RAG rules."""
+        if not eligible_chunk(owner, text, meta):
+            return False
+        if meta.get("provenance_mode") == "managed":
+            return SourceLedger(self.settings.data_dir).valid_passage(chunk_id, text, meta)
+        return True
+
     def _ensure_bm25_ready(self) -> None:
         """Reconstrói o índice BM25 só quando está marcado como sujo."""
         self._init_collection()  # Switch owner even if a previous cache is warm.
@@ -203,7 +212,7 @@ class RAGService:
             authorized = [
                 (item_id, document, meta)
                 for item_id, document, meta in raw
-                if eligible_chunk(owner, document, meta)
+                if self._trusted_rag_chunk(owner, item_id, document, meta)
             ]
             self._bm25_doc_ids = [entry[0] for entry in authorized]
             documents = [entry[1] for entry in authorized]
@@ -375,7 +384,7 @@ class RAGService:
             for item_id, doc, dist, meta in zip(
                 doc_ids, documents, distances, metadatas, strict=True
             )
-            if eligible_chunk(rag_owner_id(), doc, meta)
+            if self._trusted_rag_chunk(rag_owner_id(), item_id, doc, meta)
         ]
         return (
             [row[0] for row in visible],
@@ -564,7 +573,12 @@ class RAGService:
         return kept
 
     def index_document(
-        self, text: str, doc_name: str, metadata: dict[str, Any] | None = None
+        self,
+        text: str,
+        doc_name: str,
+        metadata: dict[str, Any] | None = None,
+        *,
+        _source_receipt: SourceReceipt | None = None,
     ) -> int:
         if not _rag_index_cb.allow_request():
             logger.warning("rag_index_cb_open doc_name=%s", doc_name)
@@ -572,8 +586,26 @@ class RAGService:
 
         with self._lock:
             owner = rag_owner_id()
-            # Never remove existing data before chunking/embedding succeeds.
-            chunks = self._chunk_text_semantic(text) or self._chunk_text(text)
+            # Verified PDF page text comes from original file bytes, not a
+            # fabricated page number passed through a tool/metadata field.
+            ledger = SourceLedger(self.settings.data_dir) if _source_receipt else None
+            if ledger and (
+                _source_receipt.owner_id != owner or not ledger.validate_source(_source_receipt)
+            ):
+                raise PermissionError("Arquivo de origem revogado, modificado ou não autorizado.")
+            pages = ledger.verified_pdf_pages(_source_receipt) if ledger else []
+            chunk_rows: list[tuple[str, int | None, str | None]] = []
+            if pages:
+                for page_no, page_text in pages:
+                    page_digest = sha256(page_text.encode("utf-8"))
+                    page_chunks = self._chunk_text_semantic(page_text) or self._chunk_text(
+                        page_text
+                    )
+                    chunk_rows.extend((part, page_no, page_digest) for part in page_chunks)
+            else:
+                chunks_fallback = self._chunk_text_semantic(text) or self._chunk_text(text)
+                chunk_rows = [(part, None, None) for part in chunks_fallback]
+            chunks = [part for part, _page, _digest in chunk_rows]
             if not chunks:
                 return 0
             try:
@@ -586,8 +618,9 @@ class RAGService:
                 else:
                     prefix = hashlib.sha256((owner + "\0" + doc_name).encode("utf-8")).hexdigest()
                     ids = [f"account_{prefix}_chunk_{i}" for i in range(len(chunks))]
-                metadatas = [
-                    trusted_chunk_metadata(
+                metadatas = []
+                for i, (chunk, page, page_digest) in enumerate(chunk_rows):
+                    meta = trusted_chunk_metadata(
                         owner=owner,
                         doc_name=doc_name,
                         text=text,
@@ -595,8 +628,21 @@ class RAGService:
                         chunk_index=i,
                         untrusted_metadata=metadata,
                     )
-                    for i, chunk in enumerate(chunks)
-                ]
+                    if _source_receipt is not None:
+                        meta.update(
+                            {
+                                "provenance_mode": "managed",
+                                "source_record_id": _source_receipt.record_id,
+                                "source_file_sha256": _source_receipt.sha256,
+                                "source_revision": _source_receipt.revision,
+                                "stored_filename": _source_receipt.stored_filename,
+                                "source_file_verified": True,
+                                "source_page": page,
+                                "page_text_sha256": page_digest,
+                                "page_verified": page is not None,
+                            }
+                        )
+                    metadatas.append(meta)
                 # Preserve the previous index if embedding or metadata validation
                 # fails. Upsert replacements first, remove obsolete IDs afterward.
                 from core.resource_access import require_module
@@ -605,7 +651,15 @@ class RAGService:
                 require_sources("knowledge")
                 if rag_owner_id() != owner:
                     raise PermissionError("A conta mudou durante a indexação RAG.")
-                old_ids = set(self.collection.get(where={"nome_doc": doc_name})["ids"])
+                prior_chunks = self.collection.get(where={"nome_doc": doc_name})
+                if _source_receipt is None and any(
+                    meta.get("provenance_mode") == "managed"
+                    for meta in prior_chunks.get("metadatas", [])
+                ):
+                    raise PermissionError(
+                        "Uma fonte gerenciada não pode ser substituída por texto sem origem."
+                    )
+                old_ids = set(prior_chunks["ids"])
                 self.collection.add(
                     ids=ids,
                     embeddings=embeddings,
@@ -613,6 +667,14 @@ class RAGService:
                     metadatas=metadatas,
                 )
                 stale = sorted(old_ids - set(ids))
+                if ledger and _source_receipt:
+                    ledger.register_passages(
+                        _source_receipt,
+                        [
+                            (id_, chunk, page, digest)
+                            for id_, (chunk, page, digest) in zip(ids, chunk_rows, strict=True)
+                        ],
+                    )
                 if stale:
                     self.collection.delete(ids=stale)
                 _rag_index_cb.record_success()
@@ -638,7 +700,9 @@ class RAGService:
             if record is None:
                 continue
             text, metadata = record
-            if candidate.get("document") != text or not eligible_chunk(owner, text, metadata):
+            if candidate.get("document") != text or not self._trusted_rag_chunk(
+                owner, str(candidate.get("id")), text, metadata
+            ):
                 continue
             safe.append({**candidate, "document": text, "metadata": metadata})
         return safe
@@ -732,6 +796,10 @@ class RAGService:
         meta = candidate.get("metadata") or {}
         source = meta.get("nome_doc") or candidate.get("id") or "documento"
         chunk_index = meta.get("chunk_index")
+        if meta.get("provenance_mode") == "managed" and meta.get("page_verified") is True:
+            page = meta.get("source_page")
+            if isinstance(page, int) and page > 0:
+                return f"[Fonte: {source}, página {page}, trecho {chunk_index}]\n{candidate['document']}"
         if chunk_index is not None:
             return f"[Fonte: {source}, trecho {chunk_index}]\n{candidate['document']}"
         return f"[Fonte: {source}]\n{candidate['document']}"
@@ -743,8 +811,10 @@ class RAGService:
 
             all_data = self.collection.get()
             names = set()
-            for doc, meta in zip(all_data["documents"], all_data["metadatas"], strict=True):
-                if eligible_chunk(rag_owner_id(), doc, meta):
+            for item_id, doc, meta in zip(
+                all_data["ids"], all_data["documents"], all_data["metadatas"], strict=True
+            ):
+                if self._trusted_rag_chunk(rag_owner_id(), item_id, doc, meta):
                     names.add(meta.get("nome_doc", "desconhecido"))
 
             result = f"Documentos indexados ({len(names)}):\n"
@@ -761,9 +831,11 @@ class RAGService:
             documents = all_data.get("documents") or []
             metadatas = all_data.get("metadatas") or [{} for _ in documents]
             grouped: dict[str, dict[str, Any]] = {}
-            for document, metadata in zip(documents, metadatas, strict=False):
+            for item_id, document, metadata in zip(
+                all_data["ids"], documents, metadatas, strict=True
+            ):
                 metadata = metadata or {}
-                if not eligible_chunk(rag_owner_id(), document, metadata):
+                if not self._trusted_rag_chunk(rag_owner_id(), item_id, document, metadata):
                     continue
                 name = str(metadata.get("nome_doc", "desconhecido"))
                 summary = grouped.setdefault(
