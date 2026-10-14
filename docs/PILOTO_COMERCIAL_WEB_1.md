@@ -6,7 +6,11 @@ não fazem parte do aceite desta rodada.
 
 ESTADO: auditoria WEB automatizada aprovada (479 execuções de testes;
 sete grupos, zero falhas; alguns testes repetidos entre grupos).
-Ainda NÃO aprovado para demonstração comercial em navegador real.
+ATUALIZACAO 14/10/2026: testes reais no Chrome aprovaram login, chat Qwen3,
+resumo de PDF ficticio de uma pagina, estoque, cadastro de cliente, agenda
+e orcamento com persistencia. Ver docs/PILOTO_COMERCIAL_WEB_TESTE_REAL.md.
+Ha base para um ENSAIO de demonstracao local assistida com dados ficticios;
+a homologacao empresarial e um piloto com clientes ainda estao pendentes.
 O Celsius web precisa de servidor local rodando no PC que hospeda modelos
 e dados; uma URL local não significa que exista hospedagem pública.
 
@@ -49,20 +53,20 @@ Todas as etapas de aceite manual da tabela abaixo continuam pendentes.
 | 8–9 min | Mostrar clientes, agenda ou orçamento | Somente fluxos previamente validados |
 | 9–10 min | Testar microfone web SE funcionar | Transcrição real ou limitação explicitada |
 
-## Matriz de aceite manual (todos ainda pendentes)
+## Matriz de aceite atualizada (testes automatizados em Chrome real)
 
 | Fluxo | O que fazer | Estado |
 | --- | --- | --- |
-| Login e /app | Navegador real, conta fictícia, atualizar e logout | NÃO VERIFICADO |
-| Chat/Jarvis | Modelo real, 3 perguntas, cancelar resposta | NÃO VERIFICADO |
-| PDF longo | Carregar grande arquivo fictício e conferir fidelidade | NÃO VERIFICADO |
-| Estoque | Consulta e baixa confirmada, histórico persistente | NÃO VERIFICADO |
-| Gestão web | Cliente, agenda e orçamento, atualizar página | NÃO VERIFICADO |
-| Microfone web | Permissão, fala, transcrição e resposta | NÃO VERIFICADO |
-| Celular | Parear em HTTPS na LAN autorizada | NÃO VERIFICADO |
-| Reinício | Parar e iniciar servidor sem perder dados de teste | NÃO VERIFICADO |
-| Isolamento | Duas contas fictícias, informações não vazam | NÃO VERIFICADO |
-| Demo de 10 min | Rodar sem improviso ou intervenção técnica | NÃO VERIFICADO |
+| Login e /app | Conta fictícia, atualizar e logout | APROVADO no Chrome headless |
+| Chat/Jarvis | Modelo real, 3 perguntas, cancelar resposta | Resposta real APROVADA; cancelamento não verificado |
+| PDF longo | Carregar grande arquivo fictício e conferir fidelidade | NÃO VERIFICADO; apenas PDF curto aprovado |
+| Estoque | Cadastro, baixa, histórico persistente | APROVADO no Chrome headless |
+| Gestão web | Cliente, agenda e orçamento, atualizar página | APROVADO no Chrome headless, com módulos habilitados |
+| Microfone web | Permissão, fala, transcrição e resposta | NÃO VERIFICADO em dispositivo físico |
+| Celular | Parear em HTTPS na LAN autorizada | NÃO VERIFICADO em dispositivo físico |
+| Reinício | Parar e iniciar servidor sem perder dados de teste | NÃO VERIFICADO fim a fim |
+| Isolamento | Duas contas fictícias, informações não vazam | Testes automatizados aprovados; ensaio manual pendente |
+| Demo de 10 min | Rodar sem improviso ou intervenção técnica | ENSAIO HUMANO PENDENTE |
 
 O acesso no celular não é necessário para demo local inicial.
 Um piloto assistido local com dados sintéticos pode ser oferecido

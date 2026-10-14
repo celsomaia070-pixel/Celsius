@@ -26,6 +26,19 @@ Nenhum cadastro do operador ou cliente foi utilizado.
 - Relatorios: .tmp/piloto_comercial/jarvis_real_model_1792007981.json
   e .tmp/piloto_comercial/chrome_web_e2e_1792007844.json.
 
+## Reteste de gestao empresarial pelo Chrome
+
+- Cliente ficticio Alfa cadastrado pela interface WEB.
+- Compromisso ficticio criado na agenda pelo formulario.
+- Orcamento ficticio de R$ 250,00 cadastrado pela interface WEB.
+- Os tres registros persistiram apos recarregar a pagina; sem erro JavaScript.
+- O teste habilita explicitamente os modulos customers/quotes no perfil
+  isolado. Eles podem nao aparecer em uma instalacao com modulos desabilitados.
+- Resultado: 6/6 verificacoes, Chrome real; relatorio em
+  .tmp/piloto_comercial/gestao_chrome_1792008389.json.
+- Nao confundir cadastro e persistencia com homologacao de envio de proposta,
+  integracao financeira, notificacoes externas ou multiusuario em producao.
+
 ## Sucessos comprovados da primeira rodada
 
 - 479 execuções de testes automatizados em 7 grupos web-only aprovadas;
