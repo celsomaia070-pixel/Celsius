@@ -11,6 +11,7 @@ Faz:
 """
 
 import hashlib
+import os
 import re
 import threading
 from pathlib import Path
@@ -75,6 +76,9 @@ class RAGService:
         self._active_rag_owner: str | None = None
         self._lock = threading.RLock()
         self._legacy_rebuild_checked = False
+        self._experimental_cache: Any | None = None
+        self._experimental_cache_fallbacks = 0
+        self._experimental_cache_successes = 0
 
         # Estado do BM25
         self._bm25: BM25Okapi | None = None
@@ -104,6 +108,15 @@ class RAGService:
             "cross-encoder/ms-marco-MiniLM-L-6-v2",
         )
         self._rerank_top_k = getattr(rag_settings, "rerank_top_k", 10)
+        self._experimental_cache_flag = bool(
+            getattr(rag_settings, "experimental_exact_cache", False)
+        )
+        self._experimental_cache_budget_mb = int(
+            getattr(rag_settings, "experimental_cache_budget_mb", 256)
+        )
+        self._experimental_cache_max_accounts = int(
+            getattr(rag_settings, "experimental_cache_max_accounts", 2)
+        )
 
         # Normaliza os pesos
         total_w = self._bm25_weight + self._dense_weight
@@ -365,6 +378,64 @@ class RAGService:
             start = end - overlap
         return chunks
 
+    def _experimental_dense_results(
+        self, embeddings: list[list[float]], n_results: int
+    ) -> dict[str, list[list[Any]]] | None:
+        """Optional research cache; always revalidate IDs through the RAG gate.
+
+        Permission/provenance failures are NEVER treated as performance fallback.
+        The legacy exact path remains the default and the emergency fallback.
+        """
+        from core.rag_revocation_authority import ENV_ROOT
+
+        if not self._experimental_cache_flag or rag_owner_id() == "local":
+            return None
+        if not os.environ.get(ENV_ROOT):
+            logger.warning("rag_experimental_cache_requires_external_revocation_authority")
+            return None
+        try:
+            from core.rag_experimental_cache import MultiTenantCache
+
+            if self._experimental_cache is None:
+                self._experimental_cache = MultiTenantCache(
+                    self.settings.data_dir,
+                    budget_bytes=self._experimental_cache_budget_mb * 1024 * 1024,
+                    max_accounts=self._experimental_cache_max_accounts,
+                )
+            cached = self._experimental_cache.query(
+                np.asarray(embeddings[0], dtype=np.float32),
+                top_k=min(n_results, 30),
+            )
+            current = self.collection.get_by_ids(cached["ids"])
+            safe = []
+            for item_id, saved_text, distance in zip(
+                cached["ids"], cached["documents"], cached["distances"], strict=True
+            ):
+                actual = current.get(item_id)
+                if actual is None or actual[0] != saved_text:
+                    continue
+                doc, metadata = actual
+                if self._trusted_rag_chunk(rag_owner_id(), item_id, doc, metadata):
+                    safe.append((item_id, doc, distance, metadata))
+            self._experimental_cache_successes += 1
+            return {
+                "ids": [[x[0] for x in safe]],
+                "documents": [[x[1] for x in safe]],
+                "distances": [[x[2] for x in safe]],
+                "metadatas": [[x[3] for x in safe]],
+            }
+        except (PermissionError, OperationTimeoutError):
+            raise
+        except Exception as exc:
+            # Cache can fail due to memory pressure, outdated snapshots or
+            # missing optional infrastructure. This is NOT authorization.
+            self._experimental_cache_fallbacks += 1
+            logger.warning("rag_experimental_cache_failed_using_exact_path error=%s", exc)
+            if self._experimental_cache is not None:
+                self._experimental_cache.close()
+                self._experimental_cache = None
+            return None
+
     def _dense_search(
         self,
         query: str,
@@ -379,10 +450,13 @@ class RAGService:
             model = self._get_model()
             query_embedding = model.encode([query], show_progress_bar=False).tolist()
         check_control()
-        results = self.collection.query(
-            query_embeddings=query_embedding,
-            n_results=min(n_results, self.collection.count()),
-        )
+        fetch_size = min(n_results, self.collection.count())
+        results = self._experimental_dense_results(query_embedding, fetch_size)
+        if results is None:
+            results = self.collection.query(
+                query_embeddings=query_embedding,
+                n_results=fetch_size,
+            )
         doc_ids = results["ids"][0] if results["ids"] else []
         documents = results["documents"][0] if results["documents"] else []
         distances = results["distances"][0] if results["distances"] else []
@@ -880,6 +954,9 @@ class RAGService:
 
     def close(self) -> None:
         with self._lock:
+            if self._experimental_cache is not None:
+                self._experimental_cache.close()
+                self._experimental_cache = None
             if self._client:
                 self._client = None
                 self._collection = None

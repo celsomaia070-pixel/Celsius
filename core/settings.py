@@ -483,6 +483,10 @@ class RagSettings(BaseSettings):
     enable_reranking: bool = True
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     rerank_top_k: int = 10
+    # ML.3.19: opt-in experimental warm-cache; never enabled by default.
+    experimental_exact_cache: bool = False
+    experimental_cache_budget_mb: int = Field(default=256, ge=8, le=512)
+    experimental_cache_max_accounts: int = Field(default=2, ge=1, le=8)
 
 
 class DecisionLayerSettings(BaseSettings):

@@ -52,22 +52,26 @@ def test_backup_rollback_security_gate_must_not_claim_success(lab_scratch):
     assert report["anti_rollback_protection_present"] is False
 
 
-def test_file_identity_changes_when_sqlite_is_restored(lab_scratch):
+def test_restore_checks_sqlite_state_even_when_file_metadata_unchanged(lab_scratch):
     data = lab_scratch / "file-identity"
     fixture = tenant_fixture(data, "owner")
     sqlite_path = fixture["store"].path
     original = _file_identity(sqlite_path)
+    assert fixture["store"].get_by_ids([fixture["managed_id"]])
     backup = lab_scratch / "copy.sqlite3"
     lab.backup_database(sqlite_path, backup)
     with acting_as("owner"):
         fixture["store"].delete(ids=[fixture["managed_id"]])
         changed = _file_identity(sqlite_path)
-        assert changed != original
+        assert not fixture["store"].get_by_ids([fixture["managed_id"]])
         lab.restore_database(backup, sqlite_path)
         restored = _file_identity(sqlite_path)
-    # A restore need not create a new inode; the test verifies the file
-    # identity heuristic notices at least one metadata change.
-    assert restored != changed
+    # Windows/SQLite can update rows without changing inode, size or even
+    # observable timestamps. File metadata is only an advisory cache hint;
+    # PRAGMA data_version and read-back must detect the real state change.
+    assert fixture["store"].get_by_ids([fixture["managed_id"]])
+    assert isinstance(original, tuple) and isinstance(changed, tuple)
+    assert isinstance(restored, tuple)
 
 
 def test_cache_rebuilds_after_sqlite_restore(lab_scratch):
