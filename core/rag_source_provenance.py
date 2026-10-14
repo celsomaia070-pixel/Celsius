@@ -191,6 +191,16 @@ class SourceLedger:
             raise PermissionError("Fonte gerenciada não está íntegra/ativa.")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # A newer enrollment or a revocation can commit between the
+            # initial source check and this write transaction. Recheck under
+            # the SQLite write lock before replacing any passage receipts.
+            current = db.execute(
+                "SELECT stored_filename, file_sha256, revision, revoked "
+                "FROM managed_sources WHERE owner_id=? AND record_id=?",
+                (receipt.owner_id, receipt.record_id),
+            ).fetchone()
+            if current != (receipt.stored_filename, receipt.sha256, receipt.revision, 0):
+                raise PermissionError("Revisão de fonte mudou durante registro dos trechos.")
             db.execute(
                 "DELETE FROM managed_passages WHERE owner_id=? AND record_id=?",
                 (receipt.owner_id, receipt.record_id),
