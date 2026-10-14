@@ -290,23 +290,13 @@ def audit_real_rag(scratch: Path) -> dict:
             mock_client.return_value.enabled = False
             with bind_principal(a), bind_module_access(grant(a.id, True)):
                 service = RAGService(settings=settings)
-                # Use real vector store API but avoid download/inference and production data.
-                service.collection.add(
-                    ids=["synthetic-only-a"],
-                    embeddings=[[1.0, 0.0, 0.0, 0.0]],
-                    documents=[sample_doc],
-                    metadatas=[
-                        {
-                            "nome_doc": name,
-                            "owner_id": a.id,
-                            "page": 1,
-                            "source_sha256": "fictitious-not-verified-by-RAG",
-                            "revoked": True,
-                            "chunk_index": 0,
-                        }
-                    ],
+                # Ingest through the public RAG method so the trusted principal
+                # owns this source; never forge owner credentials in raw metadata.
+                service.index_document(
+                    sample_doc,
+                    name,
+                    metadata={"page": 1, "revoked": True},
                 )
-                service._bm25_dirty = True
             try:
                 with bind_principal(b), bind_module_access(grant(b.id, True)):
                     returned = service.search_context(marker, top_k=3)

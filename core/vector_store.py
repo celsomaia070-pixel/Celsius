@@ -104,6 +104,28 @@ class LocalVectorCollection:
             result["metadatas"].append(metadata)
         return result
 
+    def get_by_ids(self, ids: list[str]) -> dict[str, tuple[str, dict[str, Any]]]:
+        """Read the *current* SQLite passages before exposing RAG context.
+
+        Avoid stale BM25 caches and deleted chunks without scanning the whole
+        document set. IDs are parameters, never interpolated from model text.
+        """
+        if not ids:
+            return {}
+        ordered = list(dict.fromkeys(ids))
+        results: dict[str, tuple[str, dict[str, Any]]] = {}
+        with self._lock, self._connect() as connection:
+            for start in range(0, len(ordered), 800):
+                batch = ordered[start : start + 800]
+                placeholders = ",".join("?" for _ in batch)
+                rows = connection.execute(
+                    f"SELECT id, document, metadata FROM vectors WHERE id IN ({placeholders})",
+                    batch,
+                ).fetchall()
+                for item_id, document, meta in rows:
+                    results[item_id] = (document, json.loads(meta))
+        return results
+
     def delete(self, *, ids: list[str]) -> None:
         if not ids:
             return

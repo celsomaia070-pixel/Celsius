@@ -10,6 +10,7 @@ Faz:
 - Seguro para threads com RLock
 """
 
+import hashlib
 import re
 import threading
 from pathlib import Path
@@ -22,8 +23,14 @@ from sentence_transformers import CrossEncoder
 from core.circuit_breaker import get_circuit_breaker
 from core.decisions import DecisionClient, evaluate_rag_chunk, get_decision_client
 from core.embeddings import create_sentence_transformer
-from core.module_tool_access import protect_service, protect_source
+from core.module_tool_access import protect_service, protect_source, require_sources
 from core.operation_control import OperationTimeoutError, cancellable_lock, check_control
+from core.rag_isolation import (
+    eligible_chunk,
+    rag_db_path,
+    rag_owner_id,
+    trusted_chunk_metadata,
+)
 from core.settings import get_settings
 from core.turn_metrics import phase
 from core.vector_store import LocalVectorCollection
@@ -64,6 +71,7 @@ class RAGService:
         self._cross_encoder: CrossEncoder | None = None
         self._client: LocalVectorCollection | None = None
         self._collection: LocalVectorCollection | None = None
+        self._active_rag_owner: str | None = None
         self._lock = threading.RLock()
         self._legacy_rebuild_checked = False
 
@@ -128,11 +136,20 @@ class RAGService:
         return self._cross_encoder
 
     def _init_collection(self) -> None:
+        """Bind the shared service to the current trusted principal's private DB."""
         with self._lock:
-            if self._client is None:
+            owner = rag_owner_id()
+            if self._client is None or self._active_rag_owner != owner:
                 data_dir = getattr(self.settings, "data_dir", self.settings.base_dir)
-                self._client = LocalVectorCollection(data_dir / "rag_vectors.sqlite3")
+                self._client = LocalVectorCollection(rag_db_path(data_dir, owner))
                 self._collection = self._client
+                self._active_rag_owner = owner
+                # A BM25 index is never reusable between accounts.
+                self._bm25 = None
+                self._bm25_corpus_tokens = []
+                self._bm25_doc_ids = []
+                self._bm25_documents_by_id = {}
+                self._bm25_metadata_by_id = {}
                 self._bm25_dirty = True
 
     def warmup(self) -> None:
@@ -162,6 +179,7 @@ class RAGService:
 
     def _ensure_bm25_ready(self) -> None:
         """Reconstrói o índice BM25 só quando está marcado como sujo."""
+        self._init_collection()  # Switch owner even if a previous cache is warm.
         if not self._bm25_dirty and self._bm25 is not None:
             return
         try:
@@ -175,9 +193,21 @@ class RAGService:
                 self._bm25_dirty = False
                 return
 
-            self._bm25_doc_ids = all_data["ids"]
-            documents = all_data["documents"]
-            metadatas = all_data.get("metadatas") or [{} for _ in documents]
+            owner = rag_owner_id()
+            raw = zip(
+                all_data["ids"],
+                all_data["documents"],
+                all_data.get("metadatas") or [{} for _ in all_data["ids"]],
+                strict=True,
+            )
+            authorized = [
+                (item_id, document, meta)
+                for item_id, document, meta in raw
+                if eligible_chunk(owner, document, meta)
+            ]
+            self._bm25_doc_ids = [entry[0] for entry in authorized]
+            documents = [entry[1] for entry in authorized]
+            metadatas = [entry[2] for entry in authorized]
             self._bm25_corpus_tokens = [_tokenize_for_bm25(doc) for doc in documents]
             self._bm25_documents_by_id = dict(zip(self._bm25_doc_ids, documents, strict=False))
             self._bm25_metadata_by_id = dict(zip(self._bm25_doc_ids, metadatas, strict=False))
@@ -189,7 +219,9 @@ class RAGService:
             self._bm25 = None
 
     def _rebuild_managed_documents_once(self) -> None:
-        """Reconstrói o índice derivado dos arquivos após a migração do Chroma."""
+        """Legacy global files have no reliable owner: NEVER assign them to accounts."""
+        if rag_owner_id() != "local":
+            return
         if self._legacy_rebuild_checked or self.collection.count() > 0:
             return
         self._legacy_rebuild_checked = True
@@ -338,7 +370,19 @@ class RAGService:
         documents = results["documents"][0] if results["documents"] else []
         distances = results["distances"][0] if results["distances"] else []
         metadatas = results["metadatas"][0] if results.get("metadatas") else []
-        return doc_ids, documents, distances, metadatas
+        visible = [
+            (item_id, doc, dist, meta)
+            for item_id, doc, dist, meta in zip(
+                doc_ids, documents, distances, metadatas, strict=True
+            )
+            if eligible_chunk(rag_owner_id(), doc, meta)
+        ]
+        return (
+            [row[0] for row in visible],
+            [row[1] for row in visible],
+            [row[2] for row in visible],
+            [row[3] for row in visible],
+        )
 
     def _bm25_search(self, query: str, n_results: int) -> tuple[list[str], list[float]]:
         """Run BM25 keyword search.
@@ -527,50 +571,77 @@ class RAGService:
             return 0
 
         with self._lock:
-            # Remove existing chunks for this document
-            try:
-                existing = self.collection.get(where={"nome_doc": doc_name})
-                if existing["ids"]:
-                    self.collection.delete(ids=existing["ids"])
-            except Exception as e:
-                logger.warning("failed_to_remove_existing_chunks doc_name=%s error=%s", doc_name, e)
-
-            # Use semantic chunking
-            chunks = self._chunk_text_semantic(text)
-            if not chunks:
-                # Fallback to character-based
-                chunks = self._chunk_text(text)
+            owner = rag_owner_id()
+            # Never remove existing data before chunking/embedding succeeds.
+            chunks = self._chunk_text_semantic(text) or self._chunk_text(text)
             if not chunks:
                 return 0
-
             try:
                 model = self._get_model()
                 embeddings = model.encode(chunks, show_progress_bar=False).tolist()
-                ids = [f"{doc_name}_chunk_{i}" for i in range(len(chunks))]
+                # Account DB separation is primary; stable scoped IDs also avoid
+                # accidental collision inside a shared index during migration.
+                if owner == "local":
+                    ids = [f"{doc_name}_chunk_{i}" for i in range(len(chunks))]
+                else:
+                    prefix = hashlib.sha256((owner + "\0" + doc_name).encode("utf-8")).hexdigest()
+                    ids = [f"account_{prefix}_chunk_{i}" for i in range(len(chunks))]
                 metadatas = [
-                    {
-                        "nome_doc": doc_name,
-                        "chunk_index": i,
-                        "char_count": len(chunk),
-                        **(metadata or {}),
-                    }
+                    trusted_chunk_metadata(
+                        owner=owner,
+                        doc_name=doc_name,
+                        text=text,
+                        chunk=chunk,
+                        chunk_index=i,
+                        untrusted_metadata=metadata,
+                    )
                     for i, chunk in enumerate(chunks)
                 ]
+                # Preserve the previous index if embedding or metadata validation
+                # fails. Upsert replacements first, remove obsolete IDs afterward.
+                from core.resource_access import require_module
 
+                require_module("knowledge", "write")
+                require_sources("knowledge")
+                if rag_owner_id() != owner:
+                    raise PermissionError("A conta mudou durante a indexação RAG.")
+                old_ids = set(self.collection.get(where={"nome_doc": doc_name})["ids"])
                 self.collection.add(
                     ids=ids,
                     embeddings=embeddings,
                     documents=chunks,
                     metadatas=metadatas,
                 )
+                stale = sorted(old_ids - set(ids))
+                if stale:
+                    self.collection.delete(ids=stale)
                 _rag_index_cb.record_success()
                 self._bm25_dirty = True
-
                 logger.info("document_indexed doc_name=%s chunks=%s", doc_name, len(chunks))
                 return len(chunks)
             except Exception:
                 _rag_index_cb.record_failure()
                 raise
+
+    def _fresh_authorized_candidates(
+        self, candidates: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Discard stale, revoked, tampered or out-of-scope chunks before use."""
+        owner = rag_owner_id()
+        if owner != self._active_rag_owner:
+            # A principal switch must never reuse the other account's candidates.
+            return []
+        current = self.collection.get_by_ids([str(c.get("id")) for c in candidates])
+        safe = []
+        for candidate in candidates:
+            record = current.get(str(candidate.get("id")))
+            if record is None:
+                continue
+            text, metadata = record
+            if candidate.get("document") != text or not eligible_chunk(owner, text, metadata):
+                continue
+            safe.append({**candidate, "document": text, "metadata": metadata})
+        return safe
 
     def search_context(self, query: str, top_k: int | None = None) -> list[str]:
         """Search with hybrid approach: dense + BM25, then cross-encoder re-ranking."""
@@ -580,6 +651,8 @@ class RAGService:
             return []
 
         with cancellable_lock(self._lock):
+            owner = rag_owner_id()
+            self._init_collection()
             top_k = top_k or self.TOP_K
 
             self._rebuild_managed_documents_once()
@@ -599,7 +672,8 @@ class RAGService:
                         if c["dense_dist"] is None or c["dense_dist"] < self.DISTANCE_THRESHOLD
                     ]
 
-                    # Re-rank with cross-encoder
+                    candidates = self._fresh_authorized_candidates(candidates)
+                    # Never send deleted / unauthorized passages to a reranker.
                     if self._enable_reranking and candidates:
                         candidates = self._rerank(query, candidates, top_k)
                     else:
@@ -624,12 +698,22 @@ class RAGService:
                         )
                         if dist < self.DISTANCE_THRESHOLD
                     ][:top_k]
+                    candidates = self._fresh_authorized_candidates(candidates)
 
                 check_control()
                 decision_client = get_decision_client()
                 if decision_client.enabled and candidates:
                     candidates = self._rag_relevance_gate(query, candidates, decision_client)
 
+                # Revalidate role, module access, principal and current SQLite
+                # rows *after* any slow inference and immediately before release.
+                from core.resource_access import require_module
+
+                require_sources("knowledge")
+                require_module("knowledge", "read")
+                if rag_owner_id() != owner:
+                    return []
+                candidates = self._fresh_authorized_candidates(candidates)
                 resultados = [
                     self._format_context_candidate(c) for c in candidates if c.get("document")
                 ]
@@ -659,8 +743,9 @@ class RAGService:
 
             all_data = self.collection.get()
             names = set()
-            for meta in all_data["metadatas"]:
-                names.add(meta.get("nome_doc", "desconhecido"))
+            for doc, meta in zip(all_data["documents"], all_data["metadatas"], strict=True):
+                if eligible_chunk(rag_owner_id(), doc, meta):
+                    names.add(meta.get("nome_doc", "desconhecido"))
 
             result = f"Documentos indexados ({len(names)}):\n"
             for name in sorted(names):
@@ -678,6 +763,8 @@ class RAGService:
             grouped: dict[str, dict[str, Any]] = {}
             for document, metadata in zip(documents, metadatas, strict=False):
                 metadata = metadata or {}
+                if not eligible_chunk(rag_owner_id(), document, metadata):
+                    continue
                 name = str(metadata.get("nome_doc", "desconhecido"))
                 summary = grouped.setdefault(
                     name,
@@ -698,6 +785,10 @@ class RAGService:
     def remove_document(self, doc_name: str) -> str:
         with self._lock:
             try:
+                from core.resource_access import require_module
+
+                require_module("knowledge", "write")
+                require_sources("knowledge")
                 existing = self.collection.get(where={"nome_doc": doc_name})
                 if existing["ids"]:
                     self.collection.delete(ids=existing["ids"])
@@ -715,6 +806,7 @@ class RAGService:
                 self._bm25 = None
                 self._bm25_corpus_tokens = []
                 self._bm25_doc_ids = []
+                self._active_rag_owner = None
                 self._cross_encoder = None
 
 
