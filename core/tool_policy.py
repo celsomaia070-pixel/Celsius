@@ -101,6 +101,9 @@ _POLICIES: dict[str, ToolPolicy] = {
     "listar_arquivos": ToolPolicy(Risk.READ, "Listagem de diretorios, apenas leitura."),
     "listar_clientes": ToolPolicy(Risk.READ, "Consulta de clientes cadastrados."),
     "listar_documentos_rag": ToolPolicy(Risk.READ, "Consulta de documentos indexados."),
+    "listar_alunos_documentos": ToolPolicy(
+        Risk.READ, "Consulta dos nomes de alunos nos arquivos autorizados.", semantic_guard=False
+    ),
     "listar_estoque": ToolPolicy(Risk.READ, "Consulta de estoque, apenas leitura."),
     "listar_fornecedores": ToolPolicy(Risk.READ, "Consulta de fornecedores cadastrados."),
     "listar_orcamentos": ToolPolicy(Risk.READ, "Consulta de orcamentos cadastrados."),
@@ -119,6 +122,11 @@ _POLICIES: dict[str, ToolPolicy] = {
     ),
     "gerar_documento_local": ToolPolicy(
         Risk.DERIVED, "Gera um documento novo sem sobrescrever o arquivo de origem."
+    ),
+    "gerar_relatorio_alunos_documentos": ToolPolicy(
+        Risk.DERIVED,
+        "Gera uma compilação nova dos documentos autorizados, sem alterar os originais.",
+        semantic_guard=False,
     ),
     # ── Escrita / cadastro ─────────────────────────────────────
     "adicionar_item_estoque": ToolPolicy(Risk.WRITE, "Cadastra um novo item de estoque."),

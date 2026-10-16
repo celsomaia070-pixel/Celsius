@@ -32,19 +32,23 @@ test("full viewport without a desktop window frame", () => {
   assert.match(css, /body\.celsius-design \.app-shell:not\(\[hidden\]\)/);
 });
 
-test("all four color themes remain selectable in the running app", () => {
+test("appearance panel replaces four shortcuts while preserving their saved preferences", () => {
+  const appearance = require("../../core/web_api/static/appearance.js");
   for (const theme of ["light", "dark", "orange", "green"]) {
-    assert.match(html, new RegExp('data-theme-option="' + theme + '"'));
     assert.match(css, new RegExp('body\\[data-theme="' + theme + '"\\]'));
+    assert.ok(appearance.PALETTES.some((p) => p.id === appearance.legacy(theme).palette));
   }
-  assert.match(app, /"light", "dark", "orange", "green"/);
+  assert.ok(appearance.PALETTES.length >= 16);
+  assert.match(html, /data-open-appearance/);
+  assert.match(app, /CelsiusAppearance/);
 });
 
 test("the original Work control is directly inside the composer, not in the header", () => {
   const composer = html.split('<div class="composer" id="composer">')[1]?.split("</div>")[0];
   assert.ok(composer);
   assert.match(composer, /id="work-mode-toggle"/);
-  assert.match(composer, /id="home-search-chip"/);
+  assert.doesNotMatch(composer, /id="home-search-chip"/);
+  assert.match(html.split('id="celsius-composer-options"')[1]?.split('<div class="composer"')[0], /id="home-search-chip"/);
   assert.match(composer, /id="attach-button"/);
   assert.doesNotMatch(html, /id="home-work-button"/);
   assert.match(app, /workModeToggle\.addEventListener\("click", toggleWorkMode\)/);

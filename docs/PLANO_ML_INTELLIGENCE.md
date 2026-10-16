@@ -1,11 +1,15 @@
 # Celsius ML Intelligence — plano complementar e retomável
 
-Data: 13/10/2026. Revisão 1, incorporada ao [plano empresarial E0–E9](PLANO_EVOLUCAO_EMPRESARIAL.md).
-**Estado: ML.0 em validação; medições locais e primeiro recorte de cache ML.1 validados;
-ML.0.4/CI e medições ponta a ponta permanecem pendentes.**
+Criado em 13/10/2026; retomada atualizada em 14/10/2026, revisão 2.
+Incorporado ao [plano empresarial E0–E9](PLANO_EVOLUCAO_EMPRESARIAL.md).
+**Estado: ML.3 em avaliação, com cache RAG experimental ML.3.19 e controles
+de cancelamento/memória ML.3.20. CI e aceites ponta a ponta permanecem pendentes.**
 Diagnóstico local e correções incrementais registrados em
-[ML0_DIAGNOSTICO_DECISAO.md](ML0_DIAGNOSTICO_DECISAO.md). Não houve treino,
-instalação de bibliotecas, troca de modelo ou alteração da configuração normal.
+[ML0_DIAGNOSTICO_DECISAO.md](ML0_DIAGNOSTICO_DECISAO.md). Ensaios posteriores de
+ML.2 usaram treinamento sintético offline; classificação não foi ativada no chat.
+Esta retomada não treina modelos nem altera configurações da instalação normal.
+Controles atuais: [ML.3.19](ML319_ROLLOUT_PREFLIGHT_EXACT_CACHE.md) e
+[ML.3.20](ML320_CANCELAMENTO_CACHE_RAG.md).
 O registro geral permanece em [enterprise-progress.md](enterprise-progress.md).
 
 ## 1. Objetivo e decisão técnica
@@ -102,7 +106,7 @@ e [backends de compilação llama.cpp](https://github.com/ggml-org/llama.cpp/blo
 | ML.0 | Diagnóstico, baseline e plano de estabilização do CI | Estado atual E0–E9 | Em validação: baseline real e correções locais; medições completas/CI pendentes |
 | ML.1 | Contratos de execução local e orçamento de recursos | ML.0 | **Parcial:** cache de catálogo ML.1.2 já validado e [inventário conservador ML.1.1](ML11_INVENTARIO_MODELOS.md) implementado; licenças, revisões, carga/fallback e orçamento completo ainda pendentes |
 | ML.2 | Comparação de classificadores leves de intenção | ML.0/ML.1 | **ML.2.1–2.3 em avaliação offline:** [baseline de 100 frases](ML22_BENCHMARK_INTENCOES.md) e [60 casos adversariais + Qwen3-Embedding real](ML23_STRESS_ENCODER.md). Melhor stress 86,7%, porém 4 erros críticos; **classificador não ativado**, calibragem, corpus independente maior e autorização continuam como gates |
-| ML.3 | Recuperação e seleção semântica avaliadas | ML.0/ML.1; resultados de ML.2 | Pendente |
+| ML.3 | Recuperação e seleção semântica avaliadas | ML.0/ML.1; resultados de ML.2 | **Em avaliação:** recortes ML.3.1–3.19, cache integrado opt-in e [cancelamento/orçamento ML.3.20](ML320_CANCELAMENTO_CACHE_RAG.md); carga integrada grande e homologação empresarial pendentes |
 | ML.4 | Decisão híbrida e orquestração com confiança | ML.2/ML.3; controles E1/E2 | Pendente |
 | ML.5 | Exemplos revisados e treinamento supervisionado | ML.0/ML.4; contrato de dados ML.9 | Pendente |
 | ML.6 | Personalização e memória com escopo | ML.4/ML.5; E1/E5 | Pendente |
@@ -385,7 +389,11 @@ falha de provedor, reconexão e ausência de progresso. Ensaios com mocks e mode
 
 ## 7. Primeiro pacote e retomada
 
-**Próximo executável: ML.0.4/CI e continuidade dos contratos ML.1.**
+**Próximo executável: carga comparada do cache integrado após ML.3.20.**
+Recortes ML.2/ML.3 avançaram em outros commits; não repetir inventário/classificadores.
+Continuar por corpus sintético maior, vários usuários, cancelamento, revogação,
+orçamento e resultados idênticos à busca original. Cache permanece OFF na instalação
+normal; gates administrativos de ML.3.19 e CI continuam pendentes.
 Inventário, reprodução, fases de catalogação/query, RSS/CPU do processo e ensaio GGUF
 curto CPU/Vulkan executados. Cache estático público demonstrou redução do custo inicial
 em novo processo, com decisões preservadas. Validar CI nas versões suportadas; fechar
@@ -402,8 +410,8 @@ Ao interromper, guardar também comandos de reprodução e quais processos próp
 Comando de retomada para o usuário:
 
 > Continue o Celsius ML Intelligence a partir da primeira etapa pendente, preservando E0–E9
-> e alterações não commitadas. Leia ML0_DIAGNOSTICO_DECISAO.md, valide o CI ML.0.4
-> e continue os contratos de disponibilidade ML.1, sem ativar modelos novos.
+> e alterações não commitadas. Leia ML320_CANCELAMENTO_CACHE_RAG.md e continue
+> a carga comparada do cache integrado, com dados sintéticos, sem ativação em produção.
 
 A revisão inicial era documental. A execução de 13/10/2026 acrescentou baseline real,
 contrato de medição, isolamento do Golden Set, correção CRLF, preparação do CI,

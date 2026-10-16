@@ -287,7 +287,7 @@ def gerar_resposta(
         if fn_chunk:
             fn_chunk(response)
         return response
-    if plan.path == "read" and not prompt_dict.get("disable_tools"):
+    if plan.path in {"read", "student_report"} and not prompt_dict.get("disable_tools"):
         mode = resolve_turn_mode(plan, requested=prompt_dict.get("agent_mode"))
         if direct_tool_allowed(plan.tool, mode, prompt_dict.get("work_agents")):
             from ai.tools import executar_ferramenta
@@ -310,6 +310,16 @@ def gerar_resposta(
                 )
             check_control(should_cancel, prompt_dict.get("deadline"))
             response = str(result)
+            if plan.path == "student_report":
+                import json
+
+                try:
+                    artifact, _ = json.JSONDecoder().raw_decode(response.lstrip())
+                    if artifact.get("written") is True:
+                        response = artifact["summary"]
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    # Falhas da ferramenta são mantidas; nunca prometer um anexo inexistente.
+                    pass
             if plan.arguments.get("limite") and plan.source not in {"customers", "suppliers"}:
                 response += f"\n\nEsta consulta mostra até {plan.arguments['limite']} registros."
             if fn_chunk:

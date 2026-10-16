@@ -11,6 +11,7 @@ from core.direct_actions import (
     module_list_action,
     simple_memory_lookup,
     simple_news_query,
+    student_report_arguments,
     youtube_open_arguments,
 )
 from core.message_intent import MessageIntent, classify_intent
@@ -39,7 +40,12 @@ class TurnPlan:
 
     def independent_read(self, mode: str, agents: list[str] | None = None) -> bool:
         """Só listagens locais exatas podem passar ao lado da fila do modelo."""
-        return self.path == "read" and self.skips_model(mode, agents)
+        # Extrair arquivos pode demorar; não ocupa a fila de consultas rápidas da agenda/cadastros.
+        return (
+            self.path == "read"
+            and self.tool != "listar_alunos_documentos"
+            and self.skips_model(mode, agents)
+        )
 
     @property
     def general_answer(self) -> bool:
@@ -77,6 +83,17 @@ def plan_turn(
         return TurnPlan(intent, sources, "control")
     if has_attachment or (access is not None and access.denial):
         return TurnPlan(intent, sources)
+    student_report = student_report_arguments(text)
+    if student_report is not None and (sources or allow_unscoped_reads):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent,
+            sources,
+            "student_report",
+            "gerar_relatorio_alunos_documentos",
+            tuple(student_report.items()),
+            "knowledge",
+        )
     # Uma leitura sem acesso estrito não entra no executor; o ingress responde
     # imediatamente com a instrução de liberar o módulo.
     listing = module_list_action(text, sources) if (sources or allow_unscoped_reads) else None
@@ -115,7 +132,7 @@ def resolve_turn_mode(
         return get_mode(requested).id
     if plan.intent.kind in {"conversation", "general"} and not plan.intent.explicit_task:
         return "assistente" if work_mode else get_mode(requested).id
-    if plan.path == "read":
+    if plan.path in {"read", "student_report"}:
         from core.settings import get_settings
 
         # Uma fonte exata tem precedência sobre pistas como «hoje», que sugerem web.
@@ -139,6 +156,17 @@ def resolve_turn_mode(
             not requested or get_mode(requested).id == default_mode
         ):
             return "estoque"
+    if plan.authorized_sources == {"knowledge"} and plan.intent.needs_rag:
+        from core.settings import get_settings
+        from core.web_research import is_web_lookup
+
+        default_mode = get_mode(get_settings().agent.default_mode).id
+        if (
+            not parse_mode_command(plan.intent.text)
+            and (not requested or get_mode(requested).id == default_mode)
+            and not is_web_lookup(plan.intent.text)
+        ):
+            return "documentos"
     mode = resolve_mode(plan.intent.text, requested=requested, semantic=False)
     if work_mode and plan.intent.kind == "task" and mode == "assistente":
         return "executor"

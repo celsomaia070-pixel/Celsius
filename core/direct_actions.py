@@ -175,8 +175,38 @@ def stock_quantity_read_arguments(text: str) -> dict | None:
     return {"query": name, "apenas_quantidade": True}
 
 
+def student_report_arguments(text: str) -> dict | None:
+    """Compila somente pedidos completos de relatório coletivo, sem ignorar filtros."""
+    match = re.fullmatch(
+        r"(?:faca|fazer|gere|gerar|crie|criar|elabore|produza|monte) "
+        r"(?:um |o )?relatorio(?: (?:em )?(pdf|docx|word))? "
+        r"(?:com (?:as )?(?:informacoes|dados)(?: (?:de|sobre))?|"
+        r"(?:de|sobre|dos|das)) "
+        r"(?:(?:cada|todos os|todas as|os|as) )?(?:alunos?|alunas?|estudantes?)"
+        r"(?: (?:registrados|cadastrados|identificados|listados))?"
+        r"(?: (?:nos|dos) (?:documentos|arquivos))?"
+        r"(?: (?:em )?(pdf|docx|word))?",
+        _read_words(text),
+    )
+    if not match or (match[1] and match[2] and match[1] != match[2]):
+        return None
+    # O pedido coletivo não pode virar um relatório de um aluno arbitrário.
+    if not re.search(r"\b(?:cada|todos|todas|alunos|alunas|estudantes)\b", _read_words(text)):
+        return None
+    return {"formato": "pdf" if (match[1] or match[2]) == "pdf" else "docx"}
+
+
 def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
+    if re.fullmatch(
+        r"(?:liste|listar|mostre|mostrar|exiba|traga|consulte|quais(?: sao)?) "
+        r"(?:(?:todos|todas) )?(?:(?:os|as|meus|minhas) )*"
+        r"(?:alunos|alunas|estudantes)"
+        r"(?: (?:registrad[oa]s|cadastrad[oa]s|matriculad[oa]s|identificad[oa]s))?"
+        r"(?: (?:nos|dos|na|da) (?:meus |minhas )?(?:documentos|arquivos|biblioteca))?",
+        _read_words(text),
+    ):
+        return "listar_alunos_documentos", {}, "knowledge"
     item_query = stock_quantity_read_arguments(text)
     if item_query is not None:
         return "buscar_item_estoque", item_query, "inventory"

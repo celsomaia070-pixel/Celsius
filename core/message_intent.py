@@ -219,6 +219,9 @@ def classify_intent(
     )
     operational = (
         has_attachment
+        # O prefixo acesse é removido na borda. O escopo validado conserva
+        # a intenção local mesmo quando o restante não repete o nome do módulo.
+        or bool(sources)
         or (domain and not conceptual)
         or (own and read)
         or web
@@ -230,7 +233,14 @@ def classify_intent(
         or words in {"quem sou eu", "o que voce sabe sobre mim"}
     )
     kind = "task" if explicit or write or code_request else "tools" if operational else "general"
-    if conceptual and not own and not explicit and not has_attachment and not project_fact:
+    if (
+        conceptual
+        and not own
+        and not explicit
+        and not has_attachment
+        and not project_fact
+        and not sources
+    ):
         kind = "general"
     needs_rag = (
         kind in {"tools", "task"}
@@ -238,6 +248,7 @@ def classify_intent(
             re.search(
                 r"\b(?:documentos?|base|indexad\w*|pei|paee|pdi|aluno|segundo o arquivo)\b", words
             )
+            or sources == {"knowledge"}
             or ("knowledge" in sources and (read or write or domain or project_fact))
         )
         and not has_attachment

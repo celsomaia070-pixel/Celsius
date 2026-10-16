@@ -214,10 +214,14 @@ class TestWebApi:
         assert 'id="jarvis-toggle"' in page.text
         assert 'id="mobile-pair-button"' in page.text
         assert 'id="voice-input-button"' in page.text
-        assert 'data-theme-option="dark"' in page.text
-        assert 'data-theme-option="green"' in page.text
-        assert ">GREEN<" in page.text
-        assert ">DARK<" in page.text
+        assert 'id="appearance-dialog"' in page.text
+        assert 'data-appearance="mode"' in page.text
+        assert 'id="appearance-palettes"' in page.text
+        assert "/app/assets/appearance.js" in page.text
+        appearance_script = client.get("/app/assets/appearance.js")
+        assert appearance_script.status_code == 200
+        assert 'id: "forest"' in appearance_script.text
+        assert "celsius-appearance-v1" in appearance_script.text
         assert 'body[data-theme="green"]' in stylesheet.text
         assert 'body[data-theme="dark"]' in stylesheet.text
         assert "--page: #050505" in stylesheet.text

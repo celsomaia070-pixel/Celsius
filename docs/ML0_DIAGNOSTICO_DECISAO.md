@@ -262,8 +262,11 @@ O primeiro conteúdo acima de 3 s mantém a meta exploratória de 2 s em aberto.
 25 testes novos do cache e 587 regressões dirigidas passaram, abrangendo acesso
 explícito, offline, cancelamento/timeout, corrupção e APIs antiga/nova. Um caso
 de inteiro enorme no cache revelou OverflowError; foi corrigido com limites por
-dtype e confirmado na regressão. Suíte ampliada serial está em execução; seu
-resultado será registrado ao terminar. Nenhuma configuração da instalação normal
+dtype e confirmado na regressão. Suíte ampliada serial concluída no estado de
+13/10/2026: **3.519 aprovados, 3 ignorados, 10 avaliações reais excluídas**, em
+434,12 s, sem falhas/erros. Resultado recuperado do XML em 14/10/2026; não
+representa teste dos commits posteriores ML.3.19/piloto Web.
+Nenhuma configuração da instalação normal
 foi alterada e nenhum serviço foi reiniciado. Reuso na instalação normal ocorre
 após carregar este código e construir o cache inicial; não se declarou ativação.
 

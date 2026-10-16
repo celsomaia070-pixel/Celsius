@@ -50,7 +50,9 @@ def run(scratch: Path) -> dict:
                         result["steps"][name] = "passed"
                     except Exception as exc:
                         result["steps"][name] = "failed"
-                        result["issues"][name] = type(exc).__name__ + ": " + str(exc).splitlines()[0][:140]
+                        result["issues"][name] = (
+                            type(exc).__name__ + ": " + str(exc).splitlines()[0][:140]
+                        )
 
                 def customer():
                     page.locator("#home-tools").click()
@@ -61,7 +63,9 @@ def run(scratch: Path) -> dict:
                     page.locator("#relationship-email").fill("alfa@example.test")
                     page.locator("#relationship-save").click()
                     page.locator("#relationship-dialog").wait_for(state="hidden", timeout=12000)
-                    page.locator("#relationships-list tr").filter(has_text="Cliente Ficticio Alfa").wait_for(timeout=12000)
+                    page.locator("#relationships-list tr").filter(
+                        has_text="Cliente Ficticio Alfa"
+                    ).wait_for(timeout=12000)
 
                 def agenda():
                     page.locator("#home-tasks").click()
@@ -73,7 +77,9 @@ def run(scratch: Path) -> dict:
                     page.locator("#agenda-customer").fill("Cliente Ficticio Alfa")
                     page.locator("#agenda-save").click()
                     page.locator("#agenda-dialog").wait_for(state="hidden", timeout=12000)
-                    page.locator("#agenda-list tr").filter(has_text="Reuniao Piloto Celsius").wait_for(timeout=12000)
+                    page.locator("#agenda-list tr").filter(
+                        has_text="Reuniao Piloto Celsius"
+                    ).wait_for(timeout=12000)
 
                 def quote():
                     if not page.locator("#quotes-button").is_visible():
@@ -86,7 +92,9 @@ def run(scratch: Path) -> dict:
                     page.locator("#quote-value").fill("250,00")
                     page.locator("#quote-save").click()
                     page.locator("#quote-dialog").wait_for(state="hidden", timeout=12000)
-                    page.locator("#quotes-list tr").filter(has_text="Proposta Comercial Piloto").wait_for(timeout=12000)
+                    page.locator("#quotes-list tr").filter(
+                        has_text="Proposta Comercial Piloto"
+                    ).wait_for(timeout=12000)
 
                 check("customer_create_browser", customer)
                 check("agenda_create_browser", agenda)
@@ -97,16 +105,28 @@ def run(scratch: Path) -> dict:
                     page.locator("#app-shell").wait_for(state="visible", timeout=25000)
                     page.locator("#home-tools").click()
                     page.locator("#customers-button").click()
-                    page.locator("#relationships-list tr").filter(has_text="Cliente Ficticio Alfa").wait_for(timeout=12000)
+                    page.locator("#relationships-list tr").filter(
+                        has_text="Cliente Ficticio Alfa"
+                    ).wait_for(timeout=12000)
                     page.locator("#home-tasks").click()
-                    page.locator("#agenda-list tr").filter(has_text="Reuniao Piloto Celsius").wait_for(timeout=12000)
+                    page.locator("#agenda-list tr").filter(
+                        has_text="Reuniao Piloto Celsius"
+                    ).wait_for(timeout=12000)
                     if not page.locator("#quotes-button").is_visible():
                         page.locator("#home-tools").click()
                     page.locator("#quotes-button").click()
-                    page.locator("#quotes-list tr").filter(has_text="Proposta Comercial Piloto").wait_for(timeout=12000)
+                    page.locator("#quotes-list tr").filter(
+                        has_text="Proposta Comercial Piloto"
+                    ).wait_for(timeout=12000)
 
-                if all(result["steps"].get(x) == "passed" for x in
-                       ("customer_create_browser", "agenda_create_browser", "quote_create_browser")):
+                if all(
+                    result["steps"].get(x) == "passed"
+                    for x in (
+                        "customer_create_browser",
+                        "agenda_create_browser",
+                        "quote_create_browser",
+                    )
+                ):
                     check("all_persist_after_reload", persists)
                 result["javascript_errors"] = js_errors[:8]
                 result["steps"]["javascript_runtime"] = "passed" if not js_errors else "failed"
@@ -117,7 +137,9 @@ def run(scratch: Path) -> dict:
         result["issues"]["browser"] = type(exc).__name__ + ": " + str(exc).splitlines()[0][:160]
     finally:
         server.stop(timeout=8)
-    result["status"] = ("pass" if all(x == "passed" for x in result["steps"].values()) else "needs_fix")
+    result["status"] = (
+        "pass" if all(x == "passed" for x in result["steps"].values()) else "needs_fix"
+    )
     return result
 
 
@@ -130,7 +152,16 @@ if __name__ == "__main__":
         outcome = run(Path(folder))
         report = lab / f"gestao_chrome_{int(time.time())}.json"
         report.write_text(json.dumps(outcome, indent=2, ensure_ascii=False), encoding="utf-8")
-        print(json.dumps({"status": outcome.get("status"), "steps": outcome["steps"],
-                          "issues": outcome["issues"], "report": str(report)},
-                         ensure_ascii=False), flush=True)
+        print(
+            json.dumps(
+                {
+                    "status": outcome.get("status"),
+                    "steps": outcome["steps"],
+                    "issues": outcome["issues"],
+                    "report": str(report),
+                },
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
         raise SystemExit(0 if outcome.get("status") == "pass" else 2)

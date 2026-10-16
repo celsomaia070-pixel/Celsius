@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, model_validator
 
 from core.mobile_access import rotate_mobile_token
 from core.modules import (
@@ -15,7 +15,7 @@ from core.modules import (
     normalize_module_ids,
     suggest_modules_for_company,
 )
-from core.tts import available_tts_profiles
+from core.tts import available_tts_profiles, normalize_tts_provider, tts_profile_info
 
 router = APIRouter(tags=["settings"])
 
@@ -77,6 +77,28 @@ class VoicePayload(BaseModel):
     rate: str = "+5%"
     pitch: str = "-2Hz"
     volume: str = "+0%"
+
+    @model_validator(mode="after")
+    def validate_local_voice(self):
+        self.provider = normalize_tts_provider(self.provider)
+        if self.provider == "kokoro-onnx":
+            from core.kokoro_tts import BRAZILIAN_VOICES
+
+            if self.voice not in BRAZILIAN_VOICES:
+                raise ValueError("Escolha Dora, Alex ou Santa para a voz Kokoro.")
+            self.pitch = "+0Hz"
+        elif self.provider in {"supertonic3", "chatterbox-v3", "piper"}:
+            from core.tts import resolve_tts_profile
+
+            matched = resolve_tts_profile(self.profile)
+            if matched is None or matched.provider != self.provider or matched.voice != self.voice:
+                raise ValueError("Perfil de voz local não permitido.")
+            from core.extra_voice_tts import parse_pitch_semitones
+
+            parsed_pitch = parse_pitch_semitones(self.pitch)
+            if self.provider == "piper" and abs(parsed_pitch) > 0.01:
+                raise ValueError("A voz Piper brasileira não permite ajuste de tom.")
+        return self
 
 
 class MobilePayload(BaseModel):
@@ -267,19 +289,7 @@ async def get_settings_endpoint(request: Request) -> dict[str, Any]:
     # Voice profiles from core.tts
     tts_profiles: list[dict[str, Any]] = []
     for profile in available_tts_profiles(None):
-        tts_profiles.append(
-            {
-                "id": profile.id,
-                "name": profile.name,
-                "provider": profile.provider,
-                "voice": profile.voice,
-                "rate": profile.rate,
-                "pitch": profile.pitch,
-                "volume": profile.volume,
-                "description": profile.description,
-                "experimental": profile.experimental,
-            }
-        )
+        tts_profiles.append(tts_profile_info(profile, settings.base_dir))
 
     return {
         "ok": True,
@@ -319,7 +329,8 @@ async def put_settings_endpoint(
 
     # --- Voice ---
     voice_data = payload.voice.model_dump()
-    settings.voice.apply_storage(voice_data, preserve_explicit=True)
+    # Uma escolha explícita na interface deve substituir também a escolha anterior.
+    settings.voice.apply_storage(voice_data, preserve_explicit=False)
 
     # --- Mobile ---
     mobile_data = payload.mobile.model_dump()
@@ -360,20 +371,10 @@ async def put_settings_endpoint(
 
 
 @router.get("/voice/profiles", tags=["settings"])
-async def get_voice_profiles() -> dict[str, Any]:
+async def get_voice_profiles(request: Request) -> dict[str, Any]:
     """Return available TTS voice profiles for the settings dialog."""
     profiles = [
-        {
-            "id": profile.id,
-            "name": profile.name,
-            "provider": profile.provider,
-            "voice": profile.voice,
-            "rate": profile.rate,
-            "pitch": profile.pitch,
-            "volume": profile.volume,
-            "description": profile.description,
-            "experimental": profile.experimental,
-        }
+        tts_profile_info(profile, request.app.state.settings.base_dir)
         for profile in available_tts_profiles(None)
     ]
     return {"ok": True, "profiles": profiles}

@@ -61,12 +61,14 @@ READ_INVENTORY = (
 WRITE_INVENTORY = ("entrada_estoque", "saida_estoque", "adicionar_item_estoque")
 READ_DOCS = (
     "listar_documentos_rag",
+    "listar_alunos_documentos",
     "processar_arquivo",
     "inspecionar_formulario_documento",
     "ler_arquivo",
     "listar_arquivos",
 )
 WRITE_DOCS = (
+    "gerar_relatorio_alunos_documentos",
     "indexar_documento",
     "remover_documento",
     "criar_editar_arquivo",

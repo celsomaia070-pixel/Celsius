@@ -21,6 +21,15 @@ def general_response_budget(question: str, settings) -> ResponseBudget:
         re.search(r"\b(detalhadamente|detalhado|detalhada|aprofundado|aprofundada)\b", text)
         or "passo a passo" in text
         or "em detalhes" in text
+        or (
+            not text.startswith(("o que e", "defina ", "qual e"))
+            and bool(
+                re.search(
+                    r"\b(analise|relatorio|parecer|comparacao)\b|sugestao de compra|plano de acao",
+                    text,
+                )
+            )
+        )
     )
     agent = settings.agent
     definition = re.fullmatch(
@@ -50,6 +59,19 @@ def general_response_budget(question: str, settings) -> ResponseBudget:
         seconds,
         allow_reasoning=not (prefers_brief_answer(question) or simple),
     )
+
+
+def agent_response_tokens(question: str, settings, *, task: bool = False) -> int:
+    policy = general_response_budget(question, settings)
+    baseline = settings.agent.task_max_tokens if task else settings.agent.chat_max_tokens
+    return min(settings.num_predict, max(baseline, policy.max_tokens))
+
+
+def continuation_token_limit(settings, requested: int, *, task: bool = False) -> int:
+    fields = settings.agent.model_fields_set
+    explicit = {"task_max_tokens"} if task else {"chat_max_tokens", "detailed_chat_max_tokens"}
+    # Respeitar tetos configurados explicitamente; a continuação reparte a janela disponível.
+    return requested if fields & explicit else min(settings.num_predict, requested * 3)
 
 
 def available_output_tokens(context: int, prompt_tokens: int, requested: int) -> int:

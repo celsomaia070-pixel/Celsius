@@ -1,0 +1,68 @@
+/* Ações discretas de respostas — seguem automaticamente todas as paletas Celsius. */
+.message-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 10px;
+  min-height: 30px;
+  width: fit-content;
+  max-width: 100%;
+  opacity: .78;
+  transition: opacity 150ms ease;
+}
+.message:hover .message-actions,
+.message:focus-within .message-actions { opacity: 1; }
+
+.message-action-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 31px;
+  height: 30px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted, #747984);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.message-action-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+  pointer-events: none;
+}
+.message-action-button:hover,
+.message-action-button:focus-visible {
+  color: var(--ink, #242630);
+  background: var(--surface-soft, rgba(127,127,127,.08));
+}
+.message-action-button[aria-pressed="true"] {
+  color: var(--primary, #4a73e8);
+  background: var(--primary-soft, rgba(80,100,220,.1));
+}
+.message-action-button[data-audio-state="loading"] svg {
+  animation: celsius-speech-loading 900ms ease-in-out infinite alternate;
+}
+@keyframes celsius-speech-loading { to { opacity: .32; } }
+@media (prefers-reduced-motion: reduce) {
+  .message-action-button[data-audio-state="loading"] svg { animation: none; }
+}
+.message-action-button:disabled {
+  opacity: .35;
+  cursor: default;
+}
+@media (hover: none) {
+  .message-actions { opacity: 1; }
+  .message-action-button { width: 36px; height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-actions, .message-action-button { transition: none; }
+}

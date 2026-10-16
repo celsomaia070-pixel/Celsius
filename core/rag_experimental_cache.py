@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+from core.operation_control import OperationTimeoutError, cancellable_lock, check_control
 from core.rag_isolation import eligible_chunk, rag_db_path, rag_owner_id
 from core.rag_source_provenance import SourceLedger
 from core.resource_access import current_principal, require_module
@@ -62,6 +63,7 @@ class AccountMatrix:
     """Single-owner immutable matrix with active DB version and ledger checks."""
 
     def __init__(self, data_dir: Path, *, dimension: int, max_bytes: int):
+        check_control()
         require_module("knowledge", "read")
         self.owner = rag_owner_id()
         if self.owner == "local" or not current_principal().allows("knowledge", "read"):
@@ -76,18 +78,21 @@ class AccountMatrix:
         self._db = _readonly(self.path)
         self._ledger_connection = None
         try:
+            check_control()
             with closing(_readonly(self.ledger_path)) as _ledger_probe:
                 _ledger_probe.execute("SELECT 1 FROM managed_sources LIMIT 1").fetchall()
             self._ledger_connection = _readonly(self.ledger_path)
             raw_count = self._db.execute("SELECT COUNT(*) FROM vectors").fetchone()[0]
             if raw_count > MAX_ROWS or raw_count * (dimension * 4 + 4) > max_bytes:
                 raise MemoryError("Per-account cache budget exceeded before allocation.")
+            check_control()
             matrix = np.empty((raw_count, dimension), dtype=np.float32)
             ids: list[str] = []
             cursor = self._db.execute(
                 "SELECT id,document,metadata,embedding,dimensions FROM vectors ORDER BY rowid"
             )
             while batch := cursor.fetchmany(512):
+                check_control()
                 for item_id, doc, raw_meta, raw_vec, dims in batch:
                     if dims != dimension or len(raw_vec) != 4 * dimension:
                         continue
@@ -105,13 +110,16 @@ class AccountMatrix:
             self.ids = ids
             self.matrix = matrix[: len(ids)]
             self.norms = np.linalg.norm(self.matrix, axis=1)
-            self.bytes = int(self.matrix.nbytes + self.norms.nbytes)
+            check_control()
+            # A fatia mantém o buffer inteiro vivo, inclusive linhas rejeitadas pela política.
+            self.bytes = int(matrix.nbytes + self.norms.nbytes)
             self.vector_version = self._db.execute("PRAGMA data_version").fetchone()[0]
             self.vector_file_identity = _file_identity(self.path)
             self.ledger_file_identity = _file_identity(self.ledger_path)
             self.ledger_version = self._ledger_connection.execute("PRAGMA data_version").fetchone()[
                 0
             ]
+            check_control()
         except BaseException:
             self.close()
             raise
@@ -122,8 +130,14 @@ class AccountMatrix:
             if self._ledger_connection is not None:
                 self._ledger_connection.close()
             self.closed = True
+            # Fechar conexões não libera matrizes se outro código ainda guarda a instância.
+            self.matrix = np.empty((0, self.dimension), dtype=np.float32)
+            self.norms = np.empty(0, dtype=np.float32)
+            self.ids = []
+            self.bytes = 0
 
     def _check_version(self):
+        check_control()
         require_module("knowledge", "read")
         if self.closed:
             raise RuntimeError("Cache already evicted.")
@@ -140,6 +154,7 @@ class AccountMatrix:
             != self.ledger_version
         ):
             raise RuntimeError("Ledger changed: invalidate snapshot.")
+        check_control()
 
     def query(self, value: np.ndarray, *, top_k: int = 5, before_return=None) -> dict:
         self._check_version()
@@ -164,6 +179,7 @@ class AccountMatrix:
             approx = np.zeros(len(self.ids), dtype=np.float32)
 
         order = np.argsort(-approx, kind="stable")
+        check_control()
         # Tight score range is rescored using the same scalar arithmetic as
         # LocalVectorCollection, and results are sorted by (score, rowid).
         # We must allow backfilling whenever a revoked chunk ranks top.
@@ -171,6 +187,7 @@ class AccountMatrix:
         source_ledger = SourceLedger(self.data_dir)
         checked = 0
         for ix in order:
+            check_control()
             i = int(ix)
             if len(gathered) >= top_k:
                 threshold = min(x[0] for x in gathered)
@@ -205,6 +222,7 @@ class AccountMatrix:
         self._check_version()
         fresh_result = []
         for entry in gathered:
+            check_control()
             score, order_key, item_id, previously_read, managed = entry
             current = self._db.execute(
                 "SELECT document,metadata FROM vectors WHERE id=?", (item_id,)
@@ -262,7 +280,7 @@ class MultiTenantCache:
 
     @property
     def memory_bytes(self) -> int:
-        with self._guard:
+        with cancellable_lock(self._guard):
             return sum(item.bytes for item in self._entries.values())
 
     def _evict(self, owner):
@@ -273,19 +291,22 @@ class MultiTenantCache:
     def query(
         self, value: np.ndarray, *, top_k: int = 5, dimension: int | None = None, before_return=None
     ) -> dict:
+        check_control()
         require_module("knowledge", "read")
         owner = rag_owner_id()
         if owner == "local" or not current_principal().allows("knowledge", "read"):
             raise PermissionError("Account must be authorized for knowledge.")
         vector = np.asarray(value, np.float32).reshape(-1)
         dim = dimension or vector.size
-        with self._guard:
+        with cancellable_lock(self._guard):
             entry = self._entries.get(owner)
             if entry is not None:
                 try:
                     entry._check_version()
                     if entry.dimension != dim:
                         raise RuntimeError("Embedding model dimension changed.")
+                except OperationTimeoutError:
+                    raise
                 except RuntimeError:
                     self._evict(owner)
                     entry = None
@@ -307,13 +328,20 @@ class MultiTenantCache:
                     dimension=dim,
                     max_bytes=min(self.per_account_limit, self.budget_bytes),
                 )
+                try:
+                    check_control()
+                except BaseException:
+                    entry.close()
+                    raise
                 if entry.bytes > self.budget_bytes:
                     entry.close()
                     raise MemoryError("Actual memory budget exceeded.")
                 self._entries[owner] = entry
                 self.builds += 1
             self._entries.move_to_end(owner)
-            return entry.query(vector, top_k=top_k, before_return=before_return)
+            result = entry.query(vector, top_k=top_k, before_return=before_return)
+            check_control()
+            return result
 
     def close(self):
         with self._guard:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 EDGE_TTS_CHUNK_SIZE = 2200
@@ -31,7 +33,17 @@ TTS_ABBREVIATIONS = ("Sr.", "Sra.", "Dr.", "Dra.", "Prof.", "Profa.", "etc.", "E
 PROVIDER_EDGE_TTS = "edge-tts"
 PROVIDER_PIPER = "piper"
 PROVIDER_OMNIVOICE = "omnivoice"
-SUPPORTED_TTS_PROVIDERS = (PROVIDER_EDGE_TTS, PROVIDER_PIPER, PROVIDER_OMNIVOICE)
+PROVIDER_KOKORO = "kokoro-onnx"
+PROVIDER_SUPERTONIC = "supertonic3"
+PROVIDER_CHATTERBOX = "chatterbox-v3"
+SUPPORTED_TTS_PROVIDERS = (
+    PROVIDER_EDGE_TTS,
+    PROVIDER_PIPER,
+    PROVIDER_OMNIVOICE,
+    PROVIDER_KOKORO,
+    PROVIDER_SUPERTONIC,
+    PROVIDER_CHATTERBOX,
+)
 
 
 @dataclass(frozen=True)
@@ -44,6 +56,8 @@ class TTSVoiceConfig:
     volume: str = EDGE_TTS_DEFAULT_VOLUME
     provider: str = PROVIDER_EDGE_TTS
     profile: str = "natural_male_br"
+    base_dir: Path | None = None
+    local_threads: int = 2
 
 
 @dataclass(frozen=True)
@@ -103,6 +117,55 @@ TTS_VOICE_PROFILES = (
         description="Reserva para TTS local leve sem internet.",
         experimental=True,
     ),
+    *(
+        TTSVoiceProfile(
+            id=f"piper_br_{voice}",
+            name=f"Piper BR — {name} (local)",
+            provider=PROVIDER_PIPER,
+            voice=voice,
+            rate="+0%",
+            pitch="+0Hz",
+            volume="+0%",
+            description="Português brasileiro nativo (pt-BR), masculino, funciona sem internet. Tom não ajustável. Voz objetiva e rápida.",
+        )
+        for voice, name in (("cadu", "Cadu"), ("faber", "Faber"), ("jeff", "Jeff"))
+    ),
+    *(
+        TTSVoiceProfile(
+            id=f"kokoro_{voice}",
+            name=f"Kokoro — {name} (local)",
+            provider=PROVIDER_KOKORO,
+            voice=voice,
+            rate="+0%",
+            pitch="+0Hz",
+            volume="+0%",
+            description="Voz brasileira local, sem internet. O tom não é ajustável neste motor.",
+        )
+        for voice, name in (("pf_dora", "Dora"), ("pm_alex", "Alex"), ("pm_santa", "Santa"))
+    ),
+    *(
+        TTSVoiceProfile(
+            id=f"supertonic3_{voice.lower()}",
+            name=f"Supertonic 3 — {voice} (local)",
+            provider=PROVIDER_SUPERTONIC,
+            voice=voice,
+            rate="+0%",
+            pitch="+0Hz",
+            volume="+0%",
+            description="Português (o modelo pode alternar para sotaque de Portugal). Velocidade, volume e tom ajustáveis; tom: +2st ou -2st. Licença OpenRAIL-M.",
+        )
+        for voice in (f"{gender}{n}" for gender in ("M", "F") for n in range(1, 6))
+    ),
+    TTSVoiceProfile(
+        id="chatterbox_v3_pt",
+        name="Chatterbox V3 — Português (experimental, lento)",
+        provider=PROVIDER_CHATTERBOX,
+        voice="v3_pt",
+        rate="+0%",
+        pitch="+0Hz",
+        volume="+0%",
+        description="Modelo V3 multilíngue em português, lento na CPU (55 s de processamento para 5,7 s de fala). Velocidade, volume e tom disponíveis via pós-processamento.",
+    ),
     TTSVoiceProfile(
         id="omnivoice_future",
         name="OmniVoice experimental",
@@ -127,6 +190,12 @@ def normalize_tts_provider(provider: str | None) -> str:
         "edgetts": PROVIDER_EDGE_TTS,
         "microsoft-edge": PROVIDER_EDGE_TTS,
         "piper": PROVIDER_PIPER,
+        "kokoro": PROVIDER_KOKORO,
+        "kokoro-onnx": PROVIDER_KOKORO,
+        "supertonic": PROVIDER_SUPERTONIC,
+        "supertonic3": PROVIDER_SUPERTONIC,
+        "chatterbox": PROVIDER_CHATTERBOX,
+        "chatterbox-v3": PROVIDER_CHATTERBOX,
         "omnivoice": PROVIDER_OMNIVOICE,
         "omni-voice": PROVIDER_OMNIVOICE,
     }
@@ -282,8 +351,18 @@ def split_tts_fast_start(
                 chunks.append(current)
                 current = ""
                 limit = followup_limit
-            chunks.append(part[:limit].strip())
-            part = part[limit:].strip()
+            # Nunca separar sílabas/palavras no limite de caracteres.
+            # A divisão anterior cortava letras quando uma frase era longa.
+            boundary = part.rfind(" ", 0, limit + 1)
+            if boundary <= 0:
+                boundary = part.find(" ", limit)
+            if boundary < 0:
+                # Palavra excepcionalmente longa: manter inteira em vez de mutilá-la.
+                chunks.append(part)
+                part = ""
+                break
+            chunks.append(part[:boundary].strip())
+            part = part[boundary:].strip()
             limit = followup_limit
 
         candidate = f"{current} {part}".strip()
@@ -441,15 +520,75 @@ def create_tts_provider(config: TTSVoiceConfig) -> TTSProvider:
         volume=config.volume,
         provider=provider,
         profile=config.profile,
+        base_dir=config.base_dir,
+        local_threads=config.local_threads,
     )
     if provider == PROVIDER_EDGE_TTS:
         return EdgeTTSProvider(normalized_config)
-    if provider in {PROVIDER_PIPER, PROVIDER_OMNIVOICE}:
+    if provider == PROVIDER_KOKORO:
+        from core.kokoro_tts import KokoroTTSProvider
+
+        return KokoroTTSProvider(normalized_config)
+    if provider in {PROVIDER_SUPERTONIC, PROVIDER_CHATTERBOX, PROVIDER_PIPER}:
+        from core.extra_voice_tts import ExtraVoiceTTSProvider
+
+        return ExtraVoiceTTSProvider(normalized_config)
+    if provider == PROVIDER_OMNIVOICE:
         return PlaceholderTTSProvider(provider)
     raise RuntimeError(
         f"Provedor TTS desconhecido: {config.provider}. "
         f"Use um destes: {', '.join(SUPPORTED_TTS_PROVIDERS)}."
     )
+
+
+def audio_mime_type(audio: bytes) -> str:
+    return "audio/wav" if audio.startswith(b"RIFF") and audio[8:12] == b"WAVE" else "audio/mpeg"
+
+
+def tts_profile_info(profile: TTSVoiceProfile, base_dir: Path) -> dict:
+    from dataclasses import asdict
+
+    item = asdict(profile)
+    available = not profile.experimental
+    if profile.provider == PROVIDER_KOKORO:
+        from core.kokoro_tts import kokoro_available
+
+        available = kokoro_available(base_dir)
+    elif profile.provider in {PROVIDER_SUPERTONIC, PROVIDER_CHATTERBOX, PROVIDER_PIPER}:
+        from core.extra_voice_tts import engine_available
+
+        available = engine_available(base_dir, profile.provider)
+    item["available"] = available
+    return item
+
+
+class ConfiguredTTSProvider:
+    """Reaplica a escolha salva nas próximas falas sem reiniciar o servidor."""
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.lock = threading.Lock()
+        self.config = None
+        self.provider = None
+
+    async def synthesize(self, text: str) -> bytes:
+        voice = self.settings.voice
+        config = TTSVoiceConfig(
+            voice=voice.voice,
+            rate=voice.rate,
+            pitch=voice.pitch,
+            volume=voice.volume,
+            provider=voice.provider,
+            profile=voice.profile,
+            base_dir=self.settings.base_dir,
+            local_threads=voice.kokoro_threads,
+        )
+        with self.lock:
+            if config != self.config:
+                self.provider = create_tts_provider(config)
+                self.config = config
+            provider = self.provider
+        return await provider.synthesize(text)
 
 
 def friendly_tts_error(error: Exception) -> str:

@@ -137,7 +137,13 @@ _SOURCE_TOOLS = {
     "cases_deadlines": {"listar_processos_prazos", "cadastrar_processo_prazo"},
     "agenda": {"listar_agenda", "criar_compromisso_agenda", "marcar_lembrete_agenda"},
     "memory": {"salvar_memoria", "buscar_memoria"},
-    "knowledge": {"indexar_documento", "listar_documentos_rag", "remover_documento"},
+    "knowledge": {
+        "indexar_documento",
+        "listar_documentos_rag",
+        "listar_alunos_documentos",
+        "gerar_relatorio_alunos_documentos",
+        "remover_documento",
+    },
 }
 _TOOL_SOURCES = {tool: source for source, names in _SOURCE_TOOLS.items() for tool in names}
 _PUBLIC_TOOLS = {
@@ -210,7 +216,10 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
     from core.resource_access import require_module
 
     if name in _TOOL_SOURCES:
-        read = name.startswith(("listar_", "buscar_", "itens_", "historico_"))
+        # O relatório cria só uma saída derivada; não modifica a biblioteca consultada.
+        read = name.startswith(("listar_", "buscar_", "itens_", "historico_")) or (
+            name == "gerar_relatorio_alunos_documentos"
+        )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")
     elif name in {"executar_codigo", "criar_editar_arquivo", "abrir_no_navegador"}:
         require_module("knowledge", "execute")

@@ -6,7 +6,9 @@ from core.message_intent import classify_intent
 
 def _route(question, *, document=True, workers=False):
     prompt = {
-        "documento": "### Anexo: manual.pdf\nPrazo: 3 dias uteis. Estoque: 12 unidades." if document else "",
+        "documento": "### Anexo: manual.pdf\nPrazo: 3 dias uteis. Estoque: 12 unidades."
+        if document
+        else "",
         "documentos_anexados": [{"nome": "manual.pdf"}] if document else [],
         "work_agents": ["pesquisador", "executor"] if workers else [],
     }
@@ -16,7 +18,9 @@ def _route(question, *, document=True, workers=False):
 
 
 def test_pdf_simple_summary_goes_to_direct_model():
-    assert _route("Leia o PDF anexado e resuma os dois dados principais (prazo e estoque). Nao invente.")
+    assert _route(
+        "Leia o PDF anexado e resuma os dois dados principais (prazo e estoque). Nao invente."
+    )
     assert _route("Sintetize os dados principais deste arquivo.")
 
 

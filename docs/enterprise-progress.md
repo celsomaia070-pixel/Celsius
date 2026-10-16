@@ -4546,3 +4546,122 @@ com gabarito, embedding/reranker local real **offline**
 somente se modelo já disponível, VRAM confiável ou campo
 indisponível, tamanho de resposta controlado e amostragem
 repetida; além dos gates operacionais E7.4/E7.5 pendentes.
+
+## Celsius ML Intelligence — incorporação do plano (13/10/2026, planejamento)
+
+Plano recebido analisado e adaptado em `docs/PLANO_ML_INTELLIGENCE.md`, ligado ao plano
+E0–E9. Estado ML.0–ML.11: pendente; primeiro pacote é inventário/reprodução ML.0.1/ML.0.2.
+Regras, caminhos rápidos, encoder/cache, retrieval, modos, runtime, ACL e métricas existentes
+serão reaproveitados. Classificador TF-IDF/linear em CPU é candidato de experimento, não
+tecnologia instalada/selecionada. Vulkan GGUF continua candidato já ensaiado; ROCm/HIP/DirectML
+dependem da combinação efetiva de GPU/OS/Python/framework, sem suporte presumido.
+
+ML.8/ML.9 passam a ser medição e segurança transversais, com fechamento posterior. Exemplos
+revisados, partição sem vazamento, artefatos versionados, reversão e invalidação por exclusão
+precedem aprendizado personalizado. Política "acesse <módulo>" preservada: ML não concede
+acesso, fontes privadas não alimentam treinamento implicitamente e memória não libera módulo.
+Extensão opcional de previsões empresariais exige dados E4 suficientes e teste temporal.
+
+E7.6 e rascunhos E7.7/E8.1 anteriores preservados, sem reapresentá-los como medições novas.
+Falhas/percentuais históricos do CI não reproduzidos nesta rodada; referência GitHub não foi
+consultável pelo navegador. Consulta CIM restrita indisponível; hardware informado/registrado
+não foi revalidado, drivers/VRAM livre seguem pendentes. Fontes oficiais AMD/scikit-learn/llama.cpp
+consultadas para critérios do plano. Nenhuma alteração de código operacional, modelo, serviço,
+dependência, banco ou configuração; esta entrega é documental, não execução da ML.0.
+
+## ML.0 — inventário, reprodução e correções locais (13/10/2026)
+
+Executado primeiro pacote do plano ML, sobre HEAD `45d8cb538031d186461cf4b8a23c161cd0a190f4`.
+Relatório: `docs/ML0_DIAGNOSTICO_DECISAO.md`. Hardware consultado sem identificadores:
+Ryzen 5 5500/6C12T, RX 7600, Windows 11 Pro, dois módulos de 16 GiB, ~480 GB livres em E:.
+Encoder local Qwen3-Embedding-0.6B confirmado em CPU; nenhum pacote instalado/modelo trocado.
+
+Novo medidor `scripts/benchmark_ml0_decision.py`: opt-in, configuração temporária,
+rede bloqueada, exemplos sintéticos, somente decisão e IDs/tempos no relatório.
+Mede planejamento rápido, seleção e modo; encoder ausente e timeout não viram sucesso.
+Saída gerenciada em `.tmp`, gravação atômica, sem sobrescrever medição anterior.
+Baseline real: 115 casos/104 expectativas; lexical 52/104, híbrido 89/104; modos 18/19,
+12/15 paráfrases, 11/11 gerais sem ferramentas. Encoder frio 26,08 s; primeira seleção
+~109,73 s; p95 após primeiro pedido 2,82 s. Sob carga parcial de desenvolvimento,
+não SLA nem sucesso de tarefa. Ranking/precisão e catálogo frio exigem melhoria avaliada.
+
+Corrigido falso lock desatualizado por CRLF; regressão mantém rejeição de dependência
+alterada. Teste real Golden Set não recarrega classes/settings nem usa configuração
+pessoal/rede, e a prova de metadados reutiliza avaliação. CI histórico confirmado via
+API: falta de disco Linux e encoder indisponível no Windows em commit antigo. Preparado
+CI com torch CPU/no-cache e avaliações `real_model` separadas, sem retirar cobertura
+de UI/documentos/smoke/segurança. Matriz GitHub desta mudança ainda não executada.
+
+Fases sem conteúdo adicionadas aos pontos existentes de carga de encoder, consulta,
+catálogo de ferramentas e catálogo de modos. Não alteram parâmetros/cache/chamadas
+ao modelo; métricas inclusivas não devem ser somadas duas vezes. Medidor recebe RSS
+amostrado/encoding estático versus consulta/hashes para a próxima medição real; a
+baseline inicial não contém esses campos. 160 regressões relevantes passaram após
+instrumentação, incluindo carga fria/quente, consulta compartilhada, privacidade e locks.
+
+Validação: 465 selecionados passaram; 10 testes do medidor/manifesto passaram; 17
+Golden Set/configuração com encoder real passaram (592,90 s). Suíte ampliada sob carga:
+3.489 passaram/3 falharam/3 ignorados/10 reais excluídos; três falhas reavaliadas sem
+encoder concorrente e temporários fora do projeto passaram. Nova suíte serial concluída:
+3.493 passaram/3 ignorados/10 reais excluídos, sem falhas, em 462,04 s. Modelo real
+validado em execução separada. Nenhum ensaio permanece executando ao final do pacote.
+Lint dos versionados/novos e manifests/lock passaram. Lint geral tem 104 ocorrências em
+scripts pessoais anteriores, preservados. Inventário/hashes em `.tmp/enterprise-plan/ML0-20261013`.
+Sem reiniciar serviço normal, trocar configuração, escrever módulos pessoais, commit ou push.
+
+Retomada: ML.0 em validação; fechar medições separadas de catálogo/RAM/CPU,
+LLM/primeiro conteúdo e CI (ML.0.3/ML.0.4); depois ML.1, contratos/cache/orçamento frio.
+Não repetir baseline inteira nem declarar testes reais ignorados como aprovação.
+
+### ML.0.3 / recorte ML.1 — catálogos e medidas locais (13/10/2026)
+
+Novo pacote `.tmp/enterprise-plan/ML03-20261013`, com snapshot anterior e relatórios
+separados. Medição serial confirmou: encoder frio 21,10 s; primeira decisão 69,58 s,
+68,92 s no catálogo de ferramentas. Query mediana 694,65 ms; RSS pico amostrado
+1,99 GB decimais, torch em CPU/6 threads. Isso não mede resposta completa/canais.
+
+Cache limitado e descartável de descrições públicas integrado aos catálogos de
+ferramentas e modos. Identidade: revisão/configuração/tipos conhecidos/dimensão,
+prompts/device/dtype/versões; descrições por hash; JSON finito/limitado/integridade,
+paths gerenciados, escrita atômica. Cache inválido/sem permissão vira recomputação;
+encoder sem identidade conhecida segue o comportamento anterior. Sem conversas,
+documentos, dados de negócio ou novas concessões de acesso. Cancelamento antes/depois,
+sem publicar codificação incompleta. Nenhuma dependência/configuração normal alterada.
+
+Primeiros ensaios revelaram diferenças de estrutura/API de sentence-transformers
+5.7.0; fallback seguro foi preservado e tipos conhecidos ajustados pelo código local.
+Regressão de inteiro enorme detectou OverflowError no cache: corrigido com limites
+por dtype. 25 testes específicos e 587 regressões dirigidas passaram.
+
+Reuso real entre dois processos: primeira decisão após carregar encoder de 67,53 s
+para 0,85 s; catálogo de 66,80 s para 50,8 ms; chamadas estáticas de 13 para zero.
+Todas as 115 decisões, incluindo candidatos/ordem/modo, idênticas. 89/104 capacidades,
+18/19 modos, 12/15 paráfrases e 11/11 gerais sem candidatos, sem mudança de limiares.
+CPU acumulada do processo de 1.146,28 para 430,59 s; ensaio de 214,72 para 95,33 s.
+Query p95 de 860,5 para 1.024,8 ms: **não houve ganho de forward quente**. Cache precisa
+ser construído uma vez e encoder continua levando ~21 s para carregar.
+
+GGUF instalado ensaiado offline com configuração temporária, n_ctx=2048, max_tokens=32,
+três amostras por CPU/Vulkan e aquecimento de fundo desligado apenas no ensaio.
+CPU serial ~6,5 tokens/s; GPU ~47 tokens/s nas repetições, sem fallback CPU reportado;
+tokens nativos 18/19/19 em ambos. Primeiro conteúdo após carga 3,14/3,25 s, acima da meta
+exploratória de 2 s. Prefixo repetido fica rápido (CPU 152/162 ms; GPU 22,6/22,4 ms),
+o que não equivale a perguntas novas. RSS não é VRAM; camadas/pico VRAM não mensurados.
+Nenhuma resposta real salva/avaliada, usuário/documento/canal externo consultado.
+
+Suíte ampliada serial em fechamento; matriz CI/ML.0.4 ainda sem execução publicada.
+ML.0 e ML.1 globais não concluídas. Primeiro pendente: CI e contratos de disponibilidade/
+fallback/contexto novo em ML.1. Treino ML.2–ML.5 permanece gated. Não houve reinício
+do Celsius normal ou declaração de ativação, commit/push nesta rodada.
+
+### Prioridade — respostas cortadas (15/10/2026)
+
+Atendida antes de continuar a classificação do Celsius como agente: orçamento
+detalhado de análise no ReAct e recuperação limitada de redação truncada, sem
+reexecutar ferramentas, ampliar contexto global ou descartar evidências.
+251 regressões passaram; ajuste final de perguntas gerais teve 78 testes
+posteriores aprovados. Ensaio GGUF isolado encerrado por demora, sem resultado
+conclusivo de desempenho. Sem reinício do Celsius normal ou commit/push.
+Retomada em [RESPOSTAS_LONGAS_20261015.md](RESPOSTAS_LONGAS_20261015.md): ativação
+da versão correta e aceite real do estoque até o fim; depois avaliação agêntica
+e pendências de WebSocket/ML.3.20. Preservadas alterações de outros trabalhos.

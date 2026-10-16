@@ -15,9 +15,11 @@ from core.settings import get_settings
 from core.tts import (
     TTS_PLAYBACK_POLL_MS,
     TTSVoiceConfig,
+    audio_mime_type,
     create_tts_provider,
     friendly_tts_error,
     naturalize_tts_text,
+    normalize_tts_provider,
     soften_streaming_boundary,
     split_tts_fast_start,
 )
@@ -32,7 +34,8 @@ class VozWorker(QThread):
 
     def __init__(self, texto: str, *, force_enabled: bool = False, streaming: bool = False):
         super().__init__()
-        settings = get_settings().voice
+        app_settings = get_settings()
+        settings = app_settings.voice
         self.texto = naturalize_tts_text(texto)
         self._provider = create_tts_provider(
             TTSVoiceConfig(
@@ -41,11 +44,15 @@ class VozWorker(QThread):
                 pitch=settings.pitch,
                 volume=settings.volume,
                 provider=settings.provider,
+                profile=settings.profile,
+                base_dir=app_settings.base_dir,
+                local_threads=settings.kokoro_threads,
             )
         )
         self._arquivo_voz: str | None = None
         self._should_stop = False
         self._voice_enabled = settings.enabled or force_enabled
+        self._local_voice = normalize_tts_provider(settings.provider) == "kokoro-onnx"
         self._max_playback_ms = settings.max_playback_ms
         self._streaming = streaming
         self._stream_closed = threading.Event()
@@ -65,7 +72,7 @@ class VozWorker(QThread):
 
             loop = None
             try:
-                logger.debug("Starting TTS for: %s", self.texto[:50])
+                logger.debug("Iniciando TTS: %s caracteres", len(self.texto))
 
                 if self._streaming:
                     self._generate_and_play_stream()
@@ -103,17 +110,30 @@ class VozWorker(QThread):
             if self._should_stop:
                 break
             generated_any = True
-            self.audio_ready.emit(audio, "audio/mpeg")
+            self.audio_ready.emit(audio, audio_mime_type(audio))
             self._write_segment_audio(audio)
             self._reproduzir()
         if not generated_any and not self._should_stop:
             raise RuntimeError("O TTS nao retornou audio para esta resposta.")
 
     def _speech_segments(self) -> list[str]:
-        return split_tts_fast_start(self.texto)
+        return self._split_segments(self.texto)
+
+    def _split_segments(self, text: str) -> list[str]:
+        if self._local_voice:
+            return split_tts_fast_start(text, first_limit=160, followup_limit=300)
+        return split_tts_fast_start(text)
 
     def _generate_and_play_stream(self) -> None:
         audio_queue: queue.Queue[tuple[bytes, str] | Exception | None] = queue.Queue(maxsize=3)
+
+        def put_audio(item):
+            while not self._should_stop:
+                try:
+                    audio_queue.put(item, timeout=0.1)
+                    return
+                except queue.Full:
+                    continue
 
         def synthesize_loop() -> None:
             loop = asyncio.new_event_loop()
@@ -124,7 +144,7 @@ class VozWorker(QThread):
                     if item is None:
                         break
                     text, continuation = item
-                    segments = split_tts_fast_start(text)
+                    segments = self._split_segments(text)
                     for index, segment in enumerate(segments):
                         if self._should_stop:
                             break
@@ -133,11 +153,11 @@ class VozWorker(QThread):
                             continuation=continuation or index < len(segments) - 1,
                         )
                         audio = loop.run_until_complete(self._provider.synthesize(speech))
-                        audio_queue.put((audio, "audio/mpeg"))
+                        put_audio((audio, audio_mime_type(audio)))
             except Exception as exc:
-                audio_queue.put(exc)
+                put_audio(exc)
             finally:
-                audio_queue.put(None)
+                put_audio(None)
                 loop.close()
 
         synth_thread = threading.Thread(
@@ -148,7 +168,10 @@ class VozWorker(QThread):
         synth_thread.start()
 
         while not self._should_stop:
-            item = audio_queue.get()
+            try:
+                item = audio_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
             if item is None:
                 break
             if isinstance(item, Exception):
@@ -200,6 +223,9 @@ class VozWorker(QThread):
 
     def stop(self) -> None:
         self._should_stop = True
+        cancel = getattr(self._provider, "cancel", None)
+        if cancel:
+            cancel()
         if self._streaming:
             self._stream_closed.set()
             self._input_queue.put(None)

@@ -388,6 +388,30 @@ class ConversationManager:
             )
             return deepcopy(msg)
 
+    def rate_assistant_message(
+        self, conversation_id: str, message_id: str, rating: str | None
+    ) -> dict[str, Any] | None:
+        """Persistir avaliação apenas de resposta da conta autorizada, sem mudar o texto."""
+        if rating not in (None, "up", "down"):
+            raise ValueError("Avaliação inválida.")
+        with self._lock, locked_path(self._conversation_path(conversation_id)):
+            conv = self._load_raw(conversation_id)
+            if conv is None:
+                return None
+            msg = next((m for m in conv.get("messages", []) if m.get("id") == message_id), None)
+            if msg is None or msg.get("role") != "assistant":
+                return None
+            metadata = msg.setdefault("metadata", {})
+            if not isinstance(metadata, dict):
+                metadata = {}
+                msg["metadata"] = metadata
+            if rating is None:
+                metadata.pop("user_rating", None)
+            else:
+                metadata["user_rating"] = rating
+            self._save_unlocked(conv)
+            return deepcopy(msg)
+
     # ------------------------------------------------------------------
     # Search
     # ------------------------------------------------------------------

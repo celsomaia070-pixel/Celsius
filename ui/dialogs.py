@@ -1104,7 +1104,7 @@ class ConfiguracoesDialog(QDialog):
             "Ativar saida por voz quando o modo voz estiver ligado"
         )
         self.combo_voice_profile = QComboBox()
-        self._voice_profiles = available_tts_profiles("edge-tts")
+        self._voice_profiles = [p for p in available_tts_profiles() if not p.experimental]
         for profile in self._voice_profiles:
             label = f"{profile.name} - {profile.description}"
             self.combo_voice_profile.addItem(label, profile.id)
@@ -1308,9 +1308,17 @@ class ConfiguracoesDialog(QDialog):
         profile = resolve_tts_profile(self.combo_voice_profile.currentData())
         if profile is None or profile.experimental:
             return
+        self.combo_voice.blockSignals(True)
+        self.combo_voice.clear()
+        self.combo_voice.addItems(
+            [p.voice for p in self._voice_profiles if p.provider == profile.provider]
+            + (["pt-BR-BrendaNeural"] if profile.provider == "edge-tts" else [])
+        )
         self.combo_voice.setCurrentText(profile.voice)
+        self.combo_voice.blockSignals(False)
         self.input_voice_rate.setText(profile.rate)
         self.input_voice_pitch.setText(profile.pitch)
+        self.input_voice_pitch.setEnabled(profile.provider != "kokoro-onnx")
         self.input_voice_volume.setText(profile.volume)
 
     def _load_values(self):
@@ -1342,6 +1350,7 @@ class ConfiguracoesDialog(QDialog):
             self.combo_voice_profile.blockSignals(True)
             self.combo_voice_profile.setCurrentIndex(profile_index)
             self.combo_voice_profile.blockSignals(False)
+        self._apply_selected_voice_profile()
         self.combo_voice.setCurrentText(voice.voice)
         self.input_voice_rate.setText(voice.rate)
         self.input_voice_pitch.setText(voice.pitch)
@@ -1497,7 +1506,8 @@ class ConfiguracoesDialog(QDialog):
         response.top_p = _float_from_input(self.input_response_top_p.text(), 0.9)
         voice = self.settings.voice
         voice.enabled = self.check_voice_enabled.isChecked()
-        voice.provider = "edge-tts"
+        selected_profile = resolve_tts_profile(self.combo_voice_profile.currentData())
+        voice.provider = selected_profile.provider if selected_profile else "edge-tts"
         voice.profile = self.combo_voice_profile.currentData() or "natural_male_br"
         voice.voice = self.combo_voice.currentText()
         voice.rate = self.input_voice_rate.text().strip() or "+5%"

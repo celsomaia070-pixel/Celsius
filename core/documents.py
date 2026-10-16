@@ -448,6 +448,11 @@ class DocumentLibraryService:
             lines.append(line)
         return "\n".join(lines)
 
+    def list_students(self) -> str:
+        from core.document_students import list_library_students
+
+        return list_library_students(self)
+
     def resolve_filename(self, filename: str) -> Path | None:
         """Resolve an exact catalog filename, never a guessed filesystem location."""
         import unicodedata

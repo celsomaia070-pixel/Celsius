@@ -51,6 +51,12 @@ memorias.json
 *.embeddings_cache.npy
 *_embeddings_cache.npy
 *.json.lock
+*.db
+*.db.lock
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
 inventory.json
 inventory.db*
 memorias.db*
@@ -80,3 +86,4 @@ desktop.ini
 CURRICULO_ATUALIZADO.md
 backups/
 node_modules/
+kev-venv/

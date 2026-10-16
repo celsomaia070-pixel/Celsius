@@ -447,6 +447,7 @@ def prepare_agent_context(
     should_cancel=None,
     deadline=None,
     query_terms=None,
+    preserve_history=False,
 ):
     """Reserva saída em cada iteração, contabilizando ferramentas e memória de trabalho."""
     import json
@@ -480,7 +481,7 @@ def prepare_agent_context(
             else estimate_messages_tokens(messages) + schema_tokens
         )
         output = available_output_tokens(context, prompt_tokens, requested_output)
-        if output == requested_output:
+        if output == requested_output or preserve_history:
             break
         reduced = budget.trim_history(
             messages, target_reduction=requested_output - output, query_terms=query_terms

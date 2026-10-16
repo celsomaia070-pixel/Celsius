@@ -247,7 +247,7 @@ body.celsius-design .composer:focus-within {
 }
 body.celsius-design .composer textarea {
   position:absolute; top:14px; left:78px; width:calc(100% - 102px);
-  min-height:60px; max-height:84px; height:60px!important;
+  min-height:60px; max-height:84px; height:60px;
   font-size:16px; line-height:1.5; padding:14px 0 0;
 }
 body.celsius-design .composer textarea::placeholder { color:var(--c-secondary); }

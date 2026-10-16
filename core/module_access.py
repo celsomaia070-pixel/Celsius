@@ -140,6 +140,16 @@ class ModuleAccessDecision:
             )
         if self.missing_modules:
             names = _names(self.missing_modules)
+            from core.direct_actions import student_report_arguments
+
+            if self.missing_modules == {MODULE_KNOWLEDGE} and student_report_arguments(
+                self.request.command
+            ):
+                return (
+                    "Sem permissão para acessar DOCUMENTOS neste pedido. "
+                    "Para consultar as informações de cada aluno e gerar um relatório novo, envie: "
+                    f"ACESSE DOCUMENTOS: {self.request.command}"
+                )
             return (
                 f"Sem permissão para acessar {names}. Para liberar neste pedido, "
                 f"diga ou escreva: acesse {names} e ..."
@@ -275,6 +285,28 @@ def required_modules(
     intent = classify_intent(text, has_attachment=has_attachment)
     if intent.quick_key:
         return frozenset()
+    # Resumir um PDF enviado pelo proprio usuario NAO e consultar os dados
+    # internos de estoque/empresa apenas porque a pergunta menciona esse tema.
+    # O arquivo foi autorizado na borda como attached_paths e as ferramentas
+    # continuam exigindo a liberacao explicita dos modulos empresariais.
+    # Nao aplicar essa excecao quando o texto solicita TAMBEM dados reais de
+    # algum modulo (p.ex. "consulte meu estoque" ou "compare com estoque atual").
+    attached_summary = bool(
+        has_attachment
+        and re.search(r"\b(?:resuma|resumir|resumo|analise|analisar|leia|ler|sintetize)\b", words)
+        and re.search(r"\b(?:pdf|anexo|anexado|anexada|arquivo|documento)\b", words)
+        and not re.search(
+            r"\b(?:consulte|consultar|liste|listar|busque|buscar|registre|registar|"
+            r"cadastre|cadastrar|baixa|entrada|movimente|compare com)\b.*"
+            r"\b(?:estoque|inventario|clientes|agenda|financeiro|fornecedores)\b"
+            r"|\b(?:meu|minha|nosso|nossa|meus|nossos)\s+(?:\w+\s+)?"
+            r"(?:estoque|inventario|clientes|agenda|financeiro)\b"
+            r"|\b(?:estoque|inventario)\s+(?:atual|cadastrado|da empresa|do sistema)\b",
+            words,
+        )
+    )
+    if attached_summary:
+        return frozenset()
     required: set[str] = set()
     if is_local_project_fact(words) and not has_attachment and "knowledge" not in source_modules:
         required.add(MODULE_MEMORY)
@@ -283,11 +315,13 @@ def required_modules(
         # As consultas de listagem têm uma gramática conservadora própria. Ela
         # também é usada aqui para negar rapidamente uma leitura sem `acesse`,
         # evitando carregar o modelo só para descobrir que falta permissão.
-        from core.direct_actions import module_list_action
+        from core.direct_actions import module_list_action, student_report_arguments
 
         listed = module_list_action(clause)
         if listed is not None:
             required.add(listed[2])
+        if not has_attachment and student_report_arguments(clause) is not None:
+            required.add(MODULE_KNOWLEDGE)
         action = bool(re.search(_ACTION, clause))
         owned_source = bool(
             re.search(

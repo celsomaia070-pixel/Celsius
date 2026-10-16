@@ -37,7 +37,7 @@ from core.proactive_notifications import ProactiveNotificationService
 from core.relationships import RelationshipService, get_relationship_service
 from core.resource_access import LOCAL, SYSTEM, bind_principal, principal_for_user, require_module
 from core.settings import get_settings
-from core.tts import TTSVoiceConfig, create_tts_provider
+from core.tts import ConfiguredTTSProvider, audio_mime_type
 from core.users import UserRole, UserService
 from core.web_api.admin_dashboard import router as admin_router
 from core.web_api.agenda import agenda_event_payload
@@ -170,17 +170,7 @@ def create_app(
     )
     if getattr(chat_coordinator, "memory_service", None) is None:
         chat_coordinator.memory_service = memory_service
-    voice = settings.voice
-    tts_provider = tts_provider or create_tts_provider(
-        TTSVoiceConfig(
-            voice=voice.voice,
-            rate=voice.rate,
-            pitch=voice.pitch,
-            volume=voice.volume,
-            provider=voice.provider,
-            profile=voice.profile,
-        )
-    )
+    tts_provider = tts_provider or ConfiguredTTSProvider(settings)
     if agenda_service is None:
         agenda_service = (
             get_agenda_service()
@@ -427,7 +417,7 @@ def create_app(
                     server.publish_response(text, kind="assistant", attachments=attachments)
                     try:
                         audio = await tts_provider.synthesize(text)
-                        server.publish_audio(audio, mime_type="audio/mpeg")
+                        server.publish_audio(audio, mime_type=audio_mime_type(audio))
                     except Exception as exc:
                         logger.warning("Audio movel nao foi gerado: %s", exc)
                     partial_by_job.pop(job_id, None)
@@ -441,6 +431,9 @@ def create_app(
                     server.publish_response("Resposta interrompida no computador.", kind="error")
                     partial_by_job.pop(job_id, None)
                     mobile_bridge.finish_job(job_id)
+        except asyncio.CancelledError:
+            # O encerramento do transporte cancela a espera; a limpeza já recolhe os filhos.
+            pass
         finally:
             await subscription.__aexit__(None, None, None)
 
@@ -450,9 +443,21 @@ def create_app(
         reminder_task = asyncio.create_task(watch_agenda_reminders())
         mobile_response_task = asyncio.create_task(forward_mobile_responses())
         agent_schedule_task = asyncio.create_task(run_agent_schedules())
+        voice_warmup_task = None
+        if settings.voice.enabled and settings.voice.provider in {"supertonic3", "piper"}:
+            from core.extra_voice_tts import warm_selected_local_voice
+
+            # A primeira leitura manual não deve esperar o carregamento dos pesos.
+            voice_warmup_task = asyncio.create_task(
+                asyncio.to_thread(warm_selected_local_voice, settings)
+            )
         try:
             yield
         finally:
+            if voice_warmup_task is not None:
+                voice_warmup_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await voice_warmup_task
             await asyncio.to_thread(_app.state.whatsapp_service.shutdown)
             reminder_task.cancel()
             mobile_response_task.cancel()
@@ -553,8 +558,17 @@ def create_app(
                 content={"ok": False, "error": "Origem nao autorizada."},
             )
 
-        candidate = request_token(request)
-        account = app.state.user_service.validate_token(candidate) if candidate else None
+        # The web client normally sends Bearer, but browser requests may use
+        # only the HttpOnly access_token cookie (e.g. downloads and session
+        # restoration). Never bind those authenticated operations to LOCAL:
+        # otherwise their data scope could fall back to the shared legacy DB.
+        authorization = request.headers.get("authorization", "")
+        user_token = (
+            authorization.removeprefix("Bearer ").strip()
+            if authorization.startswith("Bearer ")
+            else request.cookies.get("access_token", "").strip()
+        )
+        account = app.state.user_service.validate_token(user_token) if user_token else None
         principal = principal_for_user(account) if account else LOCAL
         resolver = app.state.user_service.get_user if account else None
         with bind_principal(principal, resolver):
@@ -875,16 +889,11 @@ def create_app(
                     break
                 receive_task = asyncio.create_task(websocket.receive_json())
                 event_task = asyncio.create_task(queue.get())
-                done, pending = await asyncio.wait(
-                    (receive_task, event_task),
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                for task in pending:
-                    task.cancel()
-                for task in pending:
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
                 try:
+                    done, _ = await asyncio.wait(
+                        (receive_task, event_task),
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
                     if not authorized():
                         await websocket.close(code=1008, reason="Sessao encerrada.")
                         break
@@ -898,6 +907,19 @@ def create_app(
                             )
                 except WebSocketDisconnect:
                     break
+                finally:
+                    # If the websocket server is cancelled during asyncio.wait,
+                    # never leave an orphan receive task with an unhandled
+                    # WebSocketDisconnect. Gather also consumes exceptions from
+                    # tasks which completed immediately before cancellation.
+                    for task in (receive_task, event_task):
+                        if not task.done():
+                            task.cancel()
+                    from anyio import CancelScope
+
+                    # AnyIO pode repetir o cancelamento em cada await; terminar a limpeza dos filhos.
+                    with CancelScope(shield=True):
+                        await asyncio.gather(receive_task, event_task, return_exceptions=True)
         finally:
             await subscription.__aexit__(None, None, None)
 

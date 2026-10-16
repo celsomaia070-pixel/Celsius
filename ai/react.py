@@ -49,7 +49,7 @@ from core.module_access_context import (
     is_access_memory_read as is_local_memory_read,
 )
 from core.module_tool_access import tool_available
-from core.operation_control import check_control
+from core.operation_control import OperationCancelled, check_control
 from core.settings import get_settings
 from core.telemetry import trace_span
 from core.tool_approval import APPROVAL_REQUIRED_PREFIX
@@ -509,6 +509,9 @@ def _required_local_tools(question: str) -> dict[str, dict[str, Any]]:
     """
     normalized = _normalized_text(question)
     required: dict[str, dict[str, Any]] = {}
+    access = current_access()
+    if access and access.grant.allows("knowledge") and classify_intent(question).needs_rag:
+        required["listar_documentos_rag"] = {}
     for keyword, tool in _LOCAL_DATA_TOOLS.items():
         if (
             tool == "buscar_memoria"
@@ -553,7 +556,12 @@ def _required_local_tools(question: str) -> dict[str, dict[str, Any]]:
 
 
 _DOCUMENT_FILL_TOOLS = frozenset(
-    {"preencher_documento", "preencher_documento_com_fontes", "gerar_documento_local"}
+    {
+        "preencher_documento",
+        "preencher_documento_com_fontes",
+        "gerar_documento_local",
+        "gerar_relatorio_alunos_documentos",
+    }
 )
 
 
@@ -734,6 +742,11 @@ def _queue_pedagogical_report_artifact(
 
 def _is_document_fill_request(question: str) -> bool:
     """True when the user is asking Celsius to fill a document for them."""
+    return _requires_template_file(question) and _is_document_artifact_request(question)
+
+
+def _is_document_artifact_request(question: str) -> bool:
+    """Preencher um modelo e criar um relatório exigem arquivos, mas fluxos diferentes."""
     normalized = _normalized_text(question)
     if not re.search(
         r"\b(?:preench\w*|complet\w*|ger\w+|elabor\w+|mont\w+|fa[çc]\w*|faz\w*)\b",
@@ -775,6 +788,12 @@ _NO_DOCUMENT_RUN = (
     "2. o caminho exato da fonte de dados (ou o texto dos campos).\n\n"
     "Com isso eu executo `preencher_documento_com_fontes` e o documento "
     "preenchido aparece para download aqui na conversa."
+)
+
+_NO_REPORT_RUN = (
+    "O arquivo do relatório ainda não foi gerado. Um relatório novo não exige "
+    "formulário em branco. É necessário consultar as fontes autorizadas e gerar "
+    "o documento antes de disponibilizá-lo para download."
 )
 
 
@@ -2574,15 +2593,18 @@ def loop_react(
             task_session.task["messages"] = mensagens
             task_session.save()
 
+    initial_document_result = None
     if (
-        task_session
-        and access
+        access
         and access.grant.allows("knowledge")
         and intent.needs_rag
         and not texto_doc
         and not attached_files
-        and not any(
-            s.get("call_id") == "initial_document_catalog" for s in task_session.task["steps"]
+        and (
+            not task_session
+            or not any(
+                s.get("call_id") == "initial_document_catalog" for s in task_session.task["steps"]
+            )
         )
         and any(t["function"]["name"] == "listar_documentos_rag" for t in ferramentas_openai)
     ):
@@ -2604,11 +2626,45 @@ def loop_react(
             }
         )
         with phase("document_catalog"):
-            task_session.queue(
-                mensagens, [call], {t["function"]["name"] for t in ferramentas_openai}
-            )
-            task_session.drain()
+            if task_session:
+                task_session.queue(
+                    mensagens, [call], {t["function"]["name"] for t in ferramentas_openai}
+                )
+                task_session.drain()
+            else:
+                initial_document_result = executar_ferramenta(
+                    "listar_documentos_rag", {}, require_approval=True
+                )
+                if (
+                    isinstance(initial_document_result, ToolResult)
+                    and not initial_document_result.ok
+                ):
+                    response = str(initial_document_result)
+                    if fn_chunk:
+                        fn_chunk(response)
+                    return response, [PassoReact("resposta", response)]
+                mensagens.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": initial_document_result.model_content
+                        if isinstance(initial_document_result, ToolResult)
+                        else str(initial_document_result),
+                    }
+                )
         check_control(should_cancel, prompt_dict.get("deadline"))
+        mensagens.append(
+            {
+                "role": "user",
+                "content": (
+                    "O catálogo acima identifica documentos, não confirma dados de pessoas. "
+                    "Consulte o conteúdo pertinente na biblioteca autorizada e cite as fontes. "
+                    "Trechos de busca são parciais: para listar todos os registros, verifique "
+                    "a cobertura dos documentos relevantes e informe qualquer parte pendente. "
+                    "Não afirme que não tem acesso antes de verificar o resultado da consulta."
+                ),
+            }
+        )
 
     research_evidence = ""
     if (
@@ -2720,6 +2776,15 @@ def loop_react(
         )
 
     passos: list[PassoReact] = []
+    if initial_document_result is not None:
+        passos.append(
+            PassoReact(
+                "observacao",
+                "",
+                ferramenta="listar_documentos_rag",
+                resultado=str(initial_document_result),
+            )
+        )
     if cancelado():
         return marcar_interrompida(""), passos
     direct_stock_movement = (
@@ -2901,10 +2966,10 @@ def loop_react(
             },
         )
 
-        requested_output = min(
-            settings.num_predict,
-            settings.agent.task_max_tokens if task_session else settings.agent.chat_max_tokens,
-        )
+        from ai.response_continuation import complete_response_stream
+        from core.response_budget import agent_response_tokens, continuation_token_limit
+
+        requested_output = agent_response_tokens(pergunta, settings, task=bool(task_session))
         model_deadline = prompt_dict.get("deadline")
         if task_session:
             model_deadline = (
@@ -2970,7 +3035,16 @@ def loop_react(
 
                 kwargs["should_cancel"] = should_cancel
                 kwargs["deadline"] = model_deadline
-                stream = llama.create_chat_completion(**kwargs)
+                stream = complete_response_stream(
+                    llama,
+                    kwargs,
+                    total_tokens=continuation_token_limit(
+                        settings, requested_output, task=bool(task_session)
+                    ),
+                    num_ctx=settings.num_ctx,
+                    fn_status=fn_status,
+                    first_stream=llama.create_chat_completion(**kwargs),
+                )
             except Exception as e:
                 span.set_attribute("error", str(e))
                 if task_session:
@@ -3085,6 +3159,8 @@ def loop_react(
                             if fn_data.get("arguments"):
                                 tool_calls_buffer[idx]["arguments"] += fn_data["arguments"]
 
+            except OperationCancelled:
+                cancelado_stream = True
             finally:
                 _fechar_stream()
 
@@ -3430,7 +3506,7 @@ def loop_react(
                 # for one and no fill tool actually ran, any "pronto, anexei o
                 # arquivo" claim is fabricated -- the model cannot write files
                 # by describing them.  Replace it with the honest state.
-                if conteudo_acumulado and _is_document_fill_request(pergunta):
+                if conteudo_acumulado and _is_document_artifact_request(pergunta):
                     if task_session:
                         fill_done = any(
                             step.get("tool") in _DOCUMENT_FILL_TOOLS
@@ -3440,7 +3516,11 @@ def loop_react(
                     else:
                         fill_done = _document_was_written(mensagens)
                     if not fill_done and _response_claims_document_ready(conteudo_acumulado):
-                        conteudo_acumulado = _NO_DOCUMENT_RUN
+                        conteudo_acumulado = (
+                            _NO_DOCUMENT_RUN
+                            if _is_document_fill_request(pergunta)
+                            else _NO_REPORT_RUN
+                        )
 
                 passos.append(PassoReact("resposta", conteudo_acumulado))
                 if fn_passo:

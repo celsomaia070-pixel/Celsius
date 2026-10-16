@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote, unquote
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
@@ -14,6 +14,10 @@ from core.chat_attachments import AttachmentError
 from core.chat_service import ChatBusyError, ChatNotFoundError
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+class MessageFeedbackRequest(BaseModel):
+    rating: Literal["up", "down"] | None
 
 
 class ChatMessageRequest(BaseModel):
@@ -145,6 +149,31 @@ async def send_message(payload: ChatMessageRequest, request: Request) -> dict:
     except (AttachmentError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "job": job}
+
+
+@router.post("/conversations/{conversation_id}/messages/{message_id}/feedback")
+async def rate_message(
+    conversation_id: str, message_id: str, payload: MessageFeedbackRequest, request: Request
+) -> dict:
+    """Voto privado no histórico local; não envia resposta nem dados a terceiros."""
+    coordinator = request.app.state.chat_coordinator
+    try:
+        # As verificações de proprietário ocorrem no ConversationManager.
+        message = await run_in_threadpool(
+            coordinator.conversations.rate_assistant_message,
+            conversation_id,
+            message_id,
+            payload.rating,
+        )
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=404, detail="Resposta não encontrada nesta conta.") from exc
+    if message is None:
+        raise HTTPException(status_code=404, detail="Resposta não encontrada nesta conta.")
+    return {
+        "ok": True,
+        "message_id": message["id"],
+        "rating": message["metadata"].get("user_rating"),
+    }
 
 
 @router.get("/jobs/{job_id}")

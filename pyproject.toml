@@ -51,6 +51,13 @@ dependencies = [
 # lazy (veja core/extras.py e os processors), entao a instalacao base nao
 # quebra quando um binario extra esta ausente.
 [project.optional-dependencies]
+
+# Instalado somente no runtime local separado, compatível com Python 3.10–3.13.
+kokoro = [
+    "kokoro-onnx==0.6.1; python_version < '3.14'",
+    "onnxruntime>=1.20.1,<2.0; python_version < '3.14'",
+    "numpy>=2.0.2,<3.0; python_version < '3.14'",
+]
 docker = [
     "docker>=7.0,<10.0",
 ]

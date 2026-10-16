@@ -47,6 +47,8 @@ Use este indice para encontrar rapidamente o guia certo.
 
 ## Para Distribuir
 
+- [Instalar em outro PC pelo GitHub](INSTALAR_OUTRO_PC.md): preparação Windows,
+  modelos, vozes, WhatsApp e transferência privada dos dados.
 - [Build e instalador](BUILD.md): PyInstaller, Inno Setup, modelos e licencas.
 - [WhatsApp](whatsapp.md): ponte, pareamento e limites da integracao.
 

@@ -1,7 +1,7 @@
 # Celsius — diagnóstico e plano de evolução empresarial
 
 Inspeção inicial: 07/10/2026 (revisão 2, comparação com Muse Spark).
-**Situação atualizada em 12/10/2026 — revisão 3:** E0 concluída no escopo local; E1–E4
+**Situação atualizada em 13/10/2026 — revisão 4:** E0 concluída no escopo local; E1–E4
 continuam em andamento, com vários recortes técnicos validados. E5.1–E5.5 possuem recortes
 automatizados, porém o aceite real de `Biblia.pdf` (João 4:12–33) está **reprovado e adiado**.
 E6.1–E6.9 têm entregas de pesquisa/segurança/idempotência validadas em recortes, mas a E6
@@ -12,10 +12,22 @@ com testes de JSON inválido e reversão atômica, **sem criar índices na insta
 E7.4 mediu custo de escrita e validou backup/restauração/rollback em cópias
 fictícias. E7.5 validou WAL multiprocessos e crash simulado, sem homologação
 física entre serviços. E7.6 mediu o pipeline RAG em dados sintéticos e fez
-comparação exploratória de inferência GGUF local CPU/GPU Vulkan com RSS;
-qualidade semântica real, VRAM e aceite operacional ainda pendentes.
-E8 e E9 permanecem pendentes. Nenhum resultado de teste equivale a homologação integral.
+comparação exploratória de inferência GGUF local CPU/GPU Vulkan com RSS.
+**E7.7** mediu qualidade de recuperação com Qwen3 Embedding real em 12 casos
+fictícios, estritamente offline; reranker, VRAM e aceite amplo seguem pendentes.
+**E8.1** realizou pré-auditoria estática de privacidade do bundle antigo;
+instalador novo, assinatura e aceite de E8 e E9 permanecem pendentes. Nenhum resultado de teste equivale a homologação integral.
 **Registro detalhado e fonte de verdade:** [progresso empresarial](enterprise-progress.md).
+
+**Complemento iniciado em 13/10/2026:** [Celsius ML Intelligence — etapas ML.0–ML.11](PLANO_ML_INTELLIGENCE.md).
+Reaproveita roteamento/embeddings/agentes existentes, prioriza classificação leve na CPU e
+avaliação no Ryzen 5 5500/RX 7600, com integração a E3/E5/E7/E8/E9. Baseline real e
+correções locais em [diagnóstico ML.0](ML0_DIAGNOSTICO_DECISAO.md). Catálogo público
+em cache preservou as 115 decisões e reduziu primeira seleção de 67,53 s para 0,85 s
+em novo processo, após carga do encoder. Inferência GGUF CPU/Vulkan medida em escopo
+curto; faltam CI (ML.0.4), primeiro conteúdo/contextos maiores e medições completas
+dos canais. Treinamento/ativação aguardam os gates. Não substitui E0–E9
+nem encerra aceites reais pendentes. ML.9 (privacidade) e ML.8 (medição) são transversais.
 
 ## O que mudou nesta revisão
 
@@ -230,8 +242,8 @@ Não é necessário terminar toda a reorganização para corrigir integridade ou
 | E4 | E1; contratos de E2 | Um fluxo completo por módulo, começando pelos do piloto | Em andamento |
 | E5 | E1; E3; fontes de E4 | PDF correto, estado de conversa e validação do objetivo | E5.1–E5.5 com recortes técnicos automatizados; aceite real de `Biblia.pdf` João 4:12–33 **reprovado e adiado**; E5 global aberta |
 | E6 | E1; E2; validadores de E5 | Pesquisa fundamentada e entrega sem repetir efeitos | E6.1–E6.9 com recortes automatizados e pesquisa pública verificada; idempotência Web/WhatsApp endurecida, sem alegar entrega exatamente uma vez. Reconexão física/WhatsApp real e gate documental E5 pendentes para E6 global |
-| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1–E7.5: escala, índices parciais, WAL, recuperação em bancos sintéticos. **E7.6:** [RAG híbrido sintético e inferência GGUF local CPU/GPU](E76_BENCHMARK_RAG_CPU_GPU.md), com tempos, fonte proxy e snapshots RSS. Falta corpus real offline com gabarito, VRAM medida, amostragem robusta e homologação operacional. [Checklist de implantação](E74_INDEX_ROLLOUT_CHECKLIST.md); índices reais não ativados |
-| E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | Pendente |
+| E7 | E2–E5 no cenário medido | Carga sintética e comparação CPU/GPU | E7.1–E7.5: escala, índices parciais, WAL e recuperação sintética. **E7.6:** [benchmark RAG/CPU/GPU](E76_BENCHMARK_RAG_CPU_GPU.md). **E7.7:** [embedding Qwen real, offline, com 12 fontes e gabarito](E77_OFFLINE_SEMANTIC_RAG.md); densidade/latência medidas; reranker real não disponível no cache, VRAM, corpus maior e homologação operacional pendentes. [Checklist](E74_INDEX_ROLLOUT_CHECKLIST.md); índices reais não ativados |
+| E8 | Contratos estáveis do escopo distribuído | Build sem dados privados, dependências e instalador | **E8.1:** [pré-auditoria estática da distribuição antiga](E81_BUNDLE_PRIVACY_PREFLIGHT.md), 7.391 arquivos e zero violações dos padrões definidos. Não é build atual nem certificação de privacidade; compilação nova, self-test, instalação, assinatura e aceite real pendentes |
 | E9 | Etapas aprovadas no escopo do piloto | Piloto, comparação e dossiê | Pendente |
 
 Empacotamento seguro, correção de falha de autorização e tratamento de dados não aguardam uma

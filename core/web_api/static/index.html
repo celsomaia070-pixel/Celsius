@@ -8,7 +8,10 @@
     <title>Celsius Project AI</title>
     <link rel="icon" href="/app/assets/brand.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/app/assets/app.css?v=20261010.relationship-pages">
-    <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261013.frontend-v3">
+    <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261015.composer-3">
+    <link rel="stylesheet" href="/app/assets/appearance.css?v=20261015.1">
+    <link rel="stylesheet" href="/app/assets/composer.css?v=20261015.1">
+    <link rel="stylesheet" href="/app/assets/response-actions.css?v=20261015.2">
   </head>
   <body data-theme="light">
     <!-- LOGIN SCREEN -->
@@ -166,12 +169,10 @@
               <span class="status-dot"></span>
               <span>IA local</span>
             </div>
-            <div class="theme-switch" role="group" aria-label="Modo de exibicao">
-              <button type="button" data-theme-option="light" aria-pressed="true">LIGHT</button>
-              <button type="button" data-theme-option="dark" aria-pressed="false">DARK</button>
-              <button type="button" data-theme-option="orange" aria-pressed="false">ORANGE</button>
-              <button type="button" data-theme-option="green" aria-pressed="false">GREEN</button>
-            </div>
+            <button class="appearance-open" data-open-appearance type="button" aria-haspopup="dialog" aria-controls="appearance-dialog">
+              <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z"/></svg>Aparência</span>
+              <small id="appearance-palette-name">Celsius</small>
+            </button>
           </div>
         </div>
       </aside>
@@ -193,6 +194,7 @@
             </button>
             <div class="user-dropdown" id="user-dropdown" hidden>
               <button id="user-profile-btn" type="button">Meu perfil</button>
+              <button data-open-appearance type="button" aria-haspopup="dialog" aria-controls="appearance-dialog">Aparência</button>
               <button class="icon-button notification-bell" id="notification-bell" type="button" aria-label="Notificações" title="Notificações">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
                 <span>Notificações</span><span class="notification-badge" id="notification-badge" hidden>0</span>
@@ -753,6 +755,7 @@
           <div class="composer-wrap">
             <div class="attachment-list" id="attachment-list" aria-live="polite"></div>
             <div class="composer-options" id="celsius-composer-options">
+              <button type="button" id="home-search-chip" class="home-search-chip" title="Abrir pesquisa nos documentos locais"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><span>Pesquisar documentos</span></button>
               <label class="model-control" title="Escolher o modelo usado nesta conversa">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
                 <span class="visually-hidden">Modelo de linguagem</span>
@@ -783,7 +786,7 @@
               <button class="icon-button composer-action" id="attach-button" type="button" aria-label="Anexar arquivo" title="Anexar arquivo">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               </button>
-              <textarea id="message-input" rows="1" maxlength="20000" placeholder="Digite um comando ou fale agora..." aria-label="Mensagem para o Celsius"></textarea>
+              <textarea id="message-input" rows="1" maxlength="20000" placeholder="Converse com o Celsius…" aria-label="Mensagem para o Celsius"></textarea>
               <button class="icon-button composer-action voice-input-button" id="voice-input-button" type="button" aria-label="Fazer pergunta por audio" title="Fazer pergunta por audio">
                 <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>
                 <svg class="stop-recording-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
@@ -793,13 +796,12 @@
                 <svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
               </button>
               <input id="file-input" type="file" multiple hidden>
-              <button type="button" id="home-search-chip" class="home-search-chip" title="Abrir pesquisa nos documentos locais"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg><span>Pesquisar localmente</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
               <button class="work-mode-toggle" id="work-mode-toggle" type="button" aria-pressed="false" aria-label="Ativar modo Work" title="Work: planeja e acompanha tarefas com agentes especializados">
                 <svg class="work-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
                 <span class="work-label">Work</span>
                 <span class="work-indicator" id="work-indicator" hidden aria-hidden="true"></span>
               </button>
-              <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Opções de modelo, voz e Jarvis" title="Opções de modelo, voz e Jarvis"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M4 12H2m20 0h-2M12 4V2m0 20v-2M6 6 4 4m16 16-2-2M18 6l2-2M4 20l2-2"/></svg></button>
+              <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Mais opções: documentos, modelo e voz" title="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
             </div>
             <p class="composer-note"><span id="voice-input-status" class="voice-input-status" hidden></span><span id="composer-default-note">Respostas geradas localmente podem conter imprecisoes.</span></p>
           </div>
@@ -996,20 +998,29 @@
               <option value="pt-BR-FranciscaNeural">Francisca Neural</option>
               <option value="pt-BR-BrendaNeural">Brenda Neural</option>
               <option value="pt-BR-DonatoNeural">Donato Neural</option>
+              <option value="pf_dora" data-provider="kokoro-onnx">Kokoro Dora (local)</option>
+              <option value="pm_alex" data-provider="kokoro-onnx">Kokoro Alex (local)</option>
+              <option value="pm_santa" data-provider="kokoro-onnx">Kokoro Santa (local)</option>
             </select>
           </div>
           <div class="settings-field">
             <label>Velocidade</label>
-            <input type="text" id="settings-voice-rate" value="+5%">
+            <input type="text" id="settings-voice-rate" value="+5%" placeholder="-20% ou +20%">
+            <small>Exemplos: -20% mais devagar, +20% mais rápido. Supertonic reduz até -30%.</small>
           </div>
           <div class="settings-field">
             <label>Tom da voz</label>
-            <input type="text" id="settings-voice-pitch" value="-2Hz">
+            <input type="text" id="settings-voice-pitch" value="-2Hz" placeholder="+2st ou +20Hz">
+            <small id="settings-voice-pitch-hint">Supertonic e Chatterbox: use +2st ou -2st para mudar o tom (até 5 semitons). No Kokoro, tom indisponível.</small>
           </div>
           <div class="settings-field">
             <label>Volume</label>
-            <input type="text" id="settings-voice-volume" value="+0%">
+            <input type="text" id="settings-voice-volume" value="+0%" placeholder="-30% ou +30%">
+            <small>Exemplos: -30% mais baixo, +30% mais alto. A prévia já usa esses valores; salve para usar nas respostas.</small>
           </div>
+          <p class="settings-hint" id="settings-voice-description"></p>
+          <button class="secondary-command" id="settings-voice-preview" type="button">Ouvir prévia</button>
+          <span id="settings-voice-preview-status" role="status" aria-live="polite"></span>
         </div>
 
         <div class="settings-section">
@@ -1493,8 +1504,49 @@
         <button class="primary-command" id="whatsapp-connect" type="button">Conectar</button>
       </div>
     </dialog>
+    <dialog class="appearance-dialog" id="appearance-dialog" aria-labelledby="appearance-title" aria-describedby="appearance-description">
+      <header class="appearance-header">
+        <div><h2 id="appearance-title">Seu Celsius, do seu jeito</h2><p id="appearance-description">Cores e leitura com prévia imediata, só neste navegador.</p></div>
+        <button class="appearance-close" id="appearance-close" type="button" aria-label="Fechar aparência" autofocus>×</button>
+      </header>
+      <div class="appearance-body">
+        <label class="appearance-field">Modo de exibição
+          <select data-appearance="mode"><option value="light">Claro</option><option value="dark">Escuro</option><option value="system">Automático — seguir o sistema</option></select>
+        </label>
+        <fieldset><legend>Paleta de cores</legend><div class="appearance-palettes" id="appearance-palettes"></div>
+          <p class="appearance-help">Escolher uma paleta redefine as cores personalizadas. Os ajustes de leitura são preservados.</p>
+        </fieldset>
+        <fieldset><legend>Cores personalizadas</legend>
+          <p class="appearance-help" id="appearance-custom-mode"></p>
+          <div class="appearance-colors">
+            <label>Destaque<input type="color" data-appearance-color="accent" value="#6455fa"><output>#6455FA</output></label>
+            <label>Fundo<input type="color" data-appearance-color="background" value="#fafbff"><output>#FAFBFF</output></label>
+            <label>Painéis<input type="color" data-appearance-color="surface" value="#ffffff"><output>#FFFFFF</output></label>
+            <label>Texto<input type="color" data-appearance-color="text" value="#141414"><output>#141414</output></label>
+          </div>
+          <p class="appearance-help">Cores sem contraste suficiente são ajustadas para manter o texto legível.</p>
+        </fieldset>
+        <fieldset><legend>Leitura da conversa</legend>
+          <div class="appearance-options">
+            <label class="appearance-field">Mensagens<select data-appearance="layout"><option value="clean">Sem caixas</option><option value="bubbles">Balão só nas minhas mensagens</option></select></label>
+            <label class="appearance-field">Espaçamento<select data-appearance="density"><option value="comfortable">Confortável</option><option value="compact">Compacto</option></select></label>
+            <label class="appearance-field">Largura<select data-appearance="width"><option value="reading">Foco na leitura</option><option value="wide">Ampla</option><option value="full">Toda a largura</option></select></label>
+            <label class="appearance-field">Tamanho do texto<select data-appearance="fontSize"><option value="14">Pequeno · 14</option><option value="16">Padrão · 16</option><option value="18">Grande · 18</option><option value="20">Maior · 20</option></select></label>
+          </div>
+          <label class="appearance-check"><input type="checkbox" data-appearance="reducedMotion">Reduzir animações e transições</label>
+        </fieldset>
+        <section class="appearance-preview" aria-label="Prévia da conversa">
+          <small>PRÉVIA DA CONVERSA</small>
+          <div class="appearance-preview-user"><strong>Você</strong><p>Como podemos organizar o dia?</p></div>
+          <div><strong>Celsius</strong><p>Podemos começar pelas prioridades. Uma conversa leve, com espaço para suas ideias.</p></div>
+        </section>
+      </div>
+      <footer class="appearance-footer"><p id="appearance-status" role="status" aria-live="polite"></p><button class="appearance-reset" id="appearance-reset" type="button">Restaurar padrão</button></footer>
+    </dialog>
     <div class="toast-region" id="toast-region" aria-live="assertive"></div>
-    <script src="/app/assets/app.js?v=20261013.home-v3" defer></script>
+    <script src="/app/assets/appearance.js?v=20261015.1" defer></script>
+    <script src="/app/assets/app.js?v=20261015.piper-br-1" defer></script>
+    <script src="/app/assets/response-actions.js?v=20261015.3" defer></script>
     <script src="/app/assets/celsius-home.js?v=20261013.home-v3" defer></script>
   </body>
 </html>

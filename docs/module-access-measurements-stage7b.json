@@ -1,0 +1,442 @@
+{
+  "schema_version": 1,
+  "date": "2026-10-04",
+  "scope": "isolated synthetic data; real dependencies; no live transport; no global changes",
+  "local": {
+    "policy_off_same_code": {
+      "identity": {
+        "samples": 15,
+        "median_ms": 149.007,
+        "p95_ms": 154.439,
+        "max_ms": 154.439,
+        "last_timings": {
+          "phases_ms": {
+            "routing": 0.055
+          },
+          "first_token_ms": 95.28640000098676,
+          "first_visible_token_ms": 95.28790000149456,
+          "total_ms": 147.25230000112788,
+          "model_state": "not_used"
+        }
+      },
+      "capabilities": {
+        "samples": 15,
+        "median_ms": 148.223,
+        "p95_ms": 152.952,
+        "max_ms": 152.952,
+        "last_timings": {
+          "phases_ms": {
+            "routing": 0.071
+          },
+          "first_token_ms": 95.80860000096436,
+          "first_visible_token_ms": 95.8096000013029,
+          "total_ms": 148.1751000010263,
+          "model_state": "not_used"
+        }
+      },
+      "legacy_capabilities": {
+        "samples": 15,
+        "median_ms": 148.494,
+        "p95_ms": 176.656,
+        "max_ms": 176.656,
+        "last_timings": {
+          "phases_ms": {
+            "routing": 0.063
+          },
+          "first_token_ms": 96.29370000038762,
+          "first_visible_token_ms": 96.2945999999647,
+          "total_ms": 147.36850000008417,
+          "model_state": "not_used"
+        }
+      }
+    },
+    "identity": {
+      "samples": 15,
+      "median_ms": 147.595,
+      "p95_ms": 151.006,
+      "max_ms": 151.006,
+      "last_timings": {
+        "phases_ms": {
+          "module_access": 0.068,
+          "routing": 0.102
+        },
+        "first_token_ms": 98.90850000010687,
+        "first_visible_token_ms": 98.91030000108003,
+        "total_ms": 149.0936000009242,
+        "model_state": "not_used"
+      }
+    },
+    "capabilities": {
+      "samples": 15,
+      "median_ms": 147.973,
+      "p95_ms": 151.162,
+      "max_ms": 151.162,
+      "last_timings": {
+        "phases_ms": {
+          "module_access": 0.074,
+          "routing": 0.112
+        },
+        "first_token_ms": 97.91080000104557,
+        "first_visible_token_ms": 97.9116000016802,
+        "total_ms": 148.815000000468,
+        "model_state": "not_used"
+      }
+    },
+    "legacy_capabilities": {
+      "samples": 15,
+      "median_ms": 148.529,
+      "p95_ms": 163.951,
+      "max_ms": 163.951,
+      "last_timings": {
+        "phases_ms": {
+          "module_access": 0.078,
+          "routing": 0.119
+        },
+        "first_token_ms": 100.07080000104907,
+        "first_visible_token_ms": 100.07150000092224,
+        "total_ms": 149.7682999997778,
+        "model_state": "not_used"
+      }
+    },
+    "denial_inventory": {
+      "samples": 15,
+      "median_ms": 147.399,
+      "p95_ms": 162.014,
+      "max_ms": 162.014,
+      "last_timings": {
+        "phases_ms": {
+          "module_access": 0.178,
+          "routing": 0.245
+        },
+        "first_token_ms": 99.52250000060303,
+        "first_visible_token_ms": 99.52340000018012,
+        "total_ms": 149.13390000037907,
+        "model_state": "not_used"
+      }
+    },
+    "inventory_pdf": {
+      "samples": 3,
+      "median_ms": 426.314,
+      "p95_ms": 1293.904,
+      "max_ms": 1293.904,
+      "last_timings": {
+        "phases_ms": {
+          "module_access": 0.202,
+          "routing": 0.331,
+          "classification": 0.016,
+          "memory": 0.001
+        },
+        "first_token_ms": 370.74289999873145,
+        "first_visible_token_ms": 370.7450999991124,
+        "total_ms": 421.0672999997769,
+        "model_state": "not_used"
+      },
+      "verified_file": true,
+      "scope": "real coordinator/tools/persistence; includes file verification; no model"
+    },
+    "inventory_docx": {
+      "samples": 3,
+      "median_ms": 361.709,
+      "p95_ms": 462.42,
+      "max_ms": 462.42,
+      "last_timings": {
+        "phases_ms": {
+          "module_access": 0.192,
+          "routing": 0.319,
+          "classification": 0.015,
+          "memory": 0.001
+        },
+        "first_token_ms": 289.5054999989952,
+        "first_visible_token_ms": 289.5070999984455,
+        "total_ms": 341.83219999977155,
+        "model_state": "not_used"
+      },
+      "verified_file": true,
+      "scope": "real coordinator/tools/persistence; includes file verification; no model"
+    },
+    "attached_form": {
+      "samples": 3,
+      "median_ms": 147.538,
+      "p95_ms": 164.17,
+      "max_ms": 164.17,
+      "verified_file": true,
+      "original_preserved": true,
+      "scope": "real attached-form tool/validation/registration; supplied fields; no LLM planning"
+    }
+  },
+  "native": {
+    "model_id": "qwen-heretic-q4_k_m",
+    "parameters": {
+      "n_ctx": 16384,
+      "n_gpu_layers": -1,
+      "n_batch": 1024,
+      "n_threads": 0,
+      "use_mmap": true,
+      "use_mlock": true
+    },
+    "warm_up_on_load": true,
+    "scope": "configured real GGUF; offline; router held to same model; no tools/RAG/memory",
+    "load": {
+      "phases_ms": {
+        "model_wait": 0.005,
+        "model_load": 7462.44
+      },
+      "first_token_ms": null,
+      "first_visible_token_ms": null,
+      "total_ms": 7462.534600001163,
+      "model_state": "cold"
+    },
+    "runtime": {
+      "loaded": true,
+      "model_id": "qwen-heretic-q4_k_m",
+      "gpu_offload_available": true,
+      "configured_gpu_layers": -1,
+      "cpu_fallback": false,
+      "inference_busy": false
+    },
+    "first_after_load": {
+      "timings": {
+        "phases_ms": {
+          "model_wait": 82.954,
+          "model_inference": 6302.68
+        },
+        "first_token_ms": 188.9897999990353,
+        "first_visible_token_ms": 188.99059999966994,
+        "total_ms": 6390.223499998683,
+        "model_state": "warm"
+      },
+      "characters": 802,
+      "answer_is_four": false,
+      "finish_reason": "stop",
+      "truncated": false,
+      "contains_reasoning_marker": false,
+      "cpu_machine_percent_mean": 3.63,
+      "process_rss_mb_after": 7120.8
+    },
+    "warm_arithmetic": {
+      "timings": {
+        "phases_ms": {
+          "model_wait": 0.004,
+          "model_inference": 5803.478
+        },
+        "first_token_ms": 97.34589999970922,
+        "first_visible_token_ms": 97.34649999882095,
+        "total_ms": 5807.498599999235,
+        "model_state": "warm"
+      },
+      "characters": 785,
+      "answer_is_four": false,
+      "finish_reason": "stop",
+      "truncated": false,
+      "contains_reasoning_marker": false,
+      "cpu_machine_percent_mean": 3.56,
+      "process_rss_mb_after": 7141.9
+    },
+    "warm_general": {
+      "timings": {
+        "phases_ms": {
+          "model_wait": 0.004,
+          "model_inference": 41006.787
+        },
+        "first_token_ms": 99.243500000739,
+        "first_visible_token_ms": 99.24400000090827,
+        "total_ms": 41033.36350000063,
+        "model_state": "warm"
+      },
+      "characters": 6145,
+      "answer_is_four": null,
+      "finish_reason": "length",
+      "truncated": true,
+      "contains_reasoning_marker": false,
+      "cpu_machine_percent_mean": 3.75,
+      "process_rss_mb_after": 7145.1
+    },
+    "common_pipeline": {
+      "arithmetic": {
+        "samples": 3,
+        "median_ms": 1374.308,
+        "p95_ms": 1462.277,
+        "max_ms": 1462.277,
+        "turns": [
+          {
+            "status": "completed",
+            "intent": "general",
+            "timings": {
+              "phases_ms": {
+                "module_access": 0.299,
+                "routing": 0.503,
+                "classification": 0.093,
+                "model_prepare": 0.029,
+                "memory": 0.001,
+                "tool_selection": 0.06,
+                "model_wait": 0.004,
+                "model_inference": 982.272
+              },
+              "first_token_ms": 1090.9582000003866,
+              "first_visible_token_ms": 1090.9773000003042,
+              "total_ms": 1452.8312999991613,
+              "model_state": "warm"
+            },
+            "characters": 1,
+            "answer_is_four": true,
+            "nonempty": true,
+            "agents": [],
+            "contains_tool_syntax": false,
+            "sentence_count": null,
+            "two_sentences": null
+          },
+          {
+            "status": "completed",
+            "intent": "general",
+            "timings": {
+              "phases_ms": {
+                "module_access": 0.2,
+                "routing": 0.384,
+                "classification": 0.093,
+                "model_prepare": 0.029,
+                "memory": 0.001,
+                "tool_selection": 0.04,
+                "model_wait": 0.004,
+                "model_inference": 989.629
+              },
+              "first_token_ms": 1072.3612000001594,
+              "first_visible_token_ms": 1072.3758999993152,
+              "total_ms": 1366.647999999259,
+              "model_state": "warm"
+            },
+            "characters": 1,
+            "answer_is_four": true,
+            "nonempty": true,
+            "agents": [],
+            "contains_tool_syntax": false,
+            "sentence_count": null,
+            "two_sentences": null
+          },
+          {
+            "status": "completed",
+            "intent": "general",
+            "timings": {
+              "phases_ms": {
+                "module_access": 0.206,
+                "routing": 0.409,
+                "classification": 0.092,
+                "model_prepare": 0.02,
+                "memory": 0.001,
+                "tool_selection": 0.04,
+                "model_wait": 0.004,
+                "model_inference": 988.225
+              },
+              "first_token_ms": 1066.448000001401,
+              "first_visible_token_ms": 1066.4620000006835,
+              "total_ms": 1368.7188000003516,
+              "model_state": "warm"
+            },
+            "characters": 1,
+            "answer_is_four": true,
+            "nonempty": true,
+            "agents": [],
+            "contains_tool_syntax": false,
+            "sentence_count": null,
+            "two_sentences": null
+          }
+        ]
+      },
+      "general": {
+        "samples": 3,
+        "median_ms": 3250.285,
+        "p95_ms": 3398.435,
+        "max_ms": 3398.435,
+        "turns": [
+          {
+            "status": "completed",
+            "intent": "general",
+            "timings": {
+              "phases_ms": {
+                "module_access": 0.147,
+                "routing": 0.319,
+                "classification": 0.088,
+                "model_prepare": 0.02,
+                "memory": 0.001,
+                "tool_selection": 0.039,
+                "model_wait": 0.003,
+                "model_inference": 3012.437
+              },
+              "first_token_ms": 1062.0225000002392,
+              "first_visible_token_ms": 1062.0321000005788,
+              "total_ms": 3390.5666999999085,
+              "model_state": "warm"
+            },
+            "characters": 345,
+            "answer_is_four": null,
+            "nonempty": true,
+            "agents": [],
+            "contains_tool_syntax": false,
+            "sentence_count": 2,
+            "two_sentences": true
+          },
+          {
+            "status": "completed",
+            "intent": "general",
+            "timings": {
+              "phases_ms": {
+                "module_access": 0.146,
+                "routing": 0.306,
+                "classification": 0.089,
+                "model_prepare": 0.021,
+                "memory": 0.001,
+                "tool_selection": 0.04,
+                "model_wait": 0.003,
+                "model_inference": 2862.18
+              },
+              "first_token_ms": 1061.457200001314,
+              "first_visible_token_ms": 1061.4674999997078,
+              "total_ms": 3243.9931000008073,
+              "model_state": "warm"
+            },
+            "characters": 313,
+            "answer_is_four": null,
+            "nonempty": true,
+            "agents": [],
+            "contains_tool_syntax": false,
+            "sentence_count": 2,
+            "two_sentences": true
+          },
+          {
+            "status": "completed",
+            "intent": "general",
+            "timings": {
+              "phases_ms": {
+                "module_access": 0.13,
+                "routing": 0.305,
+                "classification": 0.129,
+                "model_prepare": 0.03,
+                "memory": 0.001,
+                "tool_selection": 0.041,
+                "model_wait": 0.004,
+                "model_inference": 2505.195
+              },
+              "first_token_ms": 1055.7281999990664,
+              "first_visible_token_ms": 1055.7407999986026,
+              "total_ms": 2877.2847000000183,
+              "model_state": "warm"
+            },
+            "characters": 263,
+            "answer_is_four": null,
+            "nonempty": true,
+            "agents": [],
+            "contains_tool_syntax": false,
+            "sentence_count": 2,
+            "two_sentences": true
+          }
+        ]
+      },
+      "scope": "real common responder/ReAct/persistence; fixed configured model; no private context"
+    },
+    "cancellation": {
+      "observed": true,
+      "lock_released": true,
+      "after_request_ms": 0.022399999579647556,
+      "scope": "cancel after first native chunk; excludes loading/prefill before first chunk"
+    }
+  }
+}

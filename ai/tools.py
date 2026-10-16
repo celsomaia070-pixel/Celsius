@@ -643,6 +643,40 @@ def _tool_listar_documentos_rag() -> str:
     return get_document_library_service().list_text()
 
 
+def _tool_listar_alunos_documentos() -> str:
+    from core.documents import get_document_library_service
+
+    return get_document_library_service().list_students()
+
+
+def _tool_gerar_relatorio_alunos_documentos(formato: str = "docx") -> str:
+    from core.document_student_report import build_student_report
+    from core.documents import get_document_library_service
+    from core.module_tool_access import require_sources
+    from core.operation_control import check_control
+
+    if formato not in {"docx", "pdf"}:
+        raise ValueError("Formato inválido. Use docx ou pdf.")
+    require_sources("knowledge")
+    check_control()
+    content, count, partial = build_student_report(get_document_library_service())
+    check_control()
+    require_sources("knowledge")
+    raw = _tool_gerar_documento_local("Relatório documental dos alunos", content, formato)
+    result, _ = json.JSONDecoder().raw_decode(raw.lstrip())
+    check_control()
+    if result.get("written") is not True:
+        raise ValueError("A geração não confirmou a gravação do relatório.")
+    result["summary"] = (
+        f"Relatório documental de {count} aluno(s) gerado em {formato.upper()}, "
+        "com as informações extraídas e as fontes de cada aluno.\n"
+        + ("A consulta foi parcial; confira as pendências no arquivo.\n" if partial else "")
+        + "Confira possíveis divergências nas fontes; nenhuma avaliação nova foi inventada.\n"
+        + f"Arquivo para download: {result['output_name']}"
+    )
+    return json.dumps(result, ensure_ascii=False) + f"\n{result['summary']}"
+
+
 def _tool_remover_documento(nome_doc: str) -> str:
     from core.documents import get_document_library_service
 
@@ -1886,6 +1920,21 @@ REGISTRO_FERRAMENTAS = [
         descricao="Lista todos os documentos indexados no sistema RAG. Use quando o usuario perguntar quais documentos estao disponiveis.",
         schema={"type": "object", "properties": {}},
         funcao=_tool_listar_documentos_rag,
+    ),
+    Ferramenta(
+        nome="listar_alunos_documentos",
+        descricao="Lê os arquivos originais da biblioteca autorizada e lista nomes de alunos em campos ou colunas explícitos, com fontes e cobertura. Não consulta cadastros externos.",
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_listar_alunos_documentos,
+    ),
+    Ferramenta(
+        nome="gerar_relatorio_alunos_documentos",
+        descricao="Gera um relatório coletivo com o texto dos documentos originais por aluno, fontes e pendências. Não preenche formulários nem inventa avaliações. Exige acesso a Documentos.",
+        schema={
+            "type": "object",
+            "properties": {"formato": {"type": "string", "enum": ["docx", "pdf"]}},
+        },
+        funcao=_tool_gerar_relatorio_alunos_documentos,
     ),
     Ferramenta(
         nome="remover_documento",

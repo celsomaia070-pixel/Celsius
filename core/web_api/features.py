@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 
 from fastapi import APIRouter, HTTPException, Path, Request, Response, status
 from pydantic import BaseModel, Field
 
-from core.config import GGUF_MODELS
+from core.config import GGUF_MODELS, discover_installed_models
 from core.memory import ORIGEM_CONVERSA
 from core.model_catalog import get_model_spec
-from core.tts import friendly_tts_error
+from core.tts import (
+    TTSVoiceConfig,
+    audio_mime_type,
+    create_tts_provider,
+    friendly_tts_error,
+    normalize_tts_provider,
+    resolve_tts_profile,
+)
 
 router = APIRouter(tags=["assistant features"])
 
@@ -31,6 +39,11 @@ class MemoryDeleteRequest(BaseModel):
 
 class SpeechRequest(BaseModel):
     text: str = Field(min_length=1, max_length=5_000)
+    profile: str | None = Field(default=None, max_length=80)
+    # Apenas prévias explícitas podem sobrescrever ajustes sem salvar as preferências.
+    rate: str | None = Field(default=None, max_length=12, pattern=r"^[+-]?\d+(?:\.\d+)?%$")
+    pitch: str | None = Field(default=None, max_length=12, pattern=r"^[+-]?\d+(?:\.\d+)?(?:Hz|st)$")
+    volume: str | None = Field(default=None, max_length=12, pattern=r"^[+-]?\d+(?:\.\d+)?%$")
 
 
 class VoiceTranscriptionRequest(BaseModel):
@@ -136,8 +149,15 @@ def list_models(request: Request) -> dict:
 
     settings = request.app.state.settings
     runtime = get_llama_manager().runtime_info()
+    # A seleção Web é um inventário local, não o catálogo de downloads.
+    # Incluir GGUF reconhecidos e arquivos customizados copiados para resources/.
+    local_models = discover_installed_models(settings.resources_dir, settings.bundled_resources_dir)
+    installed_by_id = {model.id: model for model in local_models}
+    catalog_ids = {model.id for model in GGUF_MODELS}
+    models = [model for model in GGUF_MODELS if model.id in installed_by_id]
+    models.extend(model for model in local_models if model.id not in catalog_ids)
     items = []
-    for model in GGUF_MODELS:
+    for model in models:
         model_path = settings.get_model_path(model.id)
         installed = model_path.is_file()
         projector_ready = not model.has_mmproj or settings.get_mmproj_path(model.id) is not None
@@ -168,13 +188,22 @@ def list_models(request: Request) -> dict:
 @router.get("/voice")
 def voice_capabilities(request: Request) -> dict:
     settings = request.app.state.settings
-    provider = settings.voice.provider
+    provider = normalize_tts_provider(settings.voice.provider)
+    available = provider == "edge-tts"
+    if provider == "kokoro-onnx":
+        from core.kokoro_tts import kokoro_available
+
+        available = kokoro_available(settings.base_dir)
+    elif provider in {"supertonic3", "chatterbox-v3", "piper"}:
+        from core.extra_voice_tts import engine_available
+
+        available = engine_available(settings.base_dir, provider)
     return {
         "ok": True,
         "provider": provider,
         "profile": settings.voice.profile,
         "voice": settings.voice.voice,
-        "available": True,
+        "available": available,
         "requires_internet": provider == "edge-tts",
         "jarvis": {
             "available": True,
@@ -187,20 +216,80 @@ def voice_capabilities(request: Request) -> dict:
 
 @router.post("/voice/synthesize")
 async def synthesize_voice(payload: SpeechRequest, request: Request) -> Response:
+    voice = request.app.state.settings.voice
+    provider_id = normalize_tts_provider(voice.provider)
+    provider = request.app.state.tts_provider
+    if payload.profile is None and any(
+        v is not None for v in (payload.rate, payload.pitch, payload.volume)
+    ):
+        raise HTTPException(status_code=422, detail="Ajustes temporários exigem um perfil de voz.")
+    if payload.profile is not None:
+        profile = resolve_tts_profile(payload.profile)
+        if profile is None or profile.experimental:
+            raise HTTPException(status_code=422, detail="Perfil de voz indisponível.")
+        provider_id = profile.provider
+        if provider_id in {"supertonic3", "chatterbox-v3", "piper"}:
+            from core.extra_voice_tts import parse_pitch_semitones
+
+            try:
+                pitch_steps = parse_pitch_semitones(payload.pitch or profile.pitch)
+                if provider_id == "piper" and abs(pitch_steps) > 0.01:
+                    raise ValueError("Piper não permite mudança de tom.")
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if provider_id == "edge-tts" and (payload.pitch or "").lower().endswith("st"):
+            raise HTTPException(status_code=422, detail="Voz Edge aceita tom em Hz.")
+        if any(
+            abs(float(value.removesuffix("%"))) > 100
+            for value in (payload.rate, payload.volume)
+            if value is not None
+        ):
+            raise HTTPException(
+                status_code=422, detail="Velocidade e volume fora do limite de 100%."
+            )
+        provider = create_tts_provider(
+            TTSVoiceConfig(
+                voice=profile.voice,
+                provider=profile.provider,
+                profile=profile.id,
+                rate=payload.rate if payload.rate is not None else profile.rate,
+                pitch=payload.pitch if payload.pitch is not None else profile.pitch,
+                volume=payload.volume if payload.volume is not None else profile.volume,
+                base_dir=request.app.state.settings.base_dir,
+                local_threads=voice.kokoro_threads,
+            )
+        )
+
+    async def wait_disconnect():
+        # O corpo já foi lido pelo FastAPI. A espera ASGI pode ser cancelada sem
+        # o CancelScope interno de is_disconnected engolir o cancelamento.
+        while True:
+            if (await request.receive())["type"] == "http.disconnect":
+                return
+
+    synthesis = asyncio.create_task(provider.synthesize(payload.text.strip()))
+    disconnected = asyncio.create_task(wait_disconnect())
     try:
-        audio = await request.app.state.tts_provider.synthesize(payload.text.strip())
+        done, _ = await asyncio.wait((synthesis, disconnected), return_when=asyncio.FIRST_COMPLETED)
+        if disconnected in done:
+            raise HTTPException(status_code=499, detail="Pedido de voz interrompido.")
+        audio = synthesis.result()
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=503, detail=friendly_tts_error(exc)) from exc
+    finally:
+        synthesis.cancel()
+        disconnected.cancel()
+        await asyncio.gather(synthesis, disconnected, return_exceptions=True)
     if not audio:
         raise HTTPException(status_code=503, detail="O mecanismo de voz nao retornou audio.")
     return Response(
         content=audio,
-        media_type="audio/mpeg",
+        media_type=audio_mime_type(audio),
         headers={
             "Cache-Control": "no-store",
-            "X-Celsius-External-Service": str(
-                request.app.state.settings.voice.provider == "edge-tts"
-            ).lower(),
+            "X-Celsius-External-Service": str(provider_id == "edge-tts").lower(),
         },
     )
 

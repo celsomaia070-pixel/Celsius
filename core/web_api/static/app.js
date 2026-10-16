@@ -24,10 +24,15 @@ const state = {
   speechPlaybackChain: Promise.resolve(),
   speechPendingPlayback: 0,
   speechAbortController: null,
+  voicePreviewController: null,
+  voicePreviewAudio: null,
+  voicePreviewUrl: "",
+  voicePreviewGeneration: 0,
   currentAudio: null,
   currentAudioStop: null,
   speechGeneration: 0,
   speechReceivedChunks: false,
+  speechReceivedText: "",
   jarvisEnabled: false,
   jarvisMode: "idle",
   jarvisAnimationId: null,
@@ -690,6 +695,10 @@ async function apiBinary(path, options = {}) {
 }
 
 function setTheme(theme) {
+  if (window.CelsiusAppearance) {
+    window.CelsiusAppearance.setLegacyTheme(theme);
+    return;
+  }
   const value = ["light", "dark", "orange", "green"].includes(theme) ? theme : "light";
   elements.body.dataset.theme = value;
   elements.themeButtons.forEach((button) => {
@@ -3497,23 +3506,37 @@ async function deleteCase(item) {
 }
 
 async function loadModels() {
+  if (!elements.modelSelect) return;
   try {
-    const data = await api("/models");
-    const saved = localStorage.getItem("celsius-model-id") || "";
-    const readyIds = new Set();
-    for (const model of data.items || []) {
+    // Consultar o disco novamente em cada abertura; não incluir itens do catálogo
+    // que ainda não podem executar. Novos GGUF entram sem reiniciar o Celsius.
+    const data = await api("/models", { cache: "no-store" });
+    const ready = (Array.isArray(data.items) ? data.items : [])
+      .filter((model) => model && model.ready === true && model.installed !== false);
+    const selected = state.modelId || localStorage.getItem("celsius-model-id") || "";
+    const ids = new Set(ready.map((model) => model.id));
+    const fragment = document.createDocumentFragment();
+    const automatic = document.createElement("option");
+    automatic.value = "";
+    automatic.textContent = ready.length
+      ? "Automático (modelos locais)"
+      : "Nenhum modelo local disponível";
+    fragment.appendChild(automatic);
+    for (const model of ready) {
       const option = document.createElement("option");
       option.value = model.id;
-      option.textContent = model.ready
-        ? model.display_name
-        : `${model.display_name} - nao instalado`;
-      option.disabled = !model.ready;
-      option.title = model.notes || model.role;
-      elements.modelSelect.append(option);
-      if (model.ready) readyIds.add(model.id);
+      option.textContent = model.display_name || model.name || model.id;
+      option.title = model.notes || model.role || "Modelo instalado no PC";
+      fragment.appendChild(option);
     }
-    state.modelId = readyIds.has(saved) ? saved : "";
+    elements.modelSelect.replaceChildren(fragment);
+    state.modelId = ids.has(selected) ? selected : "";
     elements.modelSelect.value = state.modelId;
+    // Manter acessível mesmo vazio para detectar novos downloads ao receber foco.
+    elements.modelSelect.disabled = false;
+    elements.modelSelect.title = ready.length
+      ? `${ready.length} modelo(s) local(is) pronto(s). A lista é atualizada ao abrir.`
+      : "Nenhum LLM pronto. Clique novamente para verificar novos downloads.";
   } catch (error) {
     elements.modelSelect.disabled = true;
     showToast(`Modelos: ${error.message}`, "error");
@@ -4062,15 +4085,18 @@ function nextSpeechChunk(force = false) {
     const splitAt = Math.max(120, text.lastIndexOf(" ", 300));
     const chunk = text.slice(0, splitAt).trim();
     state.speechBuffer = text.slice(splitAt).trimStart();
-    return chunk;
+    // Indicar limite de oração ao sintetizador, sem cortar a palavra.
+    return /[.!?;,]$/.test(chunk) ? chunk : `${chunk},`;
   }
   return "";
 }
 
 function stopSpeech() {
+  window.CelsiusResponseActions?.stopReading?.();
   state.speechGeneration += 1;
   state.speechBuffer = "";
   state.speechReceivedChunks = false;
+  state.speechReceivedText = "";
   state.speechAbortController?.abort();
   state.speechAbortController = null;
   state.currentAudioStop?.();
@@ -4087,8 +4113,9 @@ function stopSpeech() {
 }
 
 function smoothSpeechBoundary(text, continuation) {
-  const clean = text.trim();
-  return continuation ? clean.replace(/\.\s*$/, ",") : clean;
+  // Manter o ponto final real: trocar por vírgula induzia o TTS a
+  // continuar a frase e fazia algumas terminações soarem incompletas.
+  return text.trim();
 }
 
 async function playSpeechBlob(blob, generation) {
@@ -4435,7 +4462,7 @@ function renderMessageAttachments(container, attachments = [], downloadable = fa
   container.append(list);
 }
 
-function createMessage(role, content = "", attachments = []) {
+function createMessage(role, content = "", attachments = [], options = {}) {
   elements.emptyState.hidden = true;
   const article = document.createElement("article");
   article.className = `message ${role}`;
@@ -4460,6 +4487,7 @@ function createMessage(role, content = "", attachments = []) {
   const view = { article, column, status, body, role };
   view.setAttachments = (items = []) => appendMessageAttachments(view, items);
   if (attachments && attachments.length) view.setAttachments(attachments);
+  window.CelsiusResponseActions?.attach(view, content, options);
   scrollToLatest(true);
   return view;
 }
@@ -4468,6 +4496,8 @@ function appendMessageAttachments(view, attachments = []) {
   if (!view?.column || !attachments?.length) return;
   view.column.querySelector(".message-attachments")?.remove();
   renderMessageAttachments(view.column, attachments, view.role === "assistant");
+  // Barra sempre após os anexos, inclusive quando chegam só ao fim do streaming.
+  if (view.actions) view.column.append(view.actions);
 }
 
 function submitWorkCommand(command) {
@@ -4530,28 +4560,46 @@ function appendStream(text) {
   }
   state.streamingText += text;
   state.speechReceivedChunks = true;
+  state.speechReceivedText += text;
   consumeSpeechText(text);
   renderMarkdown(state.streamMessage.body, state.streamingText);
   state.streamMessage.body.classList.add("stream-caret");
   scrollToLatest();
 }
 
-function finishStream(text, status = "completed", attachments = []) {
+function finishStream(text, status = "completed", attachments = [], messageId = "") {
   if (!state.streamMessage) {
     state.streamMessage = createMessage("assistant");
   }
   state.streamingText = text || state.streamingText;
   if (status === "completed" && state.voiceEnabled) {
-    if (!state.speechReceivedChunks) consumeSpeechText(state.streamingText);
+    const received = state.speechReceivedText;
+    const finalText = state.streamingText;
+    if (!state.speechReceivedChunks) {
+      consumeSpeechText(finalText);
+    } else if (finalText.startsWith(received)) {
+      // Recupera o sufixo eventualmente perdido durante o streaming.
+      consumeSpeechText(finalText.slice(received.length));
+    } else if (!received.startsWith(finalText)) {
+      // Houve divergência, mas nunca descartar silenciosamente o final da resposta.
+      let common = 0;
+      while (common < received.length && common < finalText.length && received[common] === finalText[common]) common++;
+      if (finalText.length > received.length && common > 0) consumeSpeechText(finalText.slice(received.length));
+      showToast("O fluxo de áudio divergiu da resposta final. Use Ler em voz alta para ouvir o texto completo.", "error");
+    }
     consumeSpeechText("", true);
   } else if (status !== "completed") {
     stopSpeech();
   }
   renderMarkdown(state.streamMessage.body, state.streamingText);
+  window.CelsiusResponseActions?.attach(state.streamMessage, state.streamingText, {
+    conversationId: state.conversationId, messageId,
+  });
   renderWorkApproval(state.streamMessage.column || state.streamMessage.body.parentElement, state.streamingText);
   if (attachments && attachments.length) {
     state.streamMessage.setAttachments?.(attachments);
   }
+  if (state.streamMessage.actions) state.streamMessage.column.append(state.streamMessage.actions);
   state.streamMessage.body.classList.remove("stream-caret");
   state.streamMessage.status.textContent = "";
   state.streamMessage.status.classList.remove("active");
@@ -4730,6 +4778,7 @@ async function loadConversation(conversationId) {
     const data = await api(`/chat/conversations/${encodeURIComponent(conversationId)}`);
     if (sequence !== state.chatNavigationSequence) return;
     const conversation = data.conversation;
+    stopSpeech();
     state.conversationId = conversation.id;
     state.streamMessage = null;
     state.streamingText = "";
@@ -4741,6 +4790,7 @@ async function loadConversation(conversationId) {
         message.role === "assistant" ? "assistant" : "user",
         message.content || "",
         message.metadata?.attachments || [],
+        {messageId: message.id, conversationId: conversation.id, rating: message.metadata?.user_rating || null},
       );
     }
     if (!(conversation.messages || []).length) {
@@ -5089,6 +5139,7 @@ async function sendMessage() {
     state.streamingText = "";
     state.speechBuffer = "";
     state.speechReceivedChunks = false;
+    state.speechReceivedText = "";
   state.streamMessage = createMessage("assistant");
   if (state.workMode) resetWorkActivity();
   setStreamStatus(selectedFiles.length ? "Preparando anexos" : "Enviando mensagem");
@@ -5185,6 +5236,7 @@ function handleChatEvent(event) {
     state.streamingText = "";
     state.speechBuffer = "";
     state.speechReceivedChunks = false;
+    state.speechReceivedText = "";
     elements.messages.replaceChildren();
     createMessage("user", payload.message?.content || `Mensagem recebida do ${origin}`);
     state.streamMessage = createMessage("assistant");
@@ -5208,7 +5260,7 @@ function handleChatEvent(event) {
   if (event.type === "chat.status") setStreamStatus(payload.text || "Pensando");
   if (event.type === "chat.chunk") appendStream(payload.text || "");
   if (event.type === "chat.completed") {
-    finishStream(payload.text || "", "completed", payload.attachments);
+    finishStream(payload.text || "", "completed", payload.attachments, payload.message?.id || "");
   }
   if (event.type === "chat.failed") finishStream(`Erro: ${payload.error || "Falha local"}`, "failed");
   if (event.type === "chat.cancelled") {
@@ -5378,10 +5430,12 @@ function bindEvents() {
     elements.settingsSuggestModules.addEventListener("click", suggestModulesBySegment);
   }
   if (elements.settingsDialog) {
+    elements.settingsDialog.addEventListener("close", stopVoicePreview);
     elements.settingsDialog.addEventListener("click", (event) => {
       if (event.target === elements.settingsDialog) closeSettingsDialog();
     });
   }
+  document.getElementById("settings-voice-preview").addEventListener("click", previewVoice);
   elements.sidebarCollapse.addEventListener("click", toggleSidebarCollapsed);
   elements.sidebarClose.addEventListener("click", closeSidebar);
   elements.backdrop.addEventListener("click", closeSidebar);
@@ -5563,6 +5617,8 @@ function bindEvents() {
   elements.scrollLatest.addEventListener("click", () => scrollToLatest(true));
   elements.attachButton.addEventListener("click", () => elements.fileInput.click());
   elements.fileInput.addEventListener("change", () => selectFiles(elements.fileInput.files));
+  // Detecta novos GGUF copiados ou baixados desde a abertura da página.
+  elements.modelSelect.addEventListener("focus", () => { void loadModels(); });
   elements.modelSelect.addEventListener("change", () => {
     state.modelId = elements.modelSelect.value;
     localStorage.setItem("celsius-model-id", state.modelId);
@@ -5779,14 +5835,121 @@ function populateVoiceProfiles(profiles, voice) {
     const option = document.createElement("option");
     option.value = profile.id || profile.voice || "";
     option.textContent = profile.name || profile.id || profile.voice || option.value;
+    option.disabled = profile.experimental === true || profile.available === false;
+    for (const key of ["provider", "voice", "rate", "pitch", "volume", "description"]) {
+      option.dataset[key] = profile[key] || "";
+    }
+    if (option.disabled) option.textContent += " — indisponível";
     select.appendChild(option);
   });
+  // O segundo seletor usa opções do provedor, incluindo novas vozes locais.
+  for (const profile of list) {
+    if (!["supertonic3", "chatterbox-v3", "piper"].includes(profile.provider)) continue;
+    if ([...elements.settingsVoice.options].some(o => o.value === profile.voice && o.dataset.provider === profile.provider)) continue;
+    const option = document.createElement("option");
+    option.value = profile.voice;
+    option.dataset.provider = profile.provider;
+    option.textContent = profile.name;
+    option.disabled = profile.available === false;
+    elements.settingsVoice.appendChild(option);
+  }
   const currentId = voice.profile || voice.voice || "";
   const currentVoice = voice.voice || "";
   const match =
     Array.from(select.options).find((o) => o.value === currentId) ||
     Array.from(select.options).find((o) => o.value === currentVoice);
   if (match) match.selected = true;
+  select.onchange = () => { stopVoicePreview(); applyVoiceProfile(true); };
+  elements.settingsVoice.onchange = () => {
+    const chosen = [...select.options].find(o => o.dataset.voice === elements.settingsVoice.value);
+    if (chosen) select.value = chosen.value;
+    applyVoiceProfile(false);
+  };
+  applyVoiceProfile(false);
+}
+
+function applyVoiceProfile(reset) {
+  const chosen = elements.settingsVoiceProfile.selectedOptions[0];
+  if (!chosen) return;
+  const selectedProvider = chosen.dataset.provider || "edge-tts";
+  const local = selectedProvider !== "edge-tts";
+  for (const option of elements.settingsVoice.options) {
+    const matches = (option.dataset.provider || "edge-tts") === selectedProvider;
+    option.hidden = !matches;
+    option.disabled = !matches || chosen.disabled;
+  }
+  if (reset || elements.settingsVoice.selectedOptions[0]?.disabled) {
+    elements.settingsVoice.value = chosen.dataset.voice;
+  }
+  if (reset) {
+    setFieldValue(elements.settingsVoiceRate, chosen.dataset.rate);
+    setFieldValue(elements.settingsVoicePitch, chosen.dataset.pitch);
+    setFieldValue(elements.settingsVoiceVolume, chosen.dataset.volume);
+  }
+  elements.settingsVoicePitch.disabled = ["kokoro-onnx", "piper"].includes(selectedProvider);
+  elements.settingsVoiceRate.disabled = false;
+  document.getElementById("settings-voice-description").textContent = chosen.dataset.description;
+  document.getElementById("settings-voice-preview").disabled = chosen.disabled;
+}
+
+function stopVoicePreview() {
+  const active = state.voicePreviewController || state.voicePreviewAudio;
+  state.voicePreviewGeneration++;
+  state.voicePreviewController?.abort();
+  state.voicePreviewController = null;
+  if (state.voicePreviewAudio) {
+    state.voicePreviewAudio.onended = null;
+    state.voicePreviewAudio.onerror = null;
+    state.voicePreviewAudio.pause();
+    state.voicePreviewAudio.src = "";
+  }
+  state.voicePreviewAudio = null;
+  if (state.voicePreviewUrl) URL.revokeObjectURL(state.voicePreviewUrl);
+  state.voicePreviewUrl = "";
+  const button = document.getElementById("settings-voice-preview");
+  if (button) button.textContent = "Ouvir prévia";
+  const status = document.getElementById("settings-voice-preview-status");
+  if (active && status) status.textContent = "Prévia interrompida.";
+}
+
+async function previewVoice() {
+  if (state.voicePreviewController || state.voicePreviewAudio) {
+    stopVoicePreview();
+    return;
+  }
+  const button = document.getElementById("settings-voice-preview");
+  const status = document.getElementById("settings-voice-preview-status");
+  const controller = new AbortController();
+  const generation = ++state.voicePreviewGeneration;
+  state.voicePreviewController = controller;
+  button.textContent = "Interromper prévia";
+  status.textContent = elements.settingsVoiceProfile.selectedOptions[0]?.dataset.provider === "chatterbox-v3"
+    ? "Preparando Chatterbox V3… esta voz pode demorar mais de um minuto."
+    : "Preparando voz…";
+  try {
+    const blob = await apiBinary("/voice/synthesize", { method: "POST", signal: controller.signal,
+      json: {
+        text: "Olá! Eu sou o Celsius. Esta é uma prévia da voz escolhida.",
+        profile: elements.settingsVoiceProfile.value,
+        rate: textValue(elements.settingsVoiceRate) || "+0%",
+        pitch: textValue(elements.settingsVoicePitch) || "+0Hz",
+        volume: textValue(elements.settingsVoiceVolume) || "+0%",
+      } });
+    if (generation !== state.voicePreviewGeneration) return;
+    state.voicePreviewController = null;
+    state.voicePreviewUrl = URL.createObjectURL(blob);
+    const audio = new Audio(state.voicePreviewUrl);
+    state.voicePreviewAudio = audio;
+    audio.onended = () => { if (generation !== state.voicePreviewGeneration) return; stopVoicePreview(); status.textContent = "Prévia concluída."; };
+    audio.onerror = () => { if (generation !== state.voicePreviewGeneration) return; stopVoicePreview(); status.textContent = "Não foi possível reproduzir a prévia."; };
+    await audio.play();
+    if (generation !== state.voicePreviewGeneration) return;
+    status.textContent = "Reproduzindo prévia";
+  } catch (error) {
+    if (generation !== state.voicePreviewGeneration) return;
+    stopVoicePreview();
+    status.textContent = controller.signal.aborted ? "Prévia interrompida." : `Voz: ${error.message}`;
+  }
 }
 
 function loadSettingsFromBackend() {
@@ -5855,6 +6018,7 @@ function renderModulesGrid(modules) {
 }
 
 function closeSettingsDialog() {
+  stopVoicePreview();
   if (elements.settingsDialog && elements.settingsDialog.open) {
     elements.settingsDialog.close();
   }
@@ -5891,7 +6055,7 @@ async function saveSettings(event) {
     },
     voice: {
       enabled: Boolean(elements.settingsVoiceEnabled && elements.settingsVoiceEnabled.checked),
-      provider: "edge-tts",
+      provider: elements.settingsVoiceProfile.selectedOptions[0]?.dataset.provider || "edge-tts",
       profile: (elements.settingsVoiceProfile && elements.settingsVoiceProfile.value) || "natural_male_br",
       voice: (elements.settingsVoice && elements.settingsVoice.value) || "pt-BR-AntonioNeural",
       rate: textValue(elements.settingsVoiceRate) || "+5%",
@@ -5956,6 +6120,7 @@ async function saveSettings(event) {
     }
     showToast("Configuracoes salvas com sucesso.", "success");
     closeSettingsDialog();
+    await loadVoiceCapabilities();
     window.location.reload();
   } catch (err) {
     showToast("Erro ao salvar configuracoes: " + (err.message || err), "error");
@@ -6143,6 +6308,7 @@ async function saveProfilePassword(event) {
    ============================================ */
 
 function showLoginScreen() {
+  if (typeof stopVoicePreview === "function") stopVoicePreview();
   if (typeof clearBackgroundChats === "function") clearBackgroundChats();
   state.chatNavigationSequence = Number(state.chatNavigationSequence || 0) + 1;
   state.relationshipAccessSuspended = true;
@@ -6519,7 +6685,7 @@ async function markAllNotificationsRead() {
 async function initialize() {
   const savedTheme = localStorage.getItem("celsius-theme-v2");
   const legacyTheme = localStorage.getItem("celsius-theme");
-  setTheme(savedTheme || legacyTheme || "light");
+  if (!window.CelsiusAppearance) setTheme(savedTheme || legacyTheme || "light");
   if (localStorage.getItem("celsius-sidebar-collapsed") === "1") setSidebarCollapsed(true);
   syncWorkModeUI();
   bindEvents();

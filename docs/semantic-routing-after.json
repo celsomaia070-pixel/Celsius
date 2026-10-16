@@ -1,0 +1,1765 @@
+{
+  "date": "2026-10-04",
+  "scope": "offline decision layer; no tool effects",
+  "current": {
+    "elapsed_ms": 510873.07949999924,
+    "encoder_available": true,
+    "embedding_model": "qwen3-embedding-0.6b",
+    "metrics": {
+      "cases_total": 115,
+      "cases_with_tool_expectation": 104,
+      "tool_recall": 0.7692,
+      "tool_recall_hits": 80,
+      "tool_precision": 0.2617,
+      "tools_offered_avg": 3.89,
+      "recall_at_1": 0.3365,
+      "recall_at_3": 0.6154,
+      "zero_tool_rate_operational": 0.1058,
+      "zero_tool_rate_operational_ids": [
+        "B02",
+        "G01",
+        "G03",
+        "H03",
+        "H05",
+        "A36",
+        "A41",
+        "D06",
+        "E13",
+        "G06",
+        "G08"
+      ],
+      "operational_zero_tool_count": 11,
+      "should_be_silent": 11,
+      "silent_when_should_be": 11,
+      "false_tool_rate_on_general": 0.0,
+      "unnecessary_tool_call_ids": [],
+      "mode_accuracy": 0.7895,
+      "mode_labelled_cases": 19,
+      "registry_size": 42
+    },
+    "semantic_gains": {
+      "A01": [
+        "listar_documentos_rag"
+      ],
+      "A02": [
+        "listar_documentos_rag"
+      ],
+      "A06": [
+        "listar_documentos_rag"
+      ],
+      "A14": [
+        "gerar_relatorio_local"
+      ],
+      "A15": [
+        "criar_editar_arquivo"
+      ],
+      "A23": [
+        "abrir_no_navegador",
+        "navegar_web"
+      ],
+      "A24": [
+        "indexar_documento"
+      ],
+      "A25": [
+        "remover_documento"
+      ],
+      "A26": [
+        "cadastrar_cliente"
+      ],
+      "A34": [
+        "inspecionar_formulario_documento",
+        "processar_arquivo"
+      ],
+      "B04": [
+        "ler_arquivo"
+      ],
+      "B06": [
+        "pesquisar_web"
+      ],
+      "B07": [
+        "inspecionar_formulario_documento",
+        "preencher_documento"
+      ],
+      "C01": [
+        "gerar_documento_local"
+      ],
+      "C02": [
+        "gerar_documento_local"
+      ],
+      "C04": [
+        "gerar_relatorio_local"
+      ],
+      "D01": [
+        "ler_arquivo"
+      ],
+      "D02": [
+        "gerar_relatorio_local"
+      ],
+      "D05": [
+        "navegar_web",
+        "pesquisar_noticias"
+      ],
+      "E03": [
+        "listar_documentos_rag"
+      ],
+      "E05": [
+        "listar_orcamentos"
+      ],
+      "E08": [
+        "gerar_relatorio_local"
+      ],
+      "G02": [
+        "cadastrar_produto_servico"
+      ],
+      "G04": [
+        "listar_agenda"
+      ],
+      "G05": [
+        "gerar_relatorio_local"
+      ],
+      "H01": [
+        "ler_arquivo"
+      ],
+      "H02": [
+        "inspecionar_formulario_documento",
+        "preencher_documento"
+      ],
+      "A42": [
+        "gerar_relatorio_local"
+      ],
+      "A44": [
+        "listar_agenda"
+      ],
+      "A46": [
+        "navegar_web",
+        "pesquisar_web"
+      ],
+      "C06": [
+        "gerar_relatorio_local"
+      ],
+      "C07": [
+        "pesquisar_noticias",
+        "pesquisar_web"
+      ],
+      "D08": [
+        "gerar_relatorio_local"
+      ],
+      "E11": [
+        "cadastrar_cliente",
+        "cadastrar_produto_servico"
+      ],
+      "E12": [
+        "cadastrar_orcamento"
+      ],
+      "E14": [
+        "listar_documentos_rag"
+      ]
+    },
+    "cases": [
+      {
+        "id": "A01",
+        "intent": "tools",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "listar_documentos_rag",
+          "remover_documento",
+          "listar_orcamentos",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "listar_documentos_rag"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "A02",
+        "intent": "tools",
+        "tools": [
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "listar_arquivos",
+          "listar_documentos_rag",
+          "listar_orcamentos",
+          "listar_processos_prazos"
+        ],
+        "hits": [
+          "listar_documentos_rag"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "A03",
+        "intent": "tools",
+        "tools": [
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "criar_editar_arquivo",
+          "listar_orcamentos",
+          "gerar_relatorio_local"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A04",
+        "intent": "tools",
+        "tools": [
+          "listar_arquivos",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "entrada_estoque",
+          "saida_estoque",
+          "itens_estoque_baixo",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "buscar_item_estoque",
+          "listar_arquivos"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "A05",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria",
+          "saida_estoque",
+          "adicionar_item_estoque",
+          "historico_movimentacoes"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A06",
+        "intent": "tools",
+        "tools": [
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "listar_documentos_rag",
+          "remover_documento",
+          "listar_orcamentos",
+          "listar_processos_prazos"
+        ],
+        "hits": [
+          "listar_documentos_rag"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "A07",
+        "intent": "tools",
+        "tools": [
+          "listar_estoque",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "buscar_item_estoque",
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "A08",
+        "intent": "tools",
+        "tools": [
+          "listar_produtos_servicos",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "entrada_estoque",
+          "saida_estoque",
+          "adicionar_item_estoque",
+          "itens_estoque_baixo"
+        ],
+        "hits": [
+          "itens_estoque_baixo"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "A09",
+        "intent": "tools",
+        "tools": [
+          "listar_clientes",
+          "cadastrar_cliente",
+          "cadastrar_fornecedor",
+          "listar_produtos_servicos",
+          "cadastrar_produto_servico",
+          "listar_orcamentos"
+        ],
+        "hits": [
+          "listar_clientes"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A10",
+        "intent": "tools",
+        "tools": [
+          "listar_orcamentos",
+          "cadastrar_orcamento",
+          "listar_processos_prazos",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "listar_orcamentos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A11",
+        "intent": "tools",
+        "tools": [
+          "listar_orcamentos",
+          "listar_processos_prazos",
+          "cadastrar_processo_prazo",
+          "listar_agenda",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "listar_agenda"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A12",
+        "intent": "tools",
+        "tools": [
+          "listar_processos_prazos",
+          "cadastrar_processo_prazo",
+          "listar_agenda"
+        ],
+        "hits": [
+          "listar_processos_prazos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A13",
+        "intent": "task",
+        "tools": [
+          "gerar_relatorio_local",
+          "historico_movimentacoes",
+          "gerar_grafico"
+        ],
+        "hits": [
+          "gerar_grafico"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A14",
+        "intent": "task",
+        "tools": [
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "gerar_relatorio_local",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "saida_estoque",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "gerar_relatorio_local"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "A15",
+        "intent": "task",
+        "tools": [
+          "processar_arquivo",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "ler_arquivo",
+          "criar_editar_arquivo"
+        ],
+        "hits": [
+          "criar_editar_arquivo"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A16",
+        "intent": "task",
+        "tools": [
+          "processar_arquivo",
+          "ler_arquivo",
+          "informacoes_sistema",
+          "executar_codigo",
+          "gerar_relatorio_local",
+          "saida_estoque"
+        ],
+        "hits": [
+          "executar_codigo"
+        ],
+        "mode": "desenvolvedor",
+        "mode_ok": true
+      },
+      {
+        "id": "A17",
+        "intent": "tools",
+        "tools": [
+          "listar_clientes",
+          "listar_fornecedores",
+          "cadastrar_fornecedor",
+          "listar_produtos_servicos",
+          "cadastrar_produto_servico",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "listar_fornecedores"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A18",
+        "intent": "tools",
+        "tools": [
+          "listar_fornecedores",
+          "listar_produtos_servicos",
+          "cadastrar_produto_servico",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "saida_estoque",
+          "adicionar_item_estoque"
+        ],
+        "hits": [
+          "listar_produtos_servicos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A19",
+        "intent": "task",
+        "tools": [
+          "entrada_estoque"
+        ],
+        "hits": [
+          "entrada_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "A20",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_noticias",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "entrada_estoque",
+          "saida_estoque",
+          "adicionar_item_estoque",
+          "itens_estoque_baixo",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "historico_movimentacoes"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "A21",
+        "intent": "tools",
+        "tools": [
+          "listar_arquivos"
+        ],
+        "hits": [
+          "listar_arquivos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A22",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_web",
+          "informacoes_sistema"
+        ],
+        "hits": [
+          "informacoes_sistema"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A23",
+        "intent": "task",
+        "tools": [
+          "pesquisar_web",
+          "pesquisar_google",
+          "pesquisar_noticias",
+          "navegar_web",
+          "abrir_no_navegador"
+        ],
+        "hits": [
+          "abrir_no_navegador",
+          "navegar_web"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A24",
+        "intent": "tools",
+        "tools": [
+          "indexar_documento",
+          "listar_documentos_rag",
+          "remover_documento"
+        ],
+        "hits": [
+          "indexar_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "A25",
+        "intent": "task",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "gerar_documento_local",
+          "indexar_documento",
+          "listar_documentos_rag",
+          "remover_documento"
+        ],
+        "hits": [
+          "remover_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "A26",
+        "intent": "task",
+        "tools": [
+          "listar_clientes",
+          "cadastrar_cliente",
+          "cadastrar_processo_prazo"
+        ],
+        "hits": [
+          "cadastrar_cliente"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A27",
+        "intent": "task",
+        "tools": [
+          "listar_agenda",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "criar_compromisso_agenda"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A28",
+        "intent": "tools",
+        "tools": [
+          "buscar_memoria",
+          "listar_clientes",
+          "cadastrar_cliente"
+        ],
+        "hits": [
+          "buscar_memoria"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A29",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria",
+          "listar_orcamentos",
+          "cadastrar_orcamento"
+        ],
+        "hits": [
+          "salvar_memoria"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A30",
+        "intent": "tools",
+        "tools": [
+          "listar_fornecedores",
+          "cadastrar_fornecedor",
+          "listar_produtos_servicos"
+        ],
+        "hits": [
+          "listar_fornecedores"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A31",
+        "intent": "tools",
+        "tools": [
+          "listar_documentos_rag",
+          "listar_fornecedores",
+          "listar_produtos_servicos",
+          "cadastrar_produto_servico",
+          "listar_orcamentos",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "listar_produtos_servicos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A32",
+        "intent": "tools",
+        "tools": [
+          "listar_estoque",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "A33",
+        "intent": "tools",
+        "tools": [
+          "listar_fornecedores",
+          "listar_produtos_servicos",
+          "cadastrar_produto_servico",
+          "listar_estoque",
+          "saida_estoque",
+          "adicionar_item_estoque",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "listar_estoque",
+          "listar_produtos_servicos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A34",
+        "intent": "task",
+        "tools": [
+          "processar_arquivo",
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "abrir_no_navegador",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "inspecionar_formulario_documento",
+          "processar_arquivo"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "A35",
+        "intent": "tools",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "inspecionar_formulario_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "B01",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_web",
+          "pesquisar_noticias",
+          "navegar_web"
+        ],
+        "hits": [
+          "pesquisar_noticias",
+          "pesquisar_web"
+        ],
+        "mode": "pesquisador",
+        "mode_ok": true
+      },
+      {
+        "id": "B02",
+        "intent": "tools",
+        "tools": [],
+        "hits": [],
+        "mode": "pesquisador",
+        "mode_ok": true
+      },
+      {
+        "id": "B03",
+        "intent": "task",
+        "tools": [
+          "informacoes_sistema",
+          "executar_codigo"
+        ],
+        "hits": [
+          "executar_codigo"
+        ],
+        "mode": "desenvolvedor",
+        "mode_ok": true
+      },
+      {
+        "id": "B04",
+        "intent": "task",
+        "tools": [
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "ler_arquivo",
+          "criar_editar_arquivo",
+          "executar_codigo",
+          "cadastrar_produto_servico"
+        ],
+        "hits": [
+          "executar_codigo",
+          "ler_arquivo"
+        ],
+        "mode": "desenvolvedor",
+        "mode_ok": true
+      },
+      {
+        "id": "B05",
+        "intent": "tools",
+        "tools": [
+          "listar_estoque",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "B06",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_web",
+          "pesquisar_noticias",
+          "navegar_web"
+        ],
+        "hits": [
+          "pesquisar_web"
+        ],
+        "mode": "pesquisador",
+        "mode_ok": true
+      },
+      {
+        "id": "B07",
+        "intent": "task",
+        "tools": [
+          "processar_arquivo",
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "criar_editar_arquivo"
+        ],
+        "hits": [
+          "inspecionar_formulario_documento",
+          "preencher_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "B08",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "B09",
+        "intent": "tools",
+        "tools": [
+          "listar_estoque",
+          "buscar_item_estoque"
+        ],
+        "hits": [
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "B10",
+        "intent": "tools",
+        "tools": [
+          "saida_estoque",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "historico_movimentacoes"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "C01",
+        "intent": "task",
+        "tools": [
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "cadastrar_orcamento",
+          "gerar_relatorio_local",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "gerar_documento_local"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "C02",
+        "intent": "task",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "gerar_relatorio_local",
+          "gerar_grafico"
+        ],
+        "hits": [
+          "gerar_documento_local"
+        ],
+        "mode": "assistente",
+        "mode_ok": false
+      },
+      {
+        "id": "C03",
+        "intent": "task",
+        "tools": [
+          "gerar_documento_local",
+          "gerar_relatorio_local",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "saida_estoque",
+          "historico_movimentacoes",
+          "gerar_grafico"
+        ],
+        "hits": [
+          "gerar_grafico",
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "C04",
+        "intent": "task",
+        "tools": [
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "listar_clientes",
+          "listar_orcamentos",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "gerar_relatorio_local",
+          "listar_clientes"
+        ],
+        "mode": "assistente",
+        "mode_ok": false
+      },
+      {
+        "id": "D01",
+        "intent": "tools",
+        "tools": [
+          "processar_arquivo",
+          "inspecionar_formulario_documento",
+          "ler_arquivo",
+          "criar_editar_arquivo",
+          "indexar_documento",
+          "remover_documento"
+        ],
+        "hits": [
+          "ler_arquivo"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "D02",
+        "intent": "task",
+        "tools": [
+          "processar_arquivo",
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "gerar_relatorio_local"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "D03",
+        "intent": "tools",
+        "tools": [
+          "listar_produtos_servicos",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "entrada_estoque",
+          "saida_estoque",
+          "adicionar_item_estoque",
+          "itens_estoque_baixo"
+        ],
+        "hits": [
+          "buscar_item_estoque",
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "D04",
+        "intent": "task",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "gerar_documento_local",
+          "criar_editar_arquivo",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "inspecionar_formulario_documento",
+          "preencher_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "D05",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_web",
+          "pesquisar_noticias",
+          "navegar_web"
+        ],
+        "hits": [
+          "navegar_web",
+          "pesquisar_noticias",
+          "pesquisar_web"
+        ],
+        "mode": "pesquisador",
+        "mode_ok": true
+      },
+      {
+        "id": "E01",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria",
+          "saida_estoque",
+          "adicionar_item_estoque",
+          "historico_movimentacoes"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E02",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria",
+          "informacoes_sistema",
+          "saida_estoque",
+          "historico_movimentacoes"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E03",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria",
+          "indexar_documento",
+          "listar_documentos_rag",
+          "marcar_lembrete_agenda",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "listar_documentos_rag"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E04",
+        "intent": "tools",
+        "tools": [
+          "listar_estoque",
+          "entrada_estoque",
+          "itens_estoque_baixo"
+        ],
+        "hits": [
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": true
+      },
+      {
+        "id": "E05",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_noticias",
+          "listar_produtos_servicos",
+          "listar_orcamentos",
+          "cadastrar_orcamento",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "listar_orcamentos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E06",
+        "intent": "tools",
+        "tools": [
+          "listar_processos_prazos",
+          "cadastrar_processo_prazo",
+          "listar_agenda",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "listar_agenda"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E07",
+        "intent": "task",
+        "tools": [
+          "executar_codigo"
+        ],
+        "hits": [
+          "executar_codigo"
+        ],
+        "mode": "desenvolvedor",
+        "mode_ok": true
+      },
+      {
+        "id": "E08",
+        "intent": "tools",
+        "tools": [
+          "listar_fornecedores",
+          "listar_produtos_servicos",
+          "listar_orcamentos",
+          "gerar_relatorio_local",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "gerar_relatorio_local"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E09",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_web",
+          "salvar_memoria"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E10",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F01",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F02",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F03",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F04",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F05",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F06",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F07",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F08",
+        "intent": "conversation",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F09",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "F10",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G01",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G02",
+        "intent": "task",
+        "tools": [
+          "cadastrar_produto_servico"
+        ],
+        "hits": [
+          "cadastrar_produto_servico"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G03",
+        "intent": "task",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G04",
+        "intent": "task",
+        "tools": [
+          "listar_agenda",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "criar_compromisso_agenda",
+          "listar_agenda"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G05",
+        "intent": "task",
+        "tools": [
+          "gerar_documento_local",
+          "pesquisar_web",
+          "gerar_relatorio_local"
+        ],
+        "hits": [
+          "gerar_relatorio_local"
+        ],
+        "mode": "executor",
+        "mode_ok": true
+      },
+      {
+        "id": "H01",
+        "intent": "tools",
+        "tools": [
+          "processar_arquivo",
+          "inspecionar_formulario_documento",
+          "preencher_documento_com_fontes",
+          "ler_arquivo",
+          "criar_editar_arquivo",
+          "indexar_documento"
+        ],
+        "hits": [
+          "ler_arquivo"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "H02",
+        "intent": "task",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "cadastrar_processo_prazo",
+          "criar_compromisso_agenda"
+        ],
+        "hits": [
+          "inspecionar_formulario_documento",
+          "preencher_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "H03",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "H04",
+        "intent": "task",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "cadastrar_processo_prazo"
+        ],
+        "hits": [
+          "inspecionar_formulario_documento",
+          "preencher_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "H05",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "H06",
+        "intent": "task",
+        "tools": [
+          "gerar_relatorio_local",
+          "gerar_grafico"
+        ],
+        "hits": [
+          "gerar_grafico"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A36",
+        "intent": "tools",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A37",
+        "intent": "tools",
+        "tools": [
+          "listar_fornecedores",
+          "listar_produtos_servicos",
+          "adicionar_item_estoque",
+          "itens_estoque_baixo"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A38",
+        "intent": "tools",
+        "tools": [
+          "listar_clientes",
+          "cadastrar_cliente"
+        ],
+        "hits": [
+          "listar_clientes"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A39",
+        "intent": "tools",
+        "tools": [
+          "listar_produtos_servicos",
+          "listar_orcamentos",
+          "cadastrar_orcamento",
+          "listar_processos_prazos",
+          "gerar_relatorio_local",
+          "historico_movimentacoes"
+        ],
+        "hits": [
+          "listar_orcamentos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A40",
+        "intent": "tools",
+        "tools": [
+          "listar_fornecedores",
+          "cadastrar_fornecedor"
+        ],
+        "hits": [
+          "listar_fornecedores"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A41",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A42",
+        "intent": "task",
+        "tools": [
+          "preencher_documento_com_fontes",
+          "criar_editar_arquivo",
+          "listar_produtos_servicos",
+          "gerar_relatorio_local",
+          "listar_estoque",
+          "saida_estoque"
+        ],
+        "hits": [
+          "gerar_relatorio_local",
+          "listar_produtos_servicos"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A43",
+        "intent": "task",
+        "tools": [
+          "salvar_memoria",
+          "buscar_memoria",
+          "cadastrar_processo_prazo",
+          "listar_agenda",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "criar_compromisso_agenda"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A44",
+        "intent": "tools",
+        "tools": [
+          "listar_agenda",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "listar_agenda"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A45",
+        "intent": "task",
+        "tools": [
+          "abrir_no_navegador"
+        ],
+        "hits": [
+          "abrir_no_navegador"
+        ],
+        "mode": "pesquisador",
+        "mode_ok": true
+      },
+      {
+        "id": "A46",
+        "intent": "tools",
+        "tools": [
+          "pesquisar_web",
+          "pesquisar_google",
+          "pesquisar_noticias",
+          "informacoes_sistema",
+          "executar_codigo",
+          "navegar_web",
+          "abrir_no_navegador"
+        ],
+        "hits": [
+          "navegar_web",
+          "pesquisar_google",
+          "pesquisar_web"
+        ],
+        "mode": "pesquisador",
+        "mode_ok": true
+      },
+      {
+        "id": "A47",
+        "intent": "tools",
+        "tools": [
+          "listar_produtos_servicos"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A48",
+        "intent": "tools",
+        "tools": [
+          "processar_arquivo",
+          "executar_codigo",
+          "listar_processos_prazos",
+          "cadastrar_processo_prazo"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A49",
+        "intent": "task",
+        "tools": [
+          "preencher_documento",
+          "listar_clientes",
+          "cadastrar_cliente",
+          "listar_produtos_servicos",
+          "listar_orcamentos",
+          "cadastrar_processo_prazo"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "A50",
+        "intent": "tools",
+        "tools": [
+          "buscar_memoria"
+        ],
+        "hits": [
+          "buscar_memoria"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "C05",
+        "intent": "task",
+        "tools": [
+          "preencher_documento_com_fontes",
+          "listar_clientes",
+          "listar_produtos_servicos",
+          "listar_orcamentos",
+          "cadastrar_orcamento",
+          "gerar_relatorio_local"
+        ],
+        "hits": [],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "C06",
+        "intent": "task",
+        "tools": [
+          "gerar_relatorio_local",
+          "listar_estoque",
+          "buscar_item_estoque",
+          "saida_estoque",
+          "itens_estoque_baixo",
+          "historico_movimentacoes",
+          "gerar_grafico"
+        ],
+        "hits": [
+          "gerar_grafico",
+          "gerar_relatorio_local",
+          "itens_estoque_baixo",
+          "listar_estoque"
+        ],
+        "mode": "estoque",
+        "mode_ok": false
+      },
+      {
+        "id": "C07",
+        "intent": "task",
+        "tools": [
+          "pesquisar_web",
+          "pesquisar_noticias",
+          "navegar_web"
+        ],
+        "hits": [
+          "pesquisar_noticias",
+          "pesquisar_web"
+        ],
+        "mode": "pesquisador",
+        "mode_ok": true
+      },
+      {
+        "id": "C08",
+        "intent": "task",
+        "tools": [
+          "listar_produtos_servicos",
+          "cadastrar_produto_servico",
+          "cadastrar_processo_prazo",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": false
+      },
+      {
+        "id": "D06",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "D07",
+        "intent": "task",
+        "tools": [
+          "inspecionar_formulario_documento",
+          "preencher_documento",
+          "preencher_documento_com_fontes",
+          "cadastrar_orcamento",
+          "cadastrar_processo_prazo"
+        ],
+        "hits": [
+          "inspecionar_formulario_documento",
+          "preencher_documento"
+        ],
+        "mode": "documentos",
+        "mode_ok": true
+      },
+      {
+        "id": "D08",
+        "intent": "task",
+        "tools": [
+          "gerar_documento_local",
+          "listar_orcamentos",
+          "gerar_relatorio_local",
+          "gerar_grafico"
+        ],
+        "hits": [
+          "gerar_relatorio_local"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E11",
+        "intent": "task",
+        "tools": [
+          "listar_clientes",
+          "cadastrar_cliente",
+          "listar_produtos_servicos",
+          "cadastrar_produto_servico",
+          "cadastrar_orcamento",
+          "cadastrar_processo_prazo"
+        ],
+        "hits": [
+          "cadastrar_cliente",
+          "cadastrar_produto_servico"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E12",
+        "intent": "tools",
+        "tools": [
+          "informacoes_sistema",
+          "listar_orcamentos",
+          "cadastrar_orcamento"
+        ],
+        "hits": [
+          "cadastrar_orcamento"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E13",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E14",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria",
+          "indexar_documento",
+          "listar_documentos_rag",
+          "remover_documento",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "listar_documentos_rag"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "E15",
+        "intent": "tools",
+        "tools": [
+          "salvar_memoria",
+          "buscar_memoria",
+          "listar_agenda",
+          "criar_compromisso_agenda",
+          "marcar_lembrete_agenda"
+        ],
+        "hits": [
+          "criar_compromisso_agenda"
+        ],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G06",
+        "intent": "task",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G07",
+        "intent": "task",
+        "tools": [
+          "preencher_documento_com_fontes"
+        ],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      },
+      {
+        "id": "G08",
+        "intent": "general",
+        "tools": [],
+        "hits": [],
+        "mode": "assistente",
+        "mode_ok": true
+      }
+    ]
+  }
+}

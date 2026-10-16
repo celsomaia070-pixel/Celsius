@@ -610,7 +610,7 @@ class TestDocumentFillHonestyGate:
 
     def test_recognises_a_document_fill_request(self):
         assert _is_document_fill_request("preencha o formulario do Arthur")
-        assert _is_document_fill_request("gera o relatorio em PDF da turma")
+        assert not _is_document_fill_request("gera o relatorio em PDF da turma")
         assert _is_document_fill_request("completa a ficha de avaliacao")
         # A question that merely mentions a document is not a fill request.
         assert not _is_document_fill_request("qual o nome do arquivo do PEI?")
@@ -690,7 +690,14 @@ class TestDocumentFillHonestyGate:
         ]
         assert not _document_was_written(messages)
 
-    def test_loop_blocks_a_hallucinated_document(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "question,is_fill",
+        [
+            ("preencha o formulario do Arthur e anexe o documento", True),
+            ("faça um relatorio com as informações de cada aluno", False),
+        ],
+    )
+    def test_loop_blocks_a_hallucinated_document(self, monkeypatch, question, is_fill):
         # The exact failure reported by the user: the model narrated success and
         # never called a tool, so no file existed.
         fabricated = (
@@ -722,14 +729,17 @@ class TestDocumentFillHonestyGate:
             lambda name, *_a, **_k: calls.append(name) or "relatorio local pronto",
         )
 
-        resposta, _steps = loop_react(
-            {"pergunta": "preencha o formulario do Arthur e anexe o documento"}
-        )
+        resposta, _steps = loop_react({"pergunta": question})
 
         assert not {"preencher_documento", "preencher_documento_com_fontes"} & set(calls)
         assert fabricated not in resposta
-        assert "Nao preenchi nenhum documento" in resposta
-        assert "preencher_documento_com_fontes" in resposta
+        if is_fill:
+            assert "Nao preenchi nenhum documento" in resposta
+            assert "preencher_documento_com_fontes" in resposta
+        else:
+            assert "O arquivo do relatório ainda não foi gerado" in resposta
+            assert "caminho exato" not in resposta
+            assert "preencher_documento_com_fontes" not in resposta
 
     def test_loop_keeps_an_honest_answer_untouched(self, monkeypatch):
         honest = "Voce poderia me passar o caminho do formulario em branco?"

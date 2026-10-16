@@ -29,6 +29,11 @@ O projeto também contém suporte a integrações externas, incluindo WhatsApp. 
 
 ## Começar
 
+Para instalar em outro computador a partir desta versão do GitHub, siga
+o [guia de instalação em outro PC](docs/INSTALAR_OUTRO_PC.md). Ele inclui um
+script de preparação do Windows e explica como levar modelos e dados locais
+separadamente, sem publicá-los no Git.
+
 No PowerShell:
 
 ```powershell

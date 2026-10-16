@@ -1,0 +1,63 @@
+{
+  "date": "2026-10-05",
+  "historical_real_turns_ms": {
+    "exam_total": 99216.8,
+    "exam_tool_selection": 73340.5,
+    "memory_total": 11399.8,
+    "catalog_total": 42769.9
+  },
+  "after_synthetic_authenticated_http": {
+    "memory": {
+      "http_samples_ms": [
+        418.495,
+        397.675,
+        401.628
+      ],
+      "http_median_ms": 401.628,
+      "backend_samples_ms": [
+        398.134,
+        375.6,
+        380.353
+      ],
+      "model_states": [
+        "not_used",
+        "not_used",
+        "not_used"
+      ]
+    },
+    "knowledge": {
+      "http_samples_ms": [
+        187.943,
+        173.1,
+        173.837
+      ],
+      "http_median_ms": 173.837,
+      "backend_samples_ms": [
+        172.987,
+        152.278,
+        153.948
+      ],
+      "model_states": [
+        "not_used",
+        "not_used",
+        "not_used"
+      ]
+    }
+  },
+  "scope": "Real HTTP, real local services and synthetic stores; no inference/embeddings. Historical real turns and synthetic test results are not directly comparable.",
+  "real_gguf_template_check": {
+    "model_id": "qwen-heretic-q4_k_m",
+    "installed_gguf_template": true,
+    "cases": {
+      "working_memory": {
+        "original_error": "System message must be at the beginning.",
+        "normalized_template_rendered": true
+      },
+      "late_context": {
+        "original_error": "System message must be at the beginning.",
+        "normalized_template_rendered": true
+      }
+    },
+    "scope": "real installed GGUF template and formatter; no tensor load or inference"
+  }
+}

@@ -54,6 +54,7 @@ VOICE_FIELDS = (
     "pitch",
     "volume",
     "max_playback_ms",
+    "kokoro_threads",
 )
 MOBILE_ACCESS_FIELDS = (
     "enabled",
@@ -821,6 +822,7 @@ class VoiceSettings(BaseSettings):
     pitch: str = "-2Hz"
     volume: str = "+0%"
     max_playback_ms: int = 120000
+    kokoro_threads: Literal[1, 2, 4] = 2
 
     def to_storage(self) -> dict[str, str | int | bool]:
         return {field: getattr(self, field) for field in VOICE_FIELDS}

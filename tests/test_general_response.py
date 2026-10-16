@@ -242,7 +242,22 @@ def test_no_progress_and_length_are_reported(general):
     )
     state["pieces"], state["finish"] = ["Resposta parcial."], "length"
     assert "incompleta" in engine.gerar_resposta({"pergunta": "Explique energia solar"})
+    assert len(calls) == len(closed) == 3
+
+
+def test_general_answer_continues_only_when_truncated_without_loading_tools(general):
+    engine, _, _, state, calls, closed = general
+
+    class Segments:
+        def __iter__(self):
+            state["finish"] = "length" if len(calls) == 1 else "stop"
+            return iter(["Explicação " if len(calls) == 1 else "concluída."])
+
+    state["pieces"] = Segments()
+    result = engine.gerar_resposta({"pergunta": "Explique energia solar"})
+    assert result == "Explicação concluída."
     assert len(calls) == len(closed) == 2
+    assert all("tools" not in call for call in calls)
 
 
 def test_failure_closes_stream_and_next_request_works(general):
