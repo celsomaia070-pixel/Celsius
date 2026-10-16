@@ -76,7 +76,7 @@ class AccountMatrix:
         self.dimension = dimension
         self.closed = False
         self._db = _readonly(self.path)
-        self._ledger_connection = None
+        self._ledger_connection: sqlite3.Connection | None = None
         try:
             check_control()
             with closing(_readonly(self.ledger_path)) as _ledger_probe:
@@ -141,6 +141,8 @@ class AccountMatrix:
         require_module("knowledge", "read")
         if self.closed:
             raise RuntimeError("Cache already evicted.")
+        if self._ledger_connection is None:
+            raise RuntimeError("Ledger connection unavailable: invalidate snapshot.")
         if rag_owner_id() != self.owner:
             raise PermissionError("Cache belongs to another account.")
         if _file_identity(self.path) != self.vector_file_identity:

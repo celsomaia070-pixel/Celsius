@@ -568,8 +568,8 @@ class ConfiguredTTSProvider:
     def __init__(self, settings):
         self.settings = settings
         self.lock = threading.Lock()
-        self.config = None
-        self.provider = None
+        self.config: TTSVoiceConfig | None = None
+        self.provider: TTSProvider | None = None
 
     async def synthesize(self, text: str) -> bytes:
         voice = self.settings.voice
@@ -584,7 +584,7 @@ class ConfiguredTTSProvider:
             local_threads=voice.kokoro_threads,
         )
         with self.lock:
-            if config != self.config:
+            if config != self.config or self.provider is None:
                 self.provider = create_tts_provider(config)
                 self.config = config
             provider = self.provider

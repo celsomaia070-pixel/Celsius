@@ -18,6 +18,7 @@ import time
 import uuid
 import wave
 from pathlib import Path
+from typing import Any
 
 from core.file_security import validate_managed_path
 
@@ -65,10 +66,10 @@ class KokoroProcess:
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(3)
         self.closed = threading.Event()
-        self.process = None
-        self.responses = None
+        self.process: subprocess.Popen[bytes] | None = None
+        self.responses: queue.Queue[dict[str, Any]] | None = None
         self.last_used = 0.0
-        self.idle_timer = None
+        self.idle_timer: threading.Timer | None = None
 
     @staticmethod
     def _read(stdout, responses):
@@ -87,13 +88,16 @@ class KokoroProcess:
                 responses.put({"error": "process_exited"}, timeout=0.2)
 
     def _wait(self, deadline, cancelled):
+        responses = self.responses
+        if responses is None:
+            raise RuntimeError("O processo de voz ainda não foi iniciado.")
         while True:
             if cancelled.is_set() or self.closed.is_set():
                 raise RuntimeError("Síntese local interrompida.")
             if time.monotonic() >= deadline:
                 raise TimeoutError("O Kokoro excedeu o prazo para este trecho de voz.")
             try:
-                return self.responses.get(timeout=0.05)
+                return responses.get(timeout=0.05)
             except queue.Empty:
                 continue
 
@@ -180,6 +184,9 @@ class KokoroProcess:
                 acquired = self.lock.acquire(timeout=0.05)
             try:
                 self._start(deadline, cancelled)
+                process = self.process
+                if process is None or process.stdin is None:
+                    raise RuntimeError("O canal do processo de voz não está disponível.")
                 identifier = uuid.uuid4().hex
                 request = {
                     "id": identifier,
@@ -189,8 +196,8 @@ class KokoroProcess:
                     "volume": volume,
                     "pitch": pitch,
                 }
-                self.process.stdin.write((json.dumps(request, ensure_ascii=False) + "\n").encode())
-                self.process.stdin.flush()
+                process.stdin.write((json.dumps(request, ensure_ascii=False) + "\n").encode())
+                process.stdin.flush()
                 response = self._wait(deadline, cancelled)
                 if response.get("id") != identifier or "audio" not in response:
                     raise RuntimeError("O Kokoro não conseguiu gerar este trecho de voz.")

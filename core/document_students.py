@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 from core.message_intent import normalize_text
 from core.operation_control import OperationTimeoutError, check_control
@@ -136,7 +137,7 @@ def student_evidence(path: Path) -> list[tuple[str, str]]:
     if path.suffix.lower() == ".docx":
         from docx import Document
 
-        for ti, table in enumerate(Document(path).tables):
+        for ti, table in enumerate(Document(str(path)).tables):
             hits.extend(
                 _table_names([[c.text for c in r.cells] for r in table.rows], f"table:{ti}")
             )
@@ -148,8 +149,10 @@ def student_evidence(path: Path) -> list[tuple[str, str]]:
             for sheet in workbook.worksheets:
                 if sheet.max_column > 256 or sheet.max_row > 50_000:
                     raise ValueError("Planilha acima do limite de leitura.")
-                rows = ([str(c or "") for c in row] for row in sheet.iter_rows(values_only=True))
-                hits.extend(_table_names(rows, f"sheet:{sheet.title}"))
+                sheet_rows = (
+                    [str(c or "") for c in row] for row in sheet.iter_rows(values_only=True)
+                )
+                hits.extend(_table_names(sheet_rows, f"sheet:{sheet.title}"))
         finally:
             workbook.close()
     return hits
@@ -166,7 +169,7 @@ def collect_library_students(library, *, detail_reader=None) -> dict:
     records = [
         r for r in library.record_service.list_by_module("knowledge") if library._owns_record(r)
     ]
-    people = {}
+    people: dict[str, dict[str, Any]] = {}
     documents = []
     checked, without_fields = 0, 0
     pending = []

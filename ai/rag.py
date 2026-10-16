@@ -671,19 +671,27 @@ class RAGService:
             # Verified PDF page text comes from original file bytes, not a
             # fabricated page number passed through a tool/metadata field.
             ledger = SourceLedger(self.settings.data_dir) if _source_receipt else None
-            if ledger and (
-                _source_receipt.owner_id != owner or not ledger.validate_source(_source_receipt)
+            if (
+                ledger
+                and _source_receipt is not None
+                and (
+                    _source_receipt.owner_id != owner or not ledger.validate_source(_source_receipt)
+                )
             ):
                 raise PermissionError("Arquivo de origem revogado, modificado ou não autorizado.")
-            pages = ledger.verified_pdf_pages(_source_receipt) if ledger else []
+            pages = (
+                ledger.verified_pdf_pages(_source_receipt)
+                if ledger and _source_receipt is not None
+                else []
+            )
             chunk_rows: list[tuple[str, int | None, str | None]] = []
             if pages:
                 for page_no, page_text in pages:
-                    page_digest = sha256(page_text.encode("utf-8"))
+                    source_page_digest = sha256(page_text.encode("utf-8"))
                     page_chunks = self._chunk_text_semantic(page_text) or self._chunk_text(
                         page_text
                     )
-                    chunk_rows.extend((part, page_no, page_digest) for part in page_chunks)
+                    chunk_rows.extend((part, page_no, source_page_digest) for part in page_chunks)
             else:
                 chunks_fallback = self._chunk_text_semantic(text) or self._chunk_text(text)
                 chunk_rows = [(part, None, None) for part in chunks_fallback]

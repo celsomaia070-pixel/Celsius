@@ -11,7 +11,7 @@ def _source_text(path: Path) -> str:
     if path.suffix.lower() == ".docx":
         from docx import Document
 
-        document = Document(path)
+        document = Document(str(path))
         blocks = [p.text for p in document.paragraphs]
         for table in document.tables:
             for row in table.rows:
