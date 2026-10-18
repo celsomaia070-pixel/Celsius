@@ -99,6 +99,9 @@ const state = {
   voiceInputSilenceStartedAt: 0,
   // Work Mode
   workMode: localStorage.getItem("celsius-work-mode") === "true",
+  workApprovalMode: ["ask", "approve_for_me", "full_access"].includes(sessionStorage.getItem("celsius-work-approvals"))
+    ? sessionStorage.getItem("celsius-work-approvals") : "ask",
+  workAccessModules: (sessionStorage.getItem("celsius-work-modules") || "").split(",").filter(Boolean),
   workAgents: [],
   workActivity: [],
   // Agent activity stays compact until the user explicitly opens it.
@@ -179,6 +182,13 @@ const elements = {
   modeSelect: document.querySelector("#mode-select"),
   modeHealth: document.querySelector("#mode-health"),
   workModeToggle: document.querySelector("#work-mode-toggle"),
+  workAutonomy: document.querySelector("#work-autonomy"),
+  workAutonomyCurrent: document.querySelector("#work-autonomy-current"),
+  workAutonomyCount: document.querySelector("#work-autonomy-count"),
+  workAutonomyMode: document.querySelector("#work-autonomy-mode"),
+  workAutonomyDescription: document.querySelector("#work-autonomy-description"),
+  workAutonomyModules: document.querySelector("#work-autonomy-modules"),
+  workAutonomyRevoke: document.querySelector("#work-autonomy-revoke"),
   workIndicator: document.querySelector("#work-indicator"),
   workActivity: document.querySelector("#work-activity"),
   workActivityLabel: document.querySelector("#work-activity-label"),
@@ -3589,6 +3599,95 @@ async function loadAgentHealth() {
   }
 }
 
+async function loadWorkAutonomyModules() {
+  const container = elements.workAutonomyModules;
+  if (!container) return;
+  try {
+    const data = await api("/chat/access-modules");
+    container.replaceChildren();
+    if (!data.enabled || !(data.items || []).length) {
+      container.textContent = "Arquivos anexados disponíveis. Acesso à biblioteca depende da configuração da conta.";
+      state.workAccessModules = [];
+      sessionStorage.removeItem("celsius-work-modules");
+      return;
+    }
+    const allowed = new Set((data.items || []).map(item => item.id));
+    state.workAccessModules = state.workAccessModules.filter(id => allowed.has(id));
+    sessionStorage.setItem("celsius-work-modules", state.workAccessModules.join(","));
+    syncWorkAutonomy();
+    for (const item of data.items) {
+      const label = document.createElement("label");
+      label.className = "work-autonomy-module";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = item.id;
+      checkbox.checked = state.workAccessModules.includes(item.id);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked && !state.workAccessModules.includes(item.id)) state.workAccessModules.push(item.id);
+        else if (!checkbox.checked) state.workAccessModules = state.workAccessModules.filter(value => value !== item.id);
+        sessionStorage.setItem("celsius-work-modules", state.workAccessModules.join(","));
+        syncWorkAutonomy();
+      });
+      const caption = document.createElement("span");
+      caption.textContent = item.label;
+      label.append(checkbox, caption);
+      container.append(label);
+    }
+  } catch (_error) {
+    container.textContent = "Não foi possível consultar os módulos. Nenhum acesso adicional será enviado.";
+    state.workAccessModules = [];
+    sessionStorage.removeItem("celsius-work-modules");
+  }
+}
+
+function syncWorkAutonomy() {
+  if (!elements.workAutonomy) return;
+  if (!state.workMode) elements.workAutonomy.open = false;
+  elements.workAutonomy.hidden = !state.workMode;
+  for (const input of elements.workAutonomyMode?.querySelectorAll('input[name="work-approval-mode"]') || []) {
+    input.checked = input.value === state.workApprovalMode;
+  }
+  const currentLabels = {
+    ask: "Solicitar aprovação",
+    approve_for_me: "Aprove por mim",
+    full_access: "Acesso completo",
+  };
+  elements.workAutonomyCurrent.textContent = currentLabels[state.workApprovalMode];
+  elements.workAutonomyCount.textContent = state.workAccessModules.length
+    ? `${state.workAccessModules.length} selecionado(s)`
+    : "Nenhum selecionado";
+  const descriptions = {
+    ask: "Acesso aos anexos sem confirmação; alterações continuam pedindo aprovação.",
+    approve_for_me: "Preenchimento de cópias de documentos sem interrupção. Ações críticas continuam protegidas.",
+    full_access: "Permite alterações reversíveis nos módulos selecionados. Não autoriza acesso livre ao PC nem operações irreversíveis.",
+  };
+  elements.workAutonomyDescription.textContent = descriptions[state.workApprovalMode];
+}
+
+async function revokeWorkAutonomy() {
+  state.workApprovalMode = "ask";
+  state.workAccessModules = [];
+  sessionStorage.removeItem("celsius-work-approvals");
+  sessionStorage.removeItem("celsius-work-modules");
+  syncWorkAutonomy();
+  for (const checkbox of elements.workAutonomyModules?.querySelectorAll("input[type=checkbox]") || []) {
+    checkbox.checked = false;
+  }
+  if (state.busy) await cancelResponse();
+  const task = state.workTask;
+  if (state.conversationId && task?.id && !["completed", "failed", "cancelled"].includes(task.status)) {
+    try {
+      await api(`/agents/tasks/${encodeURIComponent(task.id)}/cancel?scope=${encodeURIComponent(state.conversationId)}`,
+        { method: "POST" });
+      task.status = "cancelled";
+    } catch (_error) {
+      showToast("Modo redefinido. Confira a tarefa atual antes de retomar.", "error");
+      return;
+    }
+  }
+  showToast("Autonomia revogada. Tarefa em andamento interrompida, quando aplicável.");
+}
+
 function toggleWorkMode() {
   state.workMode = !state.workMode;
   const toggle = elements.workModeToggle;
@@ -3611,6 +3710,8 @@ function toggleWorkMode() {
     if (!state.busy) elements.workActivity.hidden = true;
     showToast("Work desativado.");
   }
+  syncWorkAutonomy();
+  if (state.workMode) void loadWorkAutonomyModules();
 }
 
 function syncWorkModeUI() {
@@ -3620,6 +3721,7 @@ function syncWorkModeUI() {
   elements.workModeToggle.setAttribute("aria-label", state.workMode ? "Desativar modo Work" : "Ativar modo Work");
   elements.workIndicator.hidden = !state.workMode || state.workAgents.length === 0;
   if (!state.workMode && !state.busy) elements.workActivity.hidden = true;
+  syncWorkAutonomy();
 }
 
 function updateWorkIndicator() {
@@ -5180,6 +5282,8 @@ async function sendMessage() {
         model_id: state.modelId,
         agent_mode: state.agentMode,
         work_mode: state.workMode,
+        work_approval_mode: state.workMode ? state.workApprovalMode : "ask",
+        access_modules: state.workMode ? state.workAccessModules : [],
         work_agents: undefined,
       },
     });
@@ -5632,6 +5736,15 @@ function bindEvents() {
   if (elements.workModeToggle) {
     elements.workModeToggle.addEventListener("click", toggleWorkMode);
   }
+  elements.workAutonomyMode?.addEventListener("change", (event) => {
+    const selected = event.target.closest('input[name="work-approval-mode"]');
+    if (!selected) return;
+    state.workApprovalMode = selected.value;
+    sessionStorage.setItem("celsius-work-approvals", state.workApprovalMode);
+    syncWorkAutonomy();
+  });
+  elements.workAutonomyRevoke?.addEventListener("click", revokeWorkAutonomy);
+  // Permission discovery waits until the signed-in account is known.
   if (elements.workActivityToggle) {
     elements.workActivityToggle.addEventListener("click", toggleWorkActivity);
   }
@@ -6308,6 +6421,12 @@ async function saveProfilePassword(event) {
    ============================================ */
 
 function showLoginScreen() {
+  // Never carry an elevated approval choice into another signed-in account.
+  state.workApprovalMode = "ask";
+  state.workAccessModules = [];
+  sessionStorage.removeItem("celsius-work-approvals");
+  sessionStorage.removeItem("celsius-work-modules");
+  syncWorkAutonomy();
   if (typeof stopVoicePreview === "function") stopVoicePreview();
   if (typeof clearBackgroundChats === "function") clearBackgroundChats();
   state.chatNavigationSequence = Number(state.chatNavigationSequence || 0) + 1;
@@ -6425,6 +6544,7 @@ async function enterApp() {
     const user = await api("/auth/me");
     state.currentUser = user;
     renderUserIdentity(user);
+    if (state.workMode) void loadWorkAutonomyModules();
     if (user.role === "admin") {
       elements.adminButton.hidden = false;
       state.adminVisible = true;

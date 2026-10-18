@@ -584,16 +584,27 @@ def _required_template_arguments(prompt: dict[str, Any]) -> dict[str, Any] | Non
     ]
     if len(templates) > 1:
         question = _normalized_text(str(prompt.get("pergunta", "")))
-        explicit = [
-            item
-            for item in templates
-            if re.search(
-                r"\b(?:preench\w*|complet\w*)\s+(?:(?:o|a|este|esse)\s+)?"
-                r"(?:(?:documento|arquivo|modelo)\s+)?[\"']?"
-                + re.escape(_normalized_text(str(item.get("nome", "")))),
-                question,
-            )
-        ]
+        # Users normally refer to "PAEE - João", not "PAEE - João.docx".
+        # Match either the entire attached filename or its complete stem
+        # *after the fill verb*, never a filename invented by the model.
+        request_target = re.search(
+            r"\b(?:preench\w*|complet\w*)\s+"
+            r"(?:(?:o|a|este|esse)\s+)?"
+            r"(?:(?:documento|arquivo|modelo|formulario)\s+)?"
+            r"[\"']?(.*)",
+            question,
+        )
+        target_phrase = request_target.group(1) if request_target else ""
+        explicit = []
+        for item in templates:
+            original = Path(str(item.get("nome") or Path(item["caminho"]).name))
+            names = {_normalized_text(original.name), _normalized_text(original.stem)}
+            if any(
+                re.match(re.escape(name) + r"(?=$|[^a-z0-9])", target_phrase)
+                for name in names
+                if len(name.strip()) >= 4
+            ):
+                explicit.append(item)
         templates = explicit or [
             item
             for item in templates
@@ -2787,6 +2798,70 @@ def loop_react(
         )
     if cancelado():
         return marcar_interrompida(""), passos
+
+    # A form with an explicitly identified template and source is a deterministic
+    # document job. Do not spend 15 minutes on Qwen's tool-choice/JSON generation
+    # before running the real writer. TaskSession enforces the SAME permissions,
+    # confirmation and checkpointing as a model-selected call.
+    if template_request and task_session:
+        template_args = _required_template_arguments(prompt_dict)
+        permitted = {tool["function"]["name"] for tool in ferramentas_openai}
+        if template_args and "preencher_documento_com_fontes" in permitted:
+            previous = task_session.task.get("steps", [])
+            actual_writes = [
+                step
+                for step in previous
+                if step.get("tool") == "preencher_documento_com_fontes"
+                and step.get("arguments", {}).get("somente_analisar") is not True
+            ]
+            if not actual_writes:
+                template_args["usar_modelo"] = False
+                call = {
+                    "id": f"direct_document_fill_{len(previous)}",
+                    "type": "function",
+                    "function": {
+                        "name": "preencher_documento_com_fontes",
+                        "arguments": template_args,
+                    },
+                }
+                mensagens.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                **call,
+                                "function": {
+                                    **call["function"],
+                                    "arguments": json.dumps(template_args, ensure_ascii=False),
+                                },
+                            }
+                        ],
+                    }
+                )
+                if fn_status:
+                    fn_status("Preenchendo copia do documento a partir das fontes...")
+                task_session.queue(mensagens, [call], permitted)
+            # On RETOMAR, an awaiting or authorized write must be drained, not
+            # replaced with a duplicate or reported as missing.
+            if any(
+                step.get("status") in {"planned", "authorized", "awaiting_approval"}
+                for step in task_session.task.get("steps", [])
+                if step.get("tool") == "preencher_documento_com_fontes"
+                and step.get("arguments", {}).get("somente_analisar") is not True
+            ):
+                task_session.drain()
+            result = _written_template_result(task_session.task["messages"])
+            if result:
+                resposta = _template_completion(result)
+                task_session.output = resposta
+                task_session.finish(resposta)
+                return resposta, [PassoReact("resposta", resposta)]
+            task_session.pause(
+                "O preenchimento nao gerou um arquivo verificavel. "
+                "Confira os campos pendentes e a ultima ferramenta."
+            )
+
     direct_stock_movement = (
         _try_direct_stock_movement(pergunta, approval_scope=approval_scope)
         if not texto_doc and not task_session

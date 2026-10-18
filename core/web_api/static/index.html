@@ -7,7 +7,7 @@
     <meta name="theme-color" content="#f4f7f6">
     <title>Celsius Project AI</title>
     <link rel="icon" href="/app/assets/brand.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/app/assets/app.css?v=20261010.relationship-pages">
+    <link rel="stylesheet" href="/app/assets/app.css?v=20261017.approvals-below-1">
     <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261015.composer-3">
     <link rel="stylesheet" href="/app/assets/appearance.css?v=20261015.1">
     <link rel="stylesheet" href="/app/assets/composer.css?v=20261015.1">
@@ -755,7 +755,6 @@
           <div class="composer-wrap">
             <div class="attachment-list" id="attachment-list" aria-live="polite"></div>
             <div class="composer-options" id="celsius-composer-options">
-              <button type="button" id="home-search-chip" class="home-search-chip" title="Abrir pesquisa nos documentos locais"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><span>Pesquisar documentos</span></button>
               <label class="model-control" title="Escolher o modelo usado nesta conversa">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
                 <span class="visually-hidden">Modelo de linguagem</span>
@@ -801,11 +800,37 @@
                 <span class="work-label">Work</span>
                 <span class="work-indicator" id="work-indicator" hidden aria-hidden="true"></span>
               </button>
-              <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Mais opções: documentos, modelo e voz" title="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+              <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Mais opções: modelo e voz" title="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
             </div>
+              <details class="work-autonomy" id="work-autonomy" hidden>
+                <summary class="work-autonomy-summary">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+                  <strong>Aprovações</strong>
+                  <span class="work-autonomy-current" id="work-autonomy-current">Solicitar aprovação</span>
+                  <svg class="work-autonomy-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                <div class="work-autonomy-content">
+                  <fieldset class="work-autonomy-choices" id="work-autonomy-mode">
+                    <legend class="visually-hidden">Nível de autonomia do Work</legend>
+                    <label><input type="radio" name="work-approval-mode" value="ask"><span>Solicitar aprovação</span></label>
+                    <label><input type="radio" name="work-approval-mode" value="approve_for_me"><span>Aprove por mim</span></label>
+                    <label><input type="radio" name="work-approval-mode" value="full_access"><span>Acesso completo</span></label>
+                  </fieldset>
+                  <p class="visually-hidden" id="work-autonomy-description" aria-live="polite"></p>
+                  <details class="work-autonomy-sources">
+                    <summary>Acessos permitidos <span id="work-autonomy-count">Nenhum selecionado</span></summary>
+                    <div id="work-autonomy-modules" class="work-autonomy-modules" aria-label="Módulos autorizados nesta sessão"></div>
+                  </details>
+                  <div class="work-autonomy-footer">
+                    <small>Ações críticas continuam exigindo confirmação.</small>
+                    <button type="button" id="work-autonomy-revoke" class="work-autonomy-revoke">Revogar</button>
+                  </div>
+                </div>
+              </details>
             <p class="composer-note"><span id="voice-input-status" class="voice-input-status" hidden></span><span id="composer-default-note">Respostas geradas localmente podem conter imprecisoes.</span></p>
           </div>
-          <div class="home-shortcut-grid" id="home-shortcut-grid" aria-label="Ações rápidas do Celsius">
+          <button type="button" id="home-shortcuts-toggle" class="home-shortcuts-toggle" aria-expanded="false" aria-controls="home-shortcut-grid">Explorar ações <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="home-shortcut-grid" id="home-shortcut-grid" aria-label="Ações rápidas do Celsius" hidden>
             <button type="button" data-home-action="open-file" class="home-shortcut"><span class="home-tile-icon home-icon-violet"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span><strong>Abrir arquivo</strong><small>Encontre e abra arquivos no seu PC</small></span></button>
             <button type="button" data-home-action="organize-folder" class="home-shortcut"><span class="home-tile-icon home-icon-red"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span><strong>Organizar pasta</strong><small>Mova, renomeie e organize arquivos</small></span></button>
             <button type="button" data-home-action="summarize" class="home-shortcut"><span class="home-tile-icon home-icon-blue"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM10 12h5M10 16h5"/></svg></span><span><strong>Resumir texto</strong><small>Simplifique documentos longos</small></span></button>
@@ -1545,9 +1570,9 @@
     </dialog>
     <div class="toast-region" id="toast-region" aria-live="assertive"></div>
     <script src="/app/assets/appearance.js?v=20261015.1" defer></script>
-    <script src="/app/assets/app.js?v=20261015.piper-br-1" defer></script>
+    <script src="/app/assets/app.js?v=20261017.approvals-below-1" defer></script>
     <script src="/app/assets/response-actions.js?v=20261015.3" defer></script>
-    <script src="/app/assets/celsius-home.js?v=20261013.home-v3" defer></script>
+    <script src="/app/assets/celsius-home.js?v=20261017.approvals-below-1" defer></script>
   </body>
 </html>
 

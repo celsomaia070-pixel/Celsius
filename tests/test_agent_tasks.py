@@ -689,3 +689,235 @@ def test_news_task_promotes_executor_to_researcher(harness):
     h.send("TAREFA: Liste as noticias de inteligencia artificial da semana passada")
     task = latest(h)
     assert task["mode"] == "pesquisador"
+
+
+def test_document_fast_path_queues_real_writer_without_model(harness, tmp_path, monkeypatch):
+    from docx import Document
+
+    import ai.engine as engine
+    import ai.react as react
+    import ai.tools as tools
+
+    template = tmp_path / "PAEE - JOAO.docx"
+    source = tmp_path / "PEI - JOAO.docx"
+    for file in (template, source):
+        doc = Document()
+        doc.add_paragraph("Modelo educativo")
+        doc.save(file)
+
+    tool = tools.Ferramenta(
+        "preencher_documento_com_fontes",
+        "Preencher documento",
+        {
+            "type": "object",
+            "properties": {
+                "caminho_modelo": {"type": "string"},
+                "caminhos_fontes": {"type": "array", "items": {"type": "string"}},
+                "nome_saida": {"type": "string"},
+                "usar_modelo": {"type": "boolean"},
+            },
+            "required": ["caminho_modelo", "caminhos_fontes"],
+        },
+        lambda **kwargs: None,
+    )
+    monkeypatch.setattr(react, "_filtrar_ferramentas", lambda *a, **k: [tool])
+    monkeypatch.setattr(tools, "obter_ferramenta", lambda name: tool if name == tool.nome else None)
+    response = engine.gerar_resposta(
+        {
+            "pergunta": "TAREFA: preencha o documento PAEE - JOAO.docx com o PEI",
+            "approval_scope": "conversation-a",
+            "agent_mode": "documentos",
+            "documentos_anexados": [
+                {"nome": template.name, "caminho": str(template)},
+                {"nome": source.name, "caminho": str(source)},
+            ],
+        }
+    )
+    task = latest(harness)
+    assert task["status"] == "waiting_confirmation", response
+    assert len(task["steps"]) == 1
+    step = task["steps"][0]
+    assert step["tool"] == "preencher_documento_com_fontes"
+    assert step["arguments"]["usar_modelo"] is False
+    assert Path(step["arguments"]["caminho_modelo"]).is_file()
+    assert not harness.requests, "Template fast path must not invoke the LLM"
+
+
+def test_work_full_access_auto_approves_registered_safe_write(harness, monkeypatch):
+    from dataclasses import replace
+
+    import ai.engine as engine
+    import ai.react as react
+    import ai.tools as tools
+    import core.agent_modes as modes
+
+    name = "cadastrar_cliente"
+    mode = modes.MODES_BY_ID["executor"]
+    monkeypatch.setitem(modes.MODES_BY_ID, "executor", replace(mode, tools=(*mode.tools, name)))
+    registry = tools.Ferramenta(
+        name,
+        "Teste",
+        {
+            "type": "object",
+            "properties": {"value": {"type": "string"}},
+            "required": ["value"],
+        },
+        lambda **kwargs: None,
+    )
+    monkeypatch.setattr(react, "_filtrar_ferramentas", lambda *a, **k: [registry])
+    original_lookup = tools.obter_ferramenta
+    monkeypatch.setattr(
+        tools,
+        "obter_ferramenta",
+        lambda identifier: registry if identifier == name else original_lookup(identifier),
+    )
+    harness.replies.extend([tool_reply(name), answer("Cadastro realizado")])
+    result = engine.gerar_resposta(
+        {
+            "pergunta": "TAREFA: cadastre cliente autorizado",
+            "approval_scope": "conversation-a",
+            "agent_mode": "executor",
+            "work_approval_mode": "full_access",
+            "memorias_relevantes": [],
+        }
+    )
+    task = latest(harness)
+    assert task["steps"][0]["status"] == "succeeded", result
+    assert task["prompt"]["work_approval_mode"] == "full_access"
+    assert task["steps"][0]["auto_approved"] == "full_access"
+    assert len(harness.calls) == 1
+
+
+def test_work_approve_for_me_still_requests_client_registration_approval(harness, monkeypatch):
+    from dataclasses import replace
+
+    import ai.engine as engine
+    import ai.react as react
+    import ai.tools as tools
+    import core.agent_modes as modes
+
+    name = "cadastrar_cliente"
+    mode = modes.MODES_BY_ID["executor"]
+    monkeypatch.setitem(modes.MODES_BY_ID, "executor", replace(mode, tools=(*mode.tools, name)))
+    registry = tools.Ferramenta(
+        name,
+        name,
+        {
+            "type": "object",
+            "properties": {"value": {"type": "string"}},
+            "required": ["value"],
+        },
+        lambda **kwargs: None,
+    )
+    monkeypatch.setattr(react, "_filtrar_ferramentas", lambda *a, **k: [registry])
+    original_lookup = tools.obter_ferramenta
+    monkeypatch.setattr(
+        tools,
+        "obter_ferramenta",
+        lambda identifier: registry if identifier == name else original_lookup(identifier),
+    )
+    harness.replies.append(tool_reply(name))
+    engine.gerar_resposta(
+        {
+            "pergunta": "TAREFA: cadastre cliente",
+            "approval_scope": "conversation-a",
+            "agent_mode": "executor",
+            "work_approval_mode": "approve_for_me",
+            "memorias_relevantes": [],
+        }
+    )
+    task = latest(harness)
+    assert task["status"] == "waiting_confirmation"
+    assert task["steps"][0].get("approval_code")
+    assert not harness.calls
+
+
+@pytest.mark.parametrize("approval_mode", ["approve_for_me", "full_access"])
+def test_work_doc_copy_autoapproved_even_when_jev_would_ask(
+    harness, tmp_path, monkeypatch, approval_mode
+):
+    """Regression for the reported PAEE task: Work choice reached the task but Jev asked."""
+    from docx import Document
+
+    import ai.engine as engine
+    import ai.react as react
+    import ai.tools as tools
+    import core.decisions as decisions
+
+    template = tmp_path / "PAEE - JOAO.docx"
+    source = tmp_path / "PEI - JOAO.docx"
+    for path in (template, source):
+        document = Document()
+        document.add_paragraph("Aluno: João; Objetivos educacionais")
+        document.save(path)
+
+    fill = tools.Ferramenta(
+        "preencher_documento_com_fontes",
+        "Preencher copia com fontes autorizadas",
+        {
+            "type": "object",
+            "properties": {
+                "caminho_modelo": {"type": "string"},
+                "caminhos_fontes": {"type": "array", "items": {"type": "string"}},
+                "nome_saida": {"type": "string"},
+                "usar_modelo": {"type": "boolean"},
+            },
+            "required": ["caminho_modelo", "caminhos_fontes"],
+        },
+        lambda **kwargs: None,
+    )
+    monkeypatch.setattr(react, "_filtrar_ferramentas", lambda *a, **kw: [fill])
+    monkeypatch.setattr(tools, "obter_ferramenta", lambda name: fill if name == fill.nome else None)
+
+    jev_calls = []
+    monkeypatch.setattr(decisions, "get_decision_client", lambda: SimpleNamespace(enabled=True))
+
+    def insist_on_confirmation(*args, **kwargs):
+        jev_calls.append(kwargs.get("tool"))
+        return SimpleNamespace(requires_confirmation=True)
+
+    monkeypatch.setattr(decisions, "evaluate_tool_call", insist_on_confirmation)
+    harness.replies.append(answer("Resultado conferido"))
+    result = engine.gerar_resposta(
+        {
+            "pergunta": "TAREFA: Preencha o PAEE - JOAO a partir do PEI anexado e salve uma copia.",
+            "approval_scope": "conversation-a",
+            "agent_mode": "documentos",
+            "work_approval_mode": approval_mode,
+            "documentos_anexados": [
+                {"nome": template.name, "caminho": str(template)},
+                {"nome": source.name, "caminho": str(source)},
+            ],
+        }
+    )
+    task = latest(harness)
+    assert task["prompt"]["work_approval_mode"] == approval_mode
+    assert len(task["steps"]) == 1
+    step = task["steps"][0]
+    assert step["tool"] == "preencher_documento_com_fontes"
+    assert step["status"] == "succeeded", result
+    assert step.get("auto_approved") == approval_mode
+    assert not step.get("approval_code")
+    assert [name for name, _ in harness.calls] == ["preencher_documento_com_fontes"]
+    assert not jev_calls, "Jev cannot re-prompt for an explicitly preapproved copy"
+
+
+def test_work_full_access_still_requires_confirmation_for_irreversible_tool(harness, monkeypatch):
+    import core.decisions as decisions
+
+    monkeypatch.setattr(decisions, "get_decision_client", lambda: SimpleNamespace(enabled=True))
+    harness.replies.append(tool_reply("criar_editar_arquivo"))
+    import ai.engine as engine
+
+    engine.gerar_resposta(
+        {
+            "pergunta": "TAREFA: Sobrescreva um arquivo de configuracao existente",
+            "approval_scope": "conversation-a",
+            "agent_mode": "executor",
+            "work_approval_mode": "full_access",
+        }
+    )
+    task = latest(harness)
+    assert task["status"] == "waiting_confirmation"
+    assert task["steps"][0].get("approval_code")
+    assert not harness.calls

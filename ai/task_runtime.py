@@ -7,6 +7,7 @@ because a generic tool cannot guarantee exactly-once external side effects.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -311,7 +312,61 @@ class TaskSession:
             )
         self.save()
 
+    def _resolve_attached_document_names(self, step: dict) -> None:
+        """Resolve tool-supplied basenames ONLY against this task's saved uploads.
+
+        In particular, this never authorizes another file with the same name
+        outside the approved task attachments; restore_access has already
+        checked every attached file's digest before a task is resumed.
+        """
+        if step.get("status") != "planned" or step.get("tool") not in {
+            "preencher_documento_com_fontes",
+            "preencher_documento",
+            "inspecionar_formulario_documento",
+            "ler_arquivo",
+            "processar_arquivo",
+        }:
+            return
+        args = step.get("arguments")
+        decision = current_access()
+        if not isinstance(args, dict) or decision is None or decision.denial:
+            return
+        available = {}
+        ambiguous = set()
+        for item in self.task.get("prompt", {}).get("documentos_anexados", []):
+            if not isinstance(item, dict) or not item.get("nome") or not item.get("caminho"):
+                continue
+            path = Path(str(item["caminho"])).resolve()
+            if str(path) not in decision.grant.attached_paths or not path.is_file():
+                continue
+            label = Path(str(item["nome"])).name
+            for key in (label.casefold(), Path(label).stem.casefold()):
+                if key in available and available[key] != str(path):
+                    ambiguous.add(key)
+                else:
+                    available[key] = str(path)
+
+        def resolve(value):
+            if not isinstance(value, str) or not value or value in {".", ".."}:
+                return value
+            if "/" in value or chr(92) in value:
+                return value
+            key = value.casefold()
+            return available[key] if key in available and key not in ambiguous else value
+
+        adjusted = dict(args)
+        for name in ("caminho", "caminho_modelo"):
+            if name in adjusted:
+                adjusted[name] = resolve(adjusted[name])
+        if isinstance(adjusted.get("caminhos_fontes"), list):
+            adjusted["caminhos_fontes"] = [resolve(v) for v in adjusted["caminhos_fontes"]]
+        if adjusted != args:
+            step["requested_arguments"] = args
+            step["arguments"] = adjusted
+            self.save()
+
     def _resolve_document_input(self, step: dict) -> None:
+        self._resolve_attached_document_names(step)
         decision = current_access()
         args = step.get("arguments")
         if (
@@ -389,11 +444,23 @@ class TaskSession:
                     step["tool"], args, self.task["authorization"]
                 ):
                     self.pause("A ação proposta foi alterada. Crie uma nova tarefa.", "failed")
-            # Deterministic policy first, then Jev may only add a confirmation.
-            sensitive = assess_tool(step["tool"], args).requires_confirmation
+            # Autonomy never grants file/module access: enforce_tool_access above
+            # must succeed first. Jev can still require human confirmation.
+            from core.work_approvals import allowed_auto_approval
+
+            approval_mode = str(self.task.get("prompt", {}).get("work_approval_mode", "ask"))
+            assessment = assess_tool(step["tool"], args)
+            automatically_approved = step["status"] != "authorized" and allowed_auto_approval(
+                approval_mode, step["tool"], args
+            )
+            sensitive = assessment.requires_confirmation and not automatically_approved
             if step["status"] == "authorized" and step.get("expires", 0) <= time.time():
                 step["status"] = "awaiting_approval"
-            if not sensitive and step["status"] != "authorized":
+            # This action is explicitly preapproved by the chosen Work mode
+            # AND the strict, known-risk allowlist after validating module and
+            # file scopes above. Do not ask Jev for a second, conflicting
+            # approval. Non-allowlisted actions still pass through Jev.
+            if not sensitive and not automatically_approved and step["status"] != "authorized":
                 client = get_decision_client()
                 if client.enabled:
                     sensitive = evaluate_tool_call(
@@ -415,6 +482,9 @@ class TaskSession:
                     approval_message(pending).removeprefix(APPROVAL_REQUIRED_PREFIX).strip(),
                     "waiting_confirmation",
                 )
+            if automatically_approved:
+                step["auto_approved"] = approval_mode
+                self.save()
             if self.fn_status:
                 self.fn_status(f"Tarefa {self.task['id']}: executando {step['tool']}...")
             # Consume authorization before the effect. Never replay an uncertain effect.
@@ -423,7 +493,9 @@ class TaskSession:
             self.save()
             self.check()
             # Persist a returned effect before honoring cancellation, so it cannot be replayed.
+            started = time.monotonic()
             result = executar_ferramenta(step["tool"], args, defer_post_control=True)
+            step["duration_ms"] = round((time.monotonic() - started) * 1000)
             failed = (
                 not result.ok
                 if isinstance(result, ToolResult)
@@ -465,7 +537,13 @@ class TaskSession:
                 step=self.task["steps"].index(step),
                 tool=step["tool"],
                 args_summary=summarize_arguments(step.get("arguments", {})),
-                jev_decision="confirmation" if step.get("approval_code") else "allowed",
+                jev_decision=(
+                    "auto_approved"
+                    if step.get("auto_approved")
+                    else "confirmation"
+                    if step.get("approval_code")
+                    else "allowed"
+                ),
                 policy_decision=assessment.risk.value,
                 confirmation="authorized"
                 if step.get("status") == "succeeded" and assessment.requires_confirmation
@@ -689,6 +767,49 @@ def _executar_com_continuacao(
             fn_status(f"Tarefa {task['id']}: continuando a execucao ({fatia})...")
 
 
+def _document_signature(items: object) -> tuple[tuple[str, str], ...] | None:
+    """Compare the *bytes* of authorized attachments before reusing a checkpoint."""
+    if not isinstance(items, list) or not items or len(items) > 8:
+        return None
+    signed: list[tuple[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        path = Path(str(item.get("caminho", "")))
+        if not path.is_file() or path.suffix.lower() not in {".docx", ".odt", ".pdf"}:
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        signed.append((str(item.get("nome") or "").casefold(), digest.hexdigest()))
+    return tuple(sorted(signed))
+
+
+def _matching_paused_task(
+    store: AgentTaskStore, scope: str, objective: str, mode_id: str, attachments: object
+) -> dict | None:
+    """Resume only the same safe task+inputs; never replay an uncertain effect."""
+    signature = _document_signature(attachments)
+    if not signature:
+        return None
+    for previous in store.list(scope):
+        if (
+            previous.get("status") != "paused"
+            or previous.get("authorization_closed")
+            or previous.get("mode") != mode_id
+            or previous.get("objective", "").strip().casefold() != objective.strip().casefold()
+            or any(step.get("status") == "running" for step in previous.get("steps", []))
+        ):
+            continue
+        previous_signature = _document_signature(
+            previous.get("prompt", {}).get("documentos_anexados", [])
+        )
+        if previous_signature == signature:
+            return previous
+    return None
+
+
 def handle_task_command(
     prompt: dict,
     *,
@@ -792,6 +913,7 @@ def handle_task_command(
                         "historico",
                         "system_prompt",
                         "work_agents",
+                        "work_approval_mode",
                     )
                     if key in prompt
                 }
@@ -809,36 +931,44 @@ def handle_task_command(
                     saved_prompt["system_prompt"] = (
                         f"{existing_prompt}\n{research_instruction}".strip()
                     )
-                task = store.create(scope, saved_prompt, mode=mode_id)
-                from core.chat_attachments import retain_task_document_attachments
+                task = _matching_paused_task(
+                    store, scope, objective, mode_id, prompt.get("documentos_anexados")
+                )
+                if strict and task is not None and not task.get("authorization"):
+                    task = None
+                if task is not None:
+                    if fn_status:
+                        fn_status(f"Retomando o progresso salvo da tarefa {task['id']}...")
+                else:
+                    task = store.create(scope, saved_prompt, mode=mode_id)
+                    from core.chat_attachments import retain_task_document_attachments
 
-                task["prompt"].update(retain_task_document_attachments(prompt, task["workspace"]))
-                if strict:
-                    originals = {
-                        str(Path(item["caminho"]).resolve())
-                        for item in prompt.get("documentos_anexados", [])
+                    task["prompt"].update(
+                        retain_task_document_attachments(prompt, task["workspace"])
+                    )
+                    if strict:
+                        originals = {
+                            str(Path(item["caminho"]).resolve())
+                            for item in prompt.get("documentos_anexados", [])
+                        }
+                        retained = {
+                            item["caminho"]
+                            for item in task["prompt"].get("documentos_anexados", [])
+                        }
+                        access = current_access()
+                        if access is None:
+                            raise PermissionError("Acesso a anexos não autorizado.")
+                        paths = (access.grant.attached_paths - originals) | retained
+                        task["authorization"] = capture_access(mode=mode_id, paths=paths)
+                    # Store new outputs separately and freeze execution budget.
+                    task["prompt"]["workspace"] = task["workspace"]
+                    limits = resolve_task_limits(task, settings)
+                    task["limits"] = {
+                        "max_iterations": limits.max_iterations,
+                        "max_steps": limits.max_steps,
+                        "max_seconds": limits.max_seconds,
                     }
-                    retained = {
-                        item["caminho"] for item in task["prompt"].get("documentos_anexados", [])
-                    }
-                    access = current_access()
-                    if access is None:
-                        raise PermissionError("Acesso a anexos não autorizado.")
-                    paths = (access.grant.attached_paths - originals) | retained
-                    task["authorization"] = capture_access(mode=mode_id, paths=paths)
-                # Tell the model where task-owned outputs belong. The directory
-                # is below the local data root and is later inventoried by the
-                # deterministic artifact verifier.
-                task["prompt"]["workspace"] = task["workspace"]
-                # Freeze the budget now, so later edits to a mode cannot change
-                # the limits of a task that is already running.
-                limits = resolve_task_limits(task, settings)
-                task["limits"] = {
-                    "max_iterations": limits.max_iterations,
-                    "max_steps": limits.max_steps,
-                    "max_seconds": limits.max_seconds,
-                }
-                store.save(task)
+                    store.save(task)
             else:
                 match = re.fullmatch(r"(RETOMAR|CANCELAR\s+TAREFA)\s+([a-f0-9]{12})", text, re.I)
                 if not match:

@@ -28,6 +28,7 @@ class ChatMessageRequest(BaseModel):
     agent_mode: str = ""
     work_agents: list[str] = Field(default_factory=list)
     work_mode: bool = False
+    work_approval_mode: Literal["ask", "approve_for_me", "full_access"] = "ask"
     request_id: str = Field(default="", max_length=80, pattern=r"^(?:[A-Za-z0-9_-]{12,80})?$")
     access_modules: list[str] = Field(default_factory=list, max_length=12)
 
@@ -124,10 +125,10 @@ async def download_attachment(attachment_id: str, request: Request) -> FileRespo
 @router.post("/messages", status_code=status.HTTP_202_ACCEPTED)
 async def send_message(payload: ChatMessageRequest, request: Request) -> dict:
     user = getattr(request.state, "current_user", None)
-    if payload.access_modules:
+    if not payload.work_mode and (payload.access_modules or payload.work_approval_mode != "ask"):
         raise HTTPException(
             status_code=400,
-            detail="Libere os dados na mensagem: acesse seguido do nome do módulo e do pedido.",
+            detail="A autonomia e os modulos da tela so valem no Work. No chat tradicional, use acesse seguido do modulo.",
         )
     try:
         job = await run_in_threadpool(
@@ -139,6 +140,8 @@ async def send_message(payload: ChatMessageRequest, request: Request) -> dict:
             agent_mode=payload.agent_mode,
             work_agents=payload.work_agents,
             work_mode=payload.work_mode,
+            work_approval_mode=payload.work_approval_mode,
+            access_modules=payload.access_modules,
             request_id=payload.request_id,
             access_identity=str(getattr(user, "id", "") or ""),
         )

@@ -86,6 +86,7 @@ class ChatJob:
     attachment_ids: list[str]
     agent_mode: str = ""
     work_agents: list[str] = field(default_factory=list)
+    work_approval_mode: str = "ask"
     status: str = "queued"
     created_at: str = field(default_factory=_now_iso)
     started_at: str = ""
@@ -118,6 +119,7 @@ class ChatJob:
             "priority": queue_priority(self) if self.lane == "model" else self.lane,
             "agent_mode": self.agent_mode,
             "work_agents": self.work_agents,
+            "work_approval_mode": self.work_approval_mode,
             "created_at": self.created_at,
             "started_at": self.started_at,
             "completed_at": self.completed_at,
@@ -225,6 +227,7 @@ class ChatCoordinator:
         work_agents: list[str] | None = None,
         source: str = "web",
         work_mode: bool = False,
+        work_approval_mode: str = "ask",
         access_modules: list[str] | None = None,
         access_identity: str = "",
         enabled_module_ids: list[str] | None = None,
@@ -235,6 +238,12 @@ class ChatCoordinator:
         from core.resource_access import current_principal, current_resolver
 
         principal = current_principal()
+        from core.work_approvals import MODES as APPROVAL_MODES
+
+        if work_approval_mode not in APPROVAL_MODES or (
+            work_approval_mode != "ask" and (not work_mode or source != "web")
+        ):
+            raise ValueError("Modo de aprovacoes Work invalido.")
         if request_id and not re.fullmatch(r"[A-Za-z0-9_-]{12,80}", request_id):
             raise ValueError("Identificador de requisição inválido.")
         if principal.id != "local":
@@ -257,6 +266,8 @@ class ChatCoordinator:
                         "model_id": model_id,
                         "agent_mode": agent_mode,
                         "work_mode": work_mode,
+                        "work_approval_mode": work_approval_mode,
+                        "access_modules": sorted(access_modules or []),
                         "work_agents": work_agents or [],
                         "source": source,
                     },
@@ -412,6 +423,7 @@ class ChatCoordinator:
                 attachment_ids=attachment_ids,
                 agent_mode=mode.id,
                 work_agents=work_agents or [],
+                work_approval_mode=work_approval_mode if work_mode else "ask",
                 quick_reply=quick,
                 lane=lane,
                 intent=intent.kind,
@@ -763,6 +775,7 @@ class ChatCoordinator:
                 "approval_scope": personal_scope(job.conversation_id),
                 "agent_mode": job.agent_mode or self.settings.agent.default_mode,
                 "work_agents": job.work_agents,
+                "work_approval_mode": job.work_approval_mode,
                 "source": job.source,
                 "deadline": deadline,
                 "_local_read_only": job.lane == "read",

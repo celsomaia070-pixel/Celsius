@@ -124,6 +124,34 @@
     button.addEventListener("click", () => handlers[button.dataset.homeAction]?.());
   }
   // Work lives directly in the composer and is handled by app.js.
+  const shortcutsToggle = document.getElementById("home-shortcuts-toggle");
+  const shortcutsGrid = document.getElementById("home-shortcut-grid");
+  function closeShortcuts() {
+    if (!shortcutsGrid || !shortcutsToggle) return;
+    shortcutsGrid.hidden = true;
+    shortcutsToggle.setAttribute("aria-expanded", "false");
+  }
+  shortcutsToggle?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!shortcutsGrid) return;
+    const expanded = shortcutsToggle.getAttribute("aria-expanded") !== "true";
+    shortcutsToggle.setAttribute("aria-expanded", String(expanded));
+    shortcutsGrid.hidden = !expanded;
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!shortcutsGrid?.hidden &&
+        !shortcutsGrid.contains(event.target) &&
+        !shortcutsToggle?.contains(event.target)) closeShortcuts();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !shortcutsGrid?.hidden) {
+      closeShortcuts();
+      shortcutsToggle?.focus();
+    }
+  });
+  shortcutsGrid?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-home-action]")) closeShortcuts();
+  });
   const optionsButton = document.getElementById("home-options-button");
   const optionsPanel = document.getElementById("celsius-composer-options");
   function closeOptions() {
@@ -156,7 +184,6 @@
     });
   }
 
-  document.getElementById("home-search-chip")?.addEventListener("click", openLocalFiles);
   document.getElementById("home-jarvis-orb")?.addEventListener("click", () => {
     const jarvis = document.getElementById("jarvis-toggle");
     if (jarvis && !jarvis.checked) jarvis.click();
