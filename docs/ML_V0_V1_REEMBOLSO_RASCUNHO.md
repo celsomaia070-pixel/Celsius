@@ -226,8 +226,9 @@ inclui a codificação da consulta; não há VRAM (CPU) e a RAM registrada é a 
 do gate, não o pico do processo. Sem limites aprovados ou percentis com 8–9
 casos. O CLI aceita `--max-answer-ms` e `--max-verification-ms`; um ensaio
 exploratório do V1 com 2.000/100 ms ficou `within_budget=true`, sem valor de
-aceite. Os recibos registram `code_version=b539bed`, `worktree_dirty=true` e o
-hash do avaliador. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
+aceite. Os recibos foram gerados antes do checkpoint local `9236d83` e
+registram `code_version=b539bed`, `worktree_dirty=true` e o hash do avaliador.
+Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
 `.tmp/ml-v4/flow-answer-cost-adversarial.json` e
 `.tmp/ml-v4/flow-answer-cost-budget.json`.
 
@@ -242,6 +243,6 @@ perguntas contra falsos cortes; obter revisão humana da fidelidade semântica e
 se houver modelo NLI local autorizado, medir entailment — a auditoria atual é
 literal, não NLI. A alteração/ausência pós-recuperação foi exercitada em
 `cal-02` e o custo por etapa foi medido no canal CLI; definir limites/canais,
-montar o pacote revisável e manter o fallback e os componentes experimentais
-fora do chat até os gates de V2–V4. O CI hospedado e a homologação empresarial
-seguem pendentes.
+registrar o CI e manter o fallback e os componentes experimentais fora do chat
+até os gates de V2–V4. O CI hospedado e a homologação empresarial seguem
+pendentes.

@@ -27,9 +27,9 @@ cobertos por regressão; ainda sem integração ao chat e sem aprovação de
 qualidade. V3 tem auditoria literal de suporte, revogação real antes da
 resposta e corridas reais de alteração/exclusão após a recuperação. V4 está em
 andamento: o custo por etapa foi medido no canal CLI, com orçamento opcional e
-metadados de reprodutibilidade; pacote revisável, CI e decisão de uso local
-continuam pendentes. Entailment semântico/NLI e revisão independente também
-permanecem pendentes.
+metadados de reprodutibilidade no checkpoint local `9236d83`; CI e decisão de
+uso local continuam pendentes. Entailment semântico/NLI e revisão independente
+também permanecem pendentes.
 
 V1 deve usar um domínio administrativo pequeno,
 usando documentos fictícios ou previamente autorizados. O domínio final e as

@@ -25,8 +25,8 @@ executado.
   revogação real antes da resposta e corridas reais de alteração/exclusão após
   a recuperação; entailment semântico/NLI e revisão independente continuam
   pendentes.
-- V4: em andamento; custo por etapa no canal CLI medido, com pacote revisável,
-  CI e decisão de uso local ainda pendentes.
+- V4: em andamento; custo por etapa no canal CLI medido e checkpoint local
+  `9236d83`, com CI e decisão de uso local ainda pendentes.
 
 ## ML.0 — resultado final
 
@@ -167,13 +167,15 @@ casos, não foram calculados percentis, e nenhum limite por canal foi aprovado.
 O CLI agora aceita `--max-answer-ms` e `--max-verification-ms`; sem limites
 aprovados, o padrão fica `configured=false`. Um ensaio exploratório do V1 com
 2.000 ms/100 ms ficou `within_budget=true` (máximo 1.726,33 ms e verificação
-36,11 ms), sem valor de aceite. Os recibos registram `code_version=b539bed`,
-`worktree_dirty=true`, o hash do avaliador
+36,11 ms), sem valor de aceite. Os recibos foram gerados antes do checkpoint
+local `9236d83` e registram `code_version=b539bed`, `worktree_dirty=true`, o hash
+do avaliador
 `718936142daa0b9593bf72a72251250fb1dd719a67abc074d55ba9f033050b60`, configuração
 e limitações. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
 `.tmp/ml-v4/flow-answer-cost-adversarial.json` e
-`.tmp/ml-v4/flow-answer-cost-budget.json`. O pacote revisável, o registro de CI
-e o aceite de uso local continuam pendentes.
+`.tmp/ml-v4/flow-answer-cost-budget.json`. O checkpoint local `9236d83` contém a
+instrumentação; o registro de CI hospedado e o aceite de uso local continuam
+pendentes.
 
 ## Inventário V0 atualizado
 
@@ -324,9 +326,9 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
    medir entailment. Manter o fallback e os componentes experimentais fora do
    chat até os gates.
 4. **V4:** o custo por etapa no canal CLI, o orçamento opcional e os metadados
-   de reprodutibilidade foram medidos; definir limites/canais, montar o pacote
-   revisável, registrar o CI e só então discutir uso local limitado. CI hospedado
-   e homologação empresarial seguem necessários.
+   de reprodutibilidade estão no checkpoint local `9236d83`; definir
+   limites/canais, registrar o CI e só então discutir uso local limitado. CI
+   hospedado e homologação empresarial seguem necessários.
 
 ## Arquivos de referência
 

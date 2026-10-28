@@ -4768,12 +4768,12 @@ limite por canal foi aprovado.
 O CLI aceita `--max-answer-ms` e `--max-verification-ms`; sem limites aprovados,
 o padrão fica `configured=false`. Um ensaio exploratório do V1 com 2.000/100 ms
 ficou `within_budget=true` (máximo 1.726,33 ms e verificação 36,11 ms), sem valor
-de aceite. Os recibos registram `code_version=b539bed`, `worktree_dirty=true`, o
-hash do avaliador e as limitações. Recibos em
-`.tmp/ml-v4/flow-answer-cost.json`,
+de aceite. Os recibos foram gerados antes do checkpoint local `9236d83` e
+registram `code_version=b539bed`, `worktree_dirty=true`, o hash do avaliador e as
+limitações. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
 `.tmp/ml-v4/flow-answer-cost-adversarial.json` e
-`.tmp/ml-v4/flow-answer-cost-budget.json`. Pacote revisável, CI e aceite de uso
-local continuam pendentes.
+`.tmp/ml-v4/flow-answer-cost-budget.json`. O checkpoint local `9236d83` contém a
+instrumentação; CI e aceite de uso local continuam pendentes.
 
 ### Prioridade — respostas cortadas (15/10/2026)
 
