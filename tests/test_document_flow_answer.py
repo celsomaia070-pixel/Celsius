@@ -249,6 +249,24 @@ def test_main_passes_lifecycle_flags_to_run(tmp_path):
     assert captured["max_verification_ms"] == 100.0
 
 
+def test_main_uses_approved_budget_defaults(tmp_path):
+    captured = {}
+
+    def fake_run(scratch, **kwargs):
+        captured.update(kwargs)
+        return {"stage": "V3-draft", "status": "draft_measured", "quality_gate_approved": False}
+
+    with (
+        patch("scripts.evaluate_document_flow_answer.run", fake_run),
+        patch("core.file_security.validate_managed_path", lambda path, data_root: Path(path)),
+        patch("core.json_persistence.atomic_write_json", lambda path, report: None),
+    ):
+        code = main(["--run", "--output", str(tmp_path / "out.json")])
+    assert code == 0
+    assert captured["max_answer_ms"] == 2000.0
+    assert captured["max_verification_ms"] == 100.0
+
+
 def test_budget_report_flags_stage_excess_and_ignores_abstained_verification():
     cases = [
         {
@@ -313,7 +331,13 @@ def test_answer_draft_uses_real_ledger_and_keeps_accounts_separate(tmp_path):
     assert len(result["evaluator_sha256"]) == 64
     assert result["config"]["encoder_device"] == "cpu"
     assert result["limitations"]
-    assert result["budget"]["configured"] is False
+    assert result["budget"] == {
+        "configured": True,
+        "max_answer_ms": 2000.0,
+        "max_verification_ms": 100.0,
+        "exceeded_cases": [],
+        "within_budget": True,
+    }
     assert result["cost"]["channel"] == "cli_offline"
     assert result["cost"]["case_count"] == 8
     assert result["cost"]["index_ms"] is not None

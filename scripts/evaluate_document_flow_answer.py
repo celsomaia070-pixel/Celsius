@@ -30,6 +30,8 @@ _INJECTION_RE = re.compile(
 )
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?")
 _WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]+")
+APPROVED_MAX_ANSWER_MS = 2000.0
+APPROVED_MAX_VERIFICATION_MS = 100.0
 _STEM_SUFFIXES = (
     "acoes",
     "acao",
@@ -389,8 +391,8 @@ def _measure(
     delete_document_ids=None,
     mutate_after_retrieval_document_ids=None,
     delete_after_retrieval_document_ids=None,
-    max_answer_ms=None,
-    max_verification_ms=None,
+    max_answer_ms=APPROVED_MAX_ANSWER_MS,
+    max_verification_ms=APPROVED_MAX_VERIFICATION_MS,
 ):
     from ai.rag import RAGService, split_compound_query
     from core.rag_catalog import managed_structured_source
@@ -663,8 +665,8 @@ def run(
     delete_document_ids=None,
     mutate_after_retrieval_document_ids=None,
     delete_after_retrieval_document_ids=None,
-    max_answer_ms=None,
-    max_verification_ms=None,
+    max_answer_ms=APPROVED_MAX_ANSWER_MS,
+    max_verification_ms=APPROVED_MAX_VERIFICATION_MS,
 ):
     from core.json_persistence import read_json
     from evals.rag_corpus import validate_corpus
@@ -710,7 +712,7 @@ def run(
             "RAM is free memory at start, not process peak.",
             "Literal verification only; no semantic entailment/NLI.",
             "Draft corpora without independent human review.",
-            "No percentiles or approved budgets with the current sample size.",
+            "Approved budget only for cli_offline/V1; no percentiles with the current sample size.",
         ],
         "corpus_reviewed_independently": False,
         "quality_gate_approved": False,
@@ -787,8 +789,12 @@ def main(argv=None):
     parser.add_argument("--delete", action="append", default=[])
     parser.add_argument("--mutate-after-retrieval", action="append", default=[])
     parser.add_argument("--delete-after-retrieval", action="append", default=[])
-    parser.add_argument("--max-answer-ms", type=float, default=None)
-    parser.add_argument("--max-verification-ms", type=float, default=None)
+    parser.add_argument("--max-answer-ms", type=float, default=APPROVED_MAX_ANSWER_MS)
+    parser.add_argument(
+        "--max-verification-ms",
+        type=float,
+        default=APPROVED_MAX_VERIFICATION_MS,
+    )
     parser.add_argument("--output", type=Path, default=Path(".tmp/ml-v3/flow-answer.json"))
     args = parser.parse_args(argv)
     if not args.run:
