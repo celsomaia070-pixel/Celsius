@@ -10,8 +10,8 @@ executado.
 - HEAD: `be12d0b9f11a943007980094ba975d1a91dd516b`
 - Branch: `agent/consolida-web-seguranca`
 - Árvore de trabalho: suja, com alterações preexistentes preservadas.
-- Checkpoint seletivo: 318 caminhos triados em 28/10/2026; artefatos
-  locais/gerados fora.
+- Checkpoint seletivo publicado: df2f2c3; 318 caminhos triados em
+  28/10/2026; artefatos locais/gerados fora.
 - ML.0: suíte isolada final concluída; CI hospedado, testes reais, homologação
   física e VRAM continuam pendentes.
 - V0: inventário atualizado e classificado; checkpoint seletivo de 28/10/2026

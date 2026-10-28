@@ -21,7 +21,7 @@ para triagem; o diff rastreado soma +5.164/−1.175 linhas. O inventário e o ma
 estático de dependências estão em `.tmp/ml-v0-document-flow-20261028/`, com
 resumo em [ML_CONTINUIDADE_20261028.md](ML_CONTINUIDADE_20261028.md).
 
-Checkpoint seletivo de 28/10/2026 (318 caminhos triados; artefatos locais/gerados fora):
+Checkpoint seletivo publicado de 28/10/2026 (df2f2c3, 318 caminhos triados; artefatos locais/gerados fora):
 
 1. **Segurança e identidade:** conta/permissão, guarda de dispositivo,
    proveniência, autoridade de revogação e migrações com seus testes.

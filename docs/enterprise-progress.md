@@ -4679,7 +4679,7 @@ artefatos locais/gerados e 318 foram separados para triagem em sete grupos, com
 mapa estático de dependências. O fluxo documental depende de controles de
 segurança/identidade, que devem ser revisados primeiro. A revisão inicial
 executou 320 testes dirigidos de segurança e 178 de fluxo documental, todos
-aprovados; não houve soma com a suíte completa. O checkpoint seletivo de
+aprovados; não houve soma com a suíte completa. O checkpoint seletivo df2f2c3 de
 28/10/2026 inclui os 318 caminhos triados, sem artefatos locais/gerados; a
 revisão humana independente e os gates de qualidade seguem pendentes. Detalhes em
 [ML_CONTINUIDADE_20261028.md](ML_CONTINUIDADE_20261028.md).

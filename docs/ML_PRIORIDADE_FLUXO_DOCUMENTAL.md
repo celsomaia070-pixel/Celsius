@@ -17,7 +17,7 @@ O trabalho aproveita os componentes existentes e mantém os controles P0.
 
 V0 está em andamento: o inventário foi atualizado em 28/10/2026 com 2.467
 caminhos únicos, classificação por grupo, mapa estático de dependências e
-revisão inicial dos diffs; o checkpoint seletivo de 28/10/2026 foi criado e a
+revisão inicial dos diffs; o checkpoint seletivo de 28/10/2026 (df2f2c3) foi publicado e a
 validação independente segue pendente.
 Consulte o [handoff de continuidade](ML_CONTINUIDADE_20261028.md). V1 tem um [rascunho de
 reembolso e primeiro ensaio](ML_V0_V1_REEMBOLSO_RASCUNHO.md), sem revisão
