@@ -4734,11 +4734,46 @@ A revogação real `--revoke prazo-a` marcou `source_lifecycle_tested=true`,
 converteu `test-05` em abstenção `verification_failed` e registrou
 `answer_text_verified=false`, sem fonte estrangeira ou citação inválida; mediana
 de 714,65 ms. Recibo em `.tmp/ml-v3/flow-answer-revoked.json`. O CLI expõe
-`--revoke`, `--mutate` e `--delete`; somente a revogação foi executada com
-encoder real. Os testes dirigidos de RAG, corpus, evidência, fluxo, V2, V3 e
-isolamento passaram **156 testes**. Ruff check/format e mypy passaram nos
-arquivos alterados. Os corpora continuam `draft`, sem revisão independente, e
-`quality_gate_approved=false`.
+`--revoke`, `--mutate`, `--delete`, `--mutate-after-retrieval` e
+`--delete-after-retrieval`; a revogação e as corridas pós-recuperação foram
+executadas com encoder real.
+
+As corridas `--mutate-after-retrieval transporte` e
+`--delete-after-retrieval transporte` alteraram/removeram a fonte já selecionada
+para `cal-02` antes da verificação. Em ambas, o caso virou abstenção
+`verification_failed` com `source_not_current`, `answer_text_verified=false`,
+1 falha de auditoria, 0 fonte estrangeira e 0 citação inválida; medianas de
+716,90 ms/26,22 ms (alteração) e 671,35 ms/27,89 ms (exclusão). A recall de
+calibração caiu para 0,5 porque o caso é respondível; o split de teste ficou em
+1,0. Recibos em `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
+`.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`. Os testes dirigidos de
+RAG, corpus, evidência, fluxo, V2, V3 e isolamento passaram **159 testes**.
+Ruff check/format e mypy passaram nos arquivos alterados. Os corpora continuam
+`draft`, sem revisão independente, e `quality_gate_approved=false`.
+
+### V4 — custo por etapa no canal CLI (28/10/2026)
+
+O avaliador passou a registrar `cli_offline`, carga do encoder, indexação e, por
+caso, recuperação, predição, verificação e resposta completa. No V1, a carga do
+encoder foi 2.422,84 ms; a indexação, 13.423,63 ms (1.677,95 ms/documento); a
+recuperação mediana, 907,40 ms; a predição, 0,26 ms; a verificação respondida,
+35,79 ms; a resposta completa, 925,79 ms. No adversarial: 2.404,86 ms;
+13.126,41 ms (2.187,74 ms/documento); 931,28 ms; 0,20 ms; 39,96 ms; 931,53 ms.
+A recuperação inclui a codificação da consulta e a indexação inclui a dos
+documentos. Ambos mantiveram recall 1,0, 0 fonte estrangeira, 0 falha de citação
+e 0 falha de verificação. Não há VRAM (CPU); a RAM registrada é a livre do gate,
+não o pico do processo. Com 8–9 casos não foram calculados percentis e nenhum
+limite por canal foi aprovado.
+
+O CLI aceita `--max-answer-ms` e `--max-verification-ms`; sem limites aprovados,
+o padrão fica `configured=false`. Um ensaio exploratório do V1 com 2.000/100 ms
+ficou `within_budget=true` (máximo 1.726,33 ms e verificação 36,11 ms), sem valor
+de aceite. Os recibos registram `code_version=b539bed`, `worktree_dirty=true`, o
+hash do avaliador e as limitações. Recibos em
+`.tmp/ml-v4/flow-answer-cost.json`,
+`.tmp/ml-v4/flow-answer-cost-adversarial.json` e
+`.tmp/ml-v4/flow-answer-cost-budget.json`. Pacote revisável, CI e aceite de uso
+local continuam pendentes.
 
 ### Prioridade — respostas cortadas (15/10/2026)
 

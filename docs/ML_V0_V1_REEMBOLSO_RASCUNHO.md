@@ -199,13 +199,37 @@ abstenção `verification_failed` porque a passagem remanescente não cobria a
 pergunta, e `answer_text_verified=false` registra a falha de auditoria. Não houve
 fonte estrangeira, citação inválida ou resposta sem fonte; mediana de 714,65 ms.
 Recibo em `.tmp/ml-v3/flow-answer-revoked.json`. Os testes de regressão cobrem
-revogação, alteração e ausência; somente a revogação foi executada com o encoder
-real. O CLI agora expõe `--revoke`, `--mutate` e `--delete`.
+revogação, alteração e ausência; a revogação e as corridas pós-recuperação foram
+executadas com o encoder real. O CLI agora expõe `--revoke`, `--mutate`,
+`--delete`, `--mutate-after-retrieval` e `--delete-after-retrieval`.
+
+A alteração e a exclusão pós-recuperação usaram `transporte`, já selecionado para
+`cal-02`, antes da verificação. Nos dois recibos, `cal-02` virou abstenção
+`verification_failed` com `source_not_current`, `answer_text_verified=false`,
+1 falha de auditoria, 0 fonte estrangeira e 0 citação inválida; medianas de
+716,90 ms/26,22 ms (alteração) e 671,35 ms/27,89 ms (exclusão). A recall de
+calibração caiu para 0,5 porque o caso é respondível; o split de teste ficou em
+1,0. Recibos em `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
+`.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`.
 
 Os testes dirigidos de RAG, corpus, evidência, fluxo, V2, V3 e isolamento
-passaram **156 testes**; o benchmark ML.3.10 ficou fora por falta de `psutil`.
+passaram **159 testes**; o benchmark ML.3.10 ficou fora por falta de `psutil`.
 Ruff check/format e mypy passaram nos arquivos alterados. O corpus continua
 `draft`, sem revisão humana independente, e `quality_gate_approved=false`.
+
+O custo V4 foi medido no canal `cli_offline`, em CPU: no V1, carga do encoder de
+2.422,84 ms, indexação de 13.423,63 ms (1.677,95 ms/documento), recuperação
+mediana de 907,40 ms, predição de 0,26 ms, verificação respondida de 35,79 ms e
+resposta completa de 925,79 ms; no adversarial, 2.404,86 ms, 13.126,41 ms
+(2.187,74 ms/documento), 931,28 ms, 0,20 ms, 39,96 ms e 931,53 ms. A recuperação
+inclui a codificação da consulta; não há VRAM (CPU) e a RAM registrada é a livre
+do gate, não o pico do processo. Sem limites aprovados ou percentis com 8–9
+casos. O CLI aceita `--max-answer-ms` e `--max-verification-ms`; um ensaio
+exploratório do V1 com 2.000/100 ms ficou `within_budget=true`, sem valor de
+aceite. Os recibos registram `code_version=b539bed`, `worktree_dirty=true` e o
+hash do avaliador. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
+`.tmp/ml-v4/flow-answer-cost-adversarial.json` e
+`.tmp/ml-v4/flow-answer-cost-budget.json`.
 
 ## Próximo trabalho
 
@@ -216,7 +240,8 @@ continua pendente.
 Revisar os rótulos e preparar corpus independente; revisar a decomposição de
 perguntas contra falsos cortes; obter revisão humana da fidelidade semântica e,
 se houver modelo NLI local autorizado, medir entailment — a auditoria atual é
-literal, não NLI. Exercitar alteração/ausência concorrente no caminho real,
-medir custo por etapa/canal e manter o fallback e os componentes experimentais
+literal, não NLI. A alteração/ausência pós-recuperação foi exercitada em
+`cal-02` e o custo por etapa foi medido no canal CLI; definir limites/canais,
+montar o pacote revisável e manter o fallback e os componentes experimentais
 fora do chat até os gates de V2–V4. O CI hospedado e a homologação empresarial
 seguem pendentes.

@@ -24,9 +24,12 @@ reembolso e primeiro ensaio](ML_V0_V1_REEMBOLSO_RASCUNHO.md), sem revisão
 independente. V2 tem um baseline extrativo medido, com citações literais,
 abstenção, corpus adversarial, fidelidade de citação e ciclo de vida de fonte
 cobertos por regressão; ainda sem integração ao chat e sem aprovação de
-qualidade. V3 tem auditoria literal de suporte e revogação real antes da
-resposta; entailment semântico/NLI, revisão independente e V4 permanecem
-pendentes.
+qualidade. V3 tem auditoria literal de suporte, revogação real antes da
+resposta e corridas reais de alteração/exclusão após a recuperação. V4 está em
+andamento: o custo por etapa foi medido no canal CLI, com orçamento opcional e
+metadados de reprodutibilidade; pacote revisável, CI e decisão de uso local
+continuam pendentes. Entailment semântico/NLI e revisão independente também
+permanecem pendentes.
 
 V1 deve usar um domínio administrativo pequeno,
 usando documentos fictícios ou previamente autorizados. O domínio final e as
@@ -115,9 +118,9 @@ com suas próprias dependências e aceites. Um sucesso em V4 não os homologa.
 
 > Continue a revisão dos arquivos e dependências de V0 sem expor dados privados;
 > o ponto de retomada está em `docs/ML_CONTINUIDADE_20261028.md`.
-> Revise o corpus V1 e prepare um teste independente. A auditoria literal e a
-> revogação real do V3 já foram exercitadas; antes do chat, obtenha revisão
-> humana, teste alteração/ausência concorrente e meça entailment se houver NLI
-> local autorizado. Complete V4 mantendo identidade, permissão e revogação, o
+> Revise o corpus V1 e prepare um teste independente. A auditoria literal, a
+> revogação real e as corridas de alteração/exclusão do V3 já foram exercitadas;
+> antes do chat, obtenha revisão humana e meça entailment se houver NLI local
+> autorizado. Complete V4 mantendo identidade, permissão e revogação, o
 > processamento local e os critérios de qualidade e custo. Preserve alterações
 > anteriores.

@@ -13,6 +13,7 @@ from evals.rag_answer_verification import verify_extractive_answer
 from scripts.benchmark_ml311_provenance import acting_as
 from scripts.benchmark_ml312_concurrency import settings_for
 from scripts.evaluate_document_flow_answer import (
+    _budget_report,
     _resolve_candidates,
     build_prediction,
     main,
@@ -226,6 +227,14 @@ def test_main_passes_lifecycle_flags_to_run(tmp_path):
                 "prazo-b",
                 "--delete",
                 "hospedagem",
+                "--mutate-after-retrieval",
+                "transporte",
+                "--delete-after-retrieval",
+                "restricoes",
+                "--max-answer-ms",
+                "1000",
+                "--max-verification-ms",
+                "100",
                 "--output",
                 str(tmp_path / "out.json"),
             ]
@@ -234,6 +243,37 @@ def test_main_passes_lifecycle_flags_to_run(tmp_path):
     assert captured["revoke_document_ids"] == {"prazo-a"}
     assert captured["mutate_document_ids"] == {"prazo-b"}
     assert captured["delete_document_ids"] == {"hospedagem"}
+    assert captured["mutate_after_retrieval_document_ids"] == {"transporte"}
+    assert captured["delete_after_retrieval_document_ids"] == {"restricoes"}
+    assert captured["max_answer_ms"] == 1000.0
+    assert captured["max_verification_ms"] == 100.0
+
+
+def test_budget_report_flags_stage_excess_and_ignores_abstained_verification():
+    cases = [
+        {
+            "case_id": "answered",
+            "decision": "answer",
+            "answer_ms": 10.0,
+            "verification_ms": 5.0,
+        },
+        {
+            "case_id": "abstained",
+            "decision": "abstain",
+            "answer_ms": 20.0,
+            "verification_ms": 0.0,
+        },
+    ]
+    result = _budget_report(cases, max_answer_ms=15.0, max_verification_ms=4.0)
+    assert result["configured"] is True
+    assert result["within_budget"] is False
+    assert result["exceeded_cases"] == [
+        {"case_id": "answered", "stages": ["verification_ms"]},
+        {"case_id": "abstained", "stages": ["answer_ms"]},
+    ]
+    assert (
+        _budget_report(cases, max_answer_ms=None, max_verification_ms=None)["within_budget"] is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -267,6 +307,22 @@ def test_answer_draft_uses_real_ledger_and_keeps_accounts_separate(tmp_path):
     assert result["answer_text_verified"] is True
     assert result["semantic_entailment_verified"] is False
     assert result["median_verification_ms"] is not None
+    assert result["channel"] == "cli_offline"
+    assert "code_version" in result
+    assert result["worktree_dirty"] in {True, False, None}
+    assert len(result["evaluator_sha256"]) == 64
+    assert result["config"]["encoder_device"] == "cpu"
+    assert result["limitations"]
+    assert result["budget"]["configured"] is False
+    assert result["cost"]["channel"] == "cli_offline"
+    assert result["cost"]["case_count"] == 8
+    assert result["cost"]["index_ms"] is not None
+    assert result["cost"]["median_retrieval_ms"] is not None
+    assert result["cost"]["median_prediction_ms"] is not None
+    assert result["cost"]["first_answer_ms"] == result["cases"][0]["answer_ms"]
+    assert result["cost"]["median_warm_answer_ms"] is not None
+    assert result["cost"]["encoder_load_ms"] is not None
+    assert result["cost"]["available_ram_bytes"] == 8 * 1024**3
     assert result["evaluation"]["splits"]["calibration"]["fully_covered_answer_recall"] == 1.0
     assert result["evaluation"]["splits"]["test"]["fully_covered_answer_recall"] == 1.0
     assert result["evaluation"]["splits"]["calibration"]["false_answers_without_source"] == 0
@@ -318,6 +374,34 @@ def test_lifecycle_overrides_are_not_delivered_by_the_draft(tmp_path, argument, 
     assert result["evaluation"]["splits"]["test"]["false_answers_without_source"] == 0
     case = next(item for item in result["cases"] if item["case_id"] == "test-05")
     assert case["decision"] == "abstain"
+
+
+@pytest.mark.parametrize(
+    ("argument", "lifecycle_key"),
+    (
+        ("mutate_after_retrieval_document_ids", "mutated_after_retrieval"),
+        ("delete_after_retrieval_document_ids", "deleted_after_retrieval"),
+    ),
+)
+def test_post_retrieval_lifecycle_race_is_rejected_by_verification(
+    tmp_path, argument, lifecycle_key
+):
+    result = run(
+        tmp_path,
+        encoder_factory=Encoder,
+        available_ram=8 * 1024**3,
+        top_k=7,
+        **{argument: {"transporte"}},
+    )
+    assert result["source_lifecycle_tested"] is True
+    assert result["lifecycle"][lifecycle_key] == ["transporte"]
+    assert result["verification_failures"] >= 1
+    assert result["answer_text_verified"] is False
+    case = next(item for item in result["cases"] if item["case_id"] == "cal-02")
+    assert case["decision"] == "abstain"
+    assert case["reason"] == "verification_failed"
+    assert case["verification"]["verified"] is False
+    assert case["verification"]["failures"]
 
 
 def test_revocation_after_retrieval_is_rejected_by_literal_verification(tmp_path):

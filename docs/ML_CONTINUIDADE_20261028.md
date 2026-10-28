@@ -22,9 +22,11 @@ executado.
   fidelidade de citação e ciclo de vida de fonte medidos no corpus `draft`;
   ainda sem integração ao chat e sem aprovação de qualidade.
 - V3: auditoria literal de suporte, números e conta integrada ao fluxo, com
-  revogação real antes da resposta; revalidação pós-recuperação coberta por
-  teste; entailment semântico/NLI e revisão independente continuam pendentes.
-- V4: não concluído.
+  revogação real antes da resposta e corridas reais de alteração/exclusão após
+  a recuperação; entailment semântico/NLI e revisão independente continuam
+  pendentes.
+- V4: em andamento; custo por etapa no canal CLI medido, com pacote revisável,
+  CI e decisão de uso local ainda pendentes.
 
 ## ML.0 — resultado final
 
@@ -119,15 +121,64 @@ Os resultados parciais não devem ser somados à suíte final.
   `source_lifecycle_tested=true` e converteu `test-05` em abstenção
   `verification_failed`, com `answer_text_verified=false`, 0 fonte estrangeira e
   0 citação inválida; mediana de 714,65 ms. Recibo em
-  `.tmp/ml-v3/flow-answer-revoked.json`. O CLI passou a expor `--revoke`,
-  `--mutate` e `--delete`; somente a revogação foi executada com encoder real.
+  `.tmp/ml-v3/flow-answer-revoked.json`. O CLI expõe `--revoke`, `--mutate`,
+  `--delete`, `--mutate-after-retrieval` e `--delete-after-retrieval`.
+- As corridas reais `--mutate-after-retrieval transporte` e
+  `--delete-after-retrieval transporte` alteraram/removeram a fonte já
+  selecionada antes da verificação. Em ambas, `cal-02` virou abstenção
+  `verification_failed` com falha `source_not_current`,
+  `answer_text_verified=false`, 1 falha de auditoria, 0 fonte estrangeira e
+  0 citação inválida. Medianas: 716,90 ms/26,22 ms (alteração) e
+  671,35 ms/27,89 ms (exclusão). A recall de calibração caiu para 0,5 porque
+  o caso alterado é respondível; o split de teste permaneceu em 1,0. Recibos em
+  `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
+  `.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`.
 - Os testes dirigidos de RAG, corpus, evidência, fluxo, V2, V3 e isolamento
-  passaram **156 testes**; 1 benchmark ML.3.10 ficou fora do recorte por falta de
+  passaram **159 testes**; 1 benchmark ML.3.10 ficou fora do recorte por falta de
   `psutil` no ambiente. Ruff check/format e mypy passaram nos arquivos alterados.
+
+## V4 — custo por etapa (em andamento)
+
+O avaliador passou a registrar o canal `cli_offline`, a carga fria do encoder, a
+indexação e, por caso, recuperação, predição, verificação e resposta completa.
+A recuperação inclui a codificação da consulta; a indexação inclui a codificação
+dos documentos. A verificação respondida é medida só nos casos com resposta; a
+versão `all_cases` inclui zero nos casos de abstenção.
+
+| Medida | V1 | Adversarial |
+| --- | ---: | ---: |
+| Casos | 8 | 9 |
+| Carga do encoder | 2.422,84 ms | 2.404,86 ms |
+| Indexação total | 13.423,63 ms | 13.126,41 ms |
+| Indexação por documento | 1.677,95 ms | 2.187,74 ms |
+| Recuperação (mediana) | 907,40 ms | 931,28 ms |
+| Predição (mediana) | 0,26 ms | 0,20 ms |
+| Verificação respondida (mediana) | 35,79 ms | 39,96 ms |
+| Resposta completa (mediana) | 925,79 ms | 931,53 ms |
+| Primeiro caso / casos quentes | 967,70 / 902,14 ms | 1.075,87 / 893,76 ms |
+| Máximo da resposta | 1.729,80 ms | 1.811,35 ms |
+| RAM livre informada | 15,64 GB | 15,69 GB |
+
+Os dois recortes mantiveram recall 1,0 nos splits, 0 fonte estrangeira, 0 falha
+de citação e 0 falha de verificação. Não há VRAM porque o encoder roda em CPU;
+a RAM registrada é a memória livre do gate, não o pico do processo. Com 8 e 9
+casos, não foram calculados percentis, e nenhum limite por canal foi aprovado.
+
+O CLI agora aceita `--max-answer-ms` e `--max-verification-ms`; sem limites
+aprovados, o padrão fica `configured=false`. Um ensaio exploratório do V1 com
+2.000 ms/100 ms ficou `within_budget=true` (máximo 1.726,33 ms e verificação
+36,11 ms), sem valor de aceite. Os recibos registram `code_version=b539bed`,
+`worktree_dirty=true`, o hash do avaliador
+`718936142daa0b9593bf72a72251250fb1dd719a67abc074d55ba9f033050b60`, configuração
+e limitações. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
+`.tmp/ml-v4/flow-answer-cost-adversarial.json` e
+`.tmp/ml-v4/flow-answer-cost-budget.json`. O pacote revisável, o registro de CI
+e o aceite de uso local continuam pendentes.
 
 ## Inventário V0 atualizado
 
-Captura de 28/10/2026, sobre o mesmo HEAD:
+Captura de 28/10/2026, anterior ao checkpoint `df2f2c3`; o worktree atual já não
+corresponde a esta tabela:
 
 | Medida | Valor |
 | --- | --- |
@@ -176,9 +227,9 @@ Isso é triagem estática, não prova de dependência em runtime.
 
 ## Revisão V0 — achados
 
-A revisão inicial comparou os 113 diffs rastreados, leu os arquivos novos dos
-grupos prioritários, conferiu imports e executou os testes dirigidos. Ela não
-substitui revisão linha a linha nem autoriza checkpoint.
+A revisão inicial comparou os 113 diffs rastreados na captura, leu os arquivos
+novos dos grupos prioritários, conferiu imports e executou os testes dirigidos.
+Ela não substitui revisão linha a linha nem autoriza checkpoint.
 
 **Ordem recomendada dos pacotes:**
 
@@ -216,8 +267,8 @@ absteve-se nos 3 negativos, recusou a instrução maliciosa e não entregou font
 de outra conta. O V2.1 respondeu aos 4 casos respondíveis do corpus adversarial,
 absteve-se nos 5 negativos e não teve falha de fidelidade de citação. O V3
 acrescentou auditoria literal do snapshot atual, conta, números e entidades, com
-abstenção quando a resposta não passa; a revogação real antes da resposta foi
-exercitada e a revalidação após a recuperação tem teste de regressão. Os testes
+abstenção quando a resposta não passa; a revogação real antes da resposta e as
+corridas de alteração/exclusão após a recuperação foram exercitadas. Os testes
 de ciclo de vida também revalidam linhas capturadas como revogadas, alteradas
 ou ausentes; a busca normal já filtra essas fontes. O texto continua cópia
 literal, sem entailment semântico independente. Os corpora V1 e adversarial continuam
@@ -252,9 +303,9 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
   está integrado ao chat. A decomposição de perguntas compostas melhorou o
   ensaio, mas ainda não tem conjunto independente.
 - A auditoria V3 verifica correspondência literal, conta, cobertura e números,
-  não entailment semântico. A revogação real antes da resposta foi exercitada;
-  a revalidação pós-recuperação tem teste de regressão; alteração/ausência
-  concorrentes e revisão humana independente ainda precisam de validação própria.
+  não entailment semântico. A revogação real antes da resposta e as corridas de
+  alteração/exclusão após a recuperação foram exercitadas; revisão humana
+  independente e entailment continuam pendentes.
 - O benchmark ML.3.10 não executou neste ambiente por falta de `psutil`; não
   confundir com falha do código.
 
@@ -267,14 +318,15 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
 2. **V1:** revisar rótulos e fontes, preparar conjunto independente e congelar o
    teste antes de ajustar o método; incluir casos que possam induzir a
    decomposição a separar uma locução nominal.
-3. **V2/V3:** o baseline, o recorte adversarial, a auditoria literal e a
-   revogação real estão medidos. Antes do chat, obter revisão humana
-   independente, testar alteração/ausência concorrente e, se houver modelo NLI
-   local autorizado, medir entailment. Manter o fallback e os componentes
-   experimentais fora do chat até os gates.
-4. **V4:** medir custo por etapa/canal e validar casos adversariais; só então
-   discutir uso local limitado. CI hospedado e homologação empresarial seguem
-   necessários.
+3. **V2/V3:** o baseline, o recorte adversarial, a auditoria literal, a
+   revogação real e as corridas pós-recuperação estão medidos. Antes do chat,
+   obter revisão humana independente e, se houver modelo NLI local autorizado,
+   medir entailment. Manter o fallback e os componentes experimentais fora do
+   chat até os gates.
+4. **V4:** o custo por etapa no canal CLI, o orçamento opcional e os metadados
+   de reprodutibilidade foram medidos; definir limites/canais, montar o pacote
+   revisável, registrar o CI e só então discutir uso local limitado. CI hospedado
+   e homologação empresarial seguem necessários.
 
 ## Arquivos de referência
 
@@ -297,6 +349,11 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
 - `.tmp/ml-v3/flow-answer.json`
 - `.tmp/ml-v3/flow-answer-adversarial.json`
 - `.tmp/ml-v3/flow-answer-revoked.json`
+- `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json`
+- `.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`
+- `.tmp/ml-v4/flow-answer-cost.json`
+- `.tmp/ml-v4/flow-answer-cost-adversarial.json`
+- `.tmp/ml-v4/flow-answer-cost-budget.json`
 - `.tmp/ml-v0-document-flow-20261028/inventory-private.json`
 - `.tmp/ml-v0-document-flow-20261028/dependency-map.json`
 - `.tmp/ml329/validation-20261028.json`

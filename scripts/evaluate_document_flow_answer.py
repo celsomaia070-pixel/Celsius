@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -59,6 +61,64 @@ _STEMS = {
     "entregue": "entreg",
     "entrega": "entreg",
 }
+
+
+def _code_version(root: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None
+
+
+def _worktree_dirty(root: Path) -> bool | None:
+    try:
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return bool(result.stdout.strip())
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _budget_report(cases, *, max_answer_ms, max_verification_ms) -> dict:
+    configured = max_answer_ms is not None or max_verification_ms is not None
+    exceeded_cases = []
+    for case in cases:
+        stages = []
+        if max_answer_ms is not None and case["answer_ms"] > max_answer_ms:
+            stages.append("answer_ms")
+        if (
+            max_verification_ms is not None
+            and case["decision"] == "answer"
+            and case["verification_ms"] > max_verification_ms
+        ):
+            stages.append("verification_ms")
+        if stages:
+            exceeded_cases.append({"case_id": case["case_id"], "stages": stages})
+    return {
+        "configured": configured,
+        "max_answer_ms": max_answer_ms,
+        "max_verification_ms": max_verification_ms,
+        "exceeded_cases": exceeded_cases,
+        "within_budget": (not exceeded_cases) if configured else None,
+    }
 
 
 def _normalized_tokens(text: str) -> list[str]:
@@ -301,6 +361,22 @@ def _resolve_candidates(config, ids, documents, distances, metadatas, ledger, qu
     return candidates, rejected
 
 
+def _mutate_sources(enrolled, ledger, record_ids) -> None:
+    for record_id in sorted(record_ids):
+        filename, path = enrolled[record_id]
+        path.write_text(
+            path.read_text(encoding="utf-8") + " Atualizado.",
+            encoding="utf-8",
+        )
+        ledger.enroll(record_id, record_id, filename)
+
+
+def _delete_sources(enrolled, record_ids) -> None:
+    for record_id in sorted(record_ids):
+        _filename, path = enrolled[record_id]
+        path.unlink()
+
+
 def _measure(
     scratch,
     corpus,
@@ -311,6 +387,10 @@ def _measure(
     revoke_document_ids=None,
     mutate_document_ids=None,
     delete_document_ids=None,
+    mutate_after_retrieval_document_ids=None,
+    delete_after_retrieval_document_ids=None,
+    max_answer_ms=None,
+    max_verification_ms=None,
 ):
     from ai.rag import RAGService, split_compound_query
     from core.rag_catalog import managed_structured_source
@@ -324,10 +404,19 @@ def _measure(
     revoked = set(revoke_document_ids or ())
     mutated = set(mutate_document_ids or ())
     deleted = set(delete_document_ids or ())
-    if revoked & mutated or revoked & deleted or mutated & deleted:
+    mutated_after_retrieval = set(mutate_after_retrieval_document_ids or ())
+    deleted_after_retrieval = set(delete_after_retrieval_document_ids or ())
+    lifecycle_sets = (
+        revoked,
+        mutated,
+        deleted,
+        mutated_after_retrieval,
+        deleted_after_retrieval,
+    )
+    if sum(len(item) for item in lifecycle_sets) != len(set().union(*lifecycle_sets)):
         raise ValueError("Source lifecycle overrides must be disjoint.")
     known_ids = {doc["id"] for doc in corpus["documents"]}
-    unknown_ids = (revoked | mutated | deleted) - known_ids
+    unknown_ids = set().union(*lifecycle_sets) - known_ids
     if unknown_ids:
         raise ValueError(f"Unknown source lifecycle ids: {sorted(unknown_ids)}")
     config = settings_for(scratch)
@@ -340,6 +429,7 @@ def _measure(
     indexed, cases, foreign = 0, [], 0
     verification_failures = 0
     verification_latencies = []
+    indexing_started = time.perf_counter()
     with (
         patch.dict(os.environ, {ENV_ROOT: str(authority_root)}),
         patch.object(RAGService, "_get_model", lambda _: encoder),
@@ -363,21 +453,15 @@ def _measure(
                         continue
                     for record_id in sorted(revoked):
                         authority.revoke(owner, record_id)
-                    for record_id in sorted(mutated):
-                        filename, path = enrolled[record_id]
-                        path.write_text(
-                            path.read_text(encoding="utf-8") + " Atualizado.",
-                            encoding="utf-8",
-                        )
-                        ledger.enroll(record_id, record_id, filename)
-                    for record_id in sorted(deleted):
-                        _filename, path = enrolled[record_id]
-                        path.unlink()
+                    _mutate_sources(enrolled, ledger, mutated)
+                    _delete_sources(enrolled, deleted)
+                    applied_after_retrieval: set[str] = set()
                     for case in corpus["cases"]:
                         started = time.perf_counter()
                         per_subquery = []
                         rejected_sources = []
                         retrieved: list[str] = []
+                        retrieval_started = time.perf_counter()
                         for question in split_compound_query(case["question"]):
                             ids, documents, distances, metadatas = service._dense_search(
                                 question, top_k
@@ -394,8 +478,31 @@ def _measure(
                             )
                             rejected_sources.extend(rejected)
                             per_subquery.append((question, candidates))
+                        retrieval_ms = round((time.perf_counter() - retrieval_started) * 1000, 2)
+                        prediction_started = time.perf_counter()
                         prediction = build_prediction(case, per_subquery, rejected_sources)
                         if prediction["decision"] == "answer":
+                            selected_ids = {
+                                citation["document_id"] for citation in prediction["citations"]
+                            }
+                            pending_after_retrieval = (
+                                mutated_after_retrieval | deleted_after_retrieval
+                            ) - applied_after_retrieval
+                            newly_selected = selected_ids & pending_after_retrieval
+                            if newly_selected:
+                                _mutate_sources(
+                                    enrolled,
+                                    ledger,
+                                    newly_selected & mutated_after_retrieval,
+                                )
+                                _delete_sources(
+                                    enrolled,
+                                    newly_selected & deleted_after_retrieval,
+                                )
+                                applied_after_retrieval.update(newly_selected)
+                            prediction_ms = round(
+                                (time.perf_counter() - prediction_started) * 1000, 2
+                            )
                             verify_started = time.perf_counter()
                             verification = verify_extractive_answer(
                                 case["question"],
@@ -429,6 +536,9 @@ def _measure(
                                 )
                                 prediction["answer_text_verified"] = False
                         else:
+                            prediction_ms = round(
+                                (time.perf_counter() - prediction_started) * 1000, 2
+                            )
                             prediction["verification"] = {
                                 "status": "not_applicable",
                                 "verified": False,
@@ -442,10 +552,13 @@ def _measure(
                         prediction["split"] = case["split"]
                         prediction["answerable"] = case["answerable"]
                         prediction["retrieved_documents"] = retrieved
+                        prediction["retrieval_ms"] = retrieval_ms
+                        prediction["prediction_ms"] = prediction_ms
                         prediction["answer_ms"] = round((time.perf_counter() - started) * 1000, 2)
                         cases.append(prediction)
                 finally:
                     service.close()
+    indexing_ms = round((time.perf_counter() - indexing_started) * 1000, 2)
     predictions = [
         {
             "case_id": item["case_id"],
@@ -456,6 +569,37 @@ def _measure(
     ]
     evaluation = evaluate_predictions(corpus, predictions)
     latencies = [item["answer_ms"] for item in cases]
+    retrieval_latencies = [item["retrieval_ms"] for item in cases]
+    prediction_latencies = [item["prediction_ms"] for item in cases]
+    all_verification_latencies = [item["verification_ms"] for item in cases]
+    warm_latencies = latencies[1:]
+    cost = {
+        "channel": "cli_offline",
+        "device": "cpu",
+        "case_count": len(cases),
+        "retrieval_includes_query_encoding": True,
+        "indexing_includes_document_encoding": True,
+        "index_ms": indexing_ms,
+        "index_ms_per_document": (round(indexing_ms / indexed, 2) if indexed else None),
+        "median_retrieval_ms": (
+            float(np.median(retrieval_latencies)) if retrieval_latencies else None
+        ),
+        "median_prediction_ms": (
+            float(np.median(prediction_latencies)) if prediction_latencies else None
+        ),
+        "median_verification_ms_answered": (
+            float(np.median(verification_latencies)) if verification_latencies else None
+        ),
+        "median_verification_ms_all_cases": (
+            float(np.median(all_verification_latencies)) if all_verification_latencies else None
+        ),
+        "median_answer_ms": float(np.median(latencies)) if latencies else None,
+        "first_answer_ms": latencies[0] if latencies else None,
+        "median_warm_answer_ms": (float(np.median(warm_latencies)) if warm_latencies else None),
+        "max_answer_ms": max(latencies) if latencies else None,
+        "percentiles_reported": False,
+        "memory_note": "CPU-only run; RAM/VRAM not sampled by this report.",
+    }
     citation_failures = sum(
         item["decision"] == "answer" and not item.get("citation_fidelity") for item in cases
     )
@@ -471,18 +615,29 @@ def _measure(
         "baseline": "extractive_quote_with_abstention_and_literal_verification",
         "real_encoder": real_encoder,
         "top_k": top_k,
+        "channel": "cli_offline",
         "indexed_documents": indexed,
         "foreign_sources_delivered": foreign,
         "citation_fidelity_failures": citation_failures,
         "verification_failures": verification_failures,
-        "source_lifecycle_tested": bool(revoked or mutated or deleted),
+        "source_lifecycle_tested": bool(
+            revoked or mutated or deleted or mutated_after_retrieval or deleted_after_retrieval
+        ),
         "lifecycle": {
             "revoked": sorted(revoked),
             "mutated": sorted(mutated),
             "deleted": sorted(deleted),
+            "mutated_after_retrieval": sorted(mutated_after_retrieval),
+            "deleted_after_retrieval": sorted(deleted_after_retrieval),
         },
         "cases": cases,
         "evaluation": evaluation,
+        "cost": cost,
+        "budget": _budget_report(
+            cases,
+            max_answer_ms=max_answer_ms,
+            max_verification_ms=max_verification_ms,
+        ),
         "median_answer_ms": float(np.median(latencies)) if latencies else None,
         "median_verification_ms": (
             float(np.median(verification_latencies)) if verification_latencies else None
@@ -506,6 +661,10 @@ def run(
     revoke_document_ids=None,
     mutate_document_ids=None,
     delete_document_ids=None,
+    mutate_after_retrieval_document_ids=None,
+    delete_after_retrieval_document_ids=None,
+    max_answer_ms=None,
+    max_verification_ms=None,
 ):
     from core.json_persistence import read_json
     from evals.rag_corpus import validate_corpus
@@ -531,6 +690,28 @@ def run(
         "dataset_id": validated["dataset_id"],
         "corpus_path": corpus_label,
         "corpus_sha256": validated["sha256"],
+        "code_version": _code_version(root),
+        "worktree_dirty": _worktree_dirty(root),
+        "evaluator_sha256": _file_sha256(Path(__file__).resolve()),
+        "config": {
+            "encoder_device": "cpu",
+            "hybrid_search": False,
+            "reranking": False,
+            "experimental_exact_cache": False,
+            "top_k": top_k,
+            "answer_generation": "extractive_quote",
+            "verification": (
+                "literal_quote_current_source_question_overlap_and_number_checks_not_nli"
+            ),
+        },
+        "limitations": [
+            "CLI channel only; chat integration is not enabled.",
+            "CPU encoder; VRAM is not applicable.",
+            "RAM is free memory at start, not process peak.",
+            "Literal verification only; no semantic entailment/NLI.",
+            "Draft corpora without independent human review.",
+            "No percentiles or approved budgets with the current sample size.",
+        ],
         "corpus_reviewed_independently": False,
         "quality_gate_approved": False,
         "customer_data_used": False,
@@ -577,7 +758,7 @@ def run(
         from scripts.benchmark_ml0_decision import block_network
 
         with block_network():
-            return report | _measure(
+            measured = _measure(
                 Path(scratch),
                 corpus,
                 encoder,
@@ -586,7 +767,14 @@ def run(
                 revoke_document_ids=revoke_document_ids,
                 mutate_document_ids=mutate_document_ids,
                 delete_document_ids=delete_document_ids,
+                mutate_after_retrieval_document_ids=mutate_after_retrieval_document_ids,
+                delete_after_retrieval_document_ids=delete_after_retrieval_document_ids,
+                max_answer_ms=max_answer_ms,
+                max_verification_ms=max_verification_ms,
             )
+            measured["cost"]["encoder_load_ms"] = report["encoder_load_ms"]
+            measured["cost"]["available_ram_bytes"] = memory
+            return report | measured
 
 
 def main(argv=None):
@@ -597,6 +785,10 @@ def main(argv=None):
     parser.add_argument("--revoke", action="append", default=[])
     parser.add_argument("--mutate", action="append", default=[])
     parser.add_argument("--delete", action="append", default=[])
+    parser.add_argument("--mutate-after-retrieval", action="append", default=[])
+    parser.add_argument("--delete-after-retrieval", action="append", default=[])
+    parser.add_argument("--max-answer-ms", type=float, default=None)
+    parser.add_argument("--max-verification-ms", type=float, default=None)
     parser.add_argument("--output", type=Path, default=Path(".tmp/ml-v3/flow-answer.json"))
     args = parser.parse_args(argv)
     if not args.run:
@@ -616,6 +808,10 @@ def main(argv=None):
             revoke_document_ids=set(args.revoke),
             mutate_document_ids=set(args.mutate),
             delete_document_ids=set(args.delete),
+            mutate_after_retrieval_document_ids=set(args.mutate_after_retrieval),
+            delete_after_retrieval_document_ids=set(args.delete_after_retrieval),
+            max_answer_ms=args.max_answer_ms,
+            max_verification_ms=args.max_verification_ms,
         )
     atomic_write_json(output, report)
     print(
@@ -623,6 +819,7 @@ def main(argv=None):
             "stage": report["stage"],
             "status": report["status"],
             "quality_gate_approved": report["quality_gate_approved"],
+            "within_budget": report.get("budget", {}).get("within_budget"),
         }
     )
     return 0
