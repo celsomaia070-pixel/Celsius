@@ -90,7 +90,7 @@ class LocalWebApiServer:
         # Uvicorn retains started/should_exit after shutdown; a new run needs fresh state.
         self._server = uvicorn.Server(self._server.config)
         self._thread = threading.Thread(
-            target=self._server.run,
+            target=self._run,
             name="CelsiusWebApi",
             daemon=True,
         )
@@ -105,6 +105,14 @@ class LocalWebApiServer:
             time.sleep(0.05)
         logger.warning("A API local nao iniciou em %s", self.url)
         return False
+
+    def _run(self) -> None:
+        try:
+            self._server.run()
+        except SystemExit as exc:
+            if exc.code != uvicorn.server.STARTUP_FAILURE:
+                raise
+            logger.warning("A API local nao iniciou porque um servico ainda nao esta disponivel.")
 
     def stop(self, *, timeout: float = 5.0) -> None:
         self._server.should_exit = True

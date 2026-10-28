@@ -51,6 +51,7 @@ function harness() {
   const context = vm.createContext({
     AbortController, Headers, URLSearchParams, console,
     localStorage: { getItem: () => null, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     document: {
       body: new Element(),
       querySelector(key) {
@@ -70,6 +71,7 @@ function harness() {
     showToast: (...args) => toasts.push(args),
     refreshAccessSession: async () => false,
     renderUserIdentity() {}, resetConversation() {}, closeSidebar() {}, resetAgendaView() {}, resetQuoteEditor() {},
+    setJarvisEnabled() {}, cancelVoiceInput() {}, syncWorkAutonomy() {},
     loadAgenda() {}, loadDocuments() {}, loadInventory() {}, loadProducts() {},
     loadQuotes() {}, loadReports() {}, loadCases() {}, loadAdminDashboard() {},
   });

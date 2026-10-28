@@ -206,12 +206,12 @@ class TaskSession:
         raise TaskPausedError(reason)
 
     def check(self):
+        latest = self.store.get(self.task["id"], self.task["scope"])
+        if latest and latest.get("authorization_closed"):
+            self.task["status"] = "cancelled"
+            self.task["authorization_closed"] = True
+            self.pause("Autorização encerrada; execução interrompida.", "cancelled")
         if self.task.get("authorization"):
-            latest = self.store.get(self.task["id"], self.task["scope"])
-            if latest and latest.get("authorization_closed"):
-                self.task["status"] = "cancelled"
-                self.task["authorization_closed"] = True
-                self.pause("Autorização encerrada; execução interrompida.", "cancelled")
             decision = current_access()
             if (
                 decision is None
@@ -331,7 +331,7 @@ class TaskSession:
         decision = current_access()
         if not isinstance(args, dict) or decision is None or decision.denial:
             return
-        available = {}
+        available: dict[str, str] = {}
         ambiguous = set()
         for item in self.task.get("prompt", {}).get("documentos_anexados", []):
             if not isinstance(item, dict) or not item.get("nome") or not item.get("caminho"):
@@ -494,7 +494,9 @@ class TaskSession:
             self.check()
             # Persist a returned effect before honoring cancellation, so it cannot be replayed.
             started = time.monotonic()
-            result = executar_ferramenta(step["tool"], args, defer_post_control=True)
+            result = executar_ferramenta(
+                step["tool"], args, require_approval=False, defer_post_control=True
+            )
             step["duration_ms"] = round((time.monotonic() - started) * 1000)
             failed = (
                 not result.ok
@@ -734,7 +736,7 @@ def _executar_com_continuacao(
                 fn_passo=fn_passo,
                 fn_chunk=fn_chunk,
                 history=task["prompt"].get("historico"),
-                should_cancel=session.cancelled if task.get("authorization") else should_cancel,
+                should_cancel=session.cancelled,
                 task_session=session,
             )
             if should_cancel and should_cancel():
@@ -861,8 +863,7 @@ def handle_task_command(
                     step.pop("approval_code", None)
                     task["status"] = "cancelled"
                     task["rejected_action"] = True
-                    if strict:
-                        task["authorization_closed"] = True
+                    task["authorization_closed"] = True
                     store.save(task)
                     return f"Tarefa {task['id']} cancelada. A acao pendente nao foi executada."
                 if step["expires"] <= time.time():
@@ -977,10 +978,13 @@ def handle_task_command(
                 if task is None:
                     return "Tarefa nao encontrada nesta conversa."
                 if match[1].upper().startswith("CANCELAR"):
-                    task["status"] = "cancelled"
-                    if strict:
-                        task["authorization_closed"] = True
-                    store.save(task)
+                    task = store.request_cancel(
+                        task["id"], scope, reason="Tarefa cancelada pelo usuário."
+                    )
+                    if task is None:
+                        return "Tarefa nao encontrada nesta conversa."
+                    if task["status"] in {"completed", "failed"}:
+                        return f"Tarefa {task['id']}: {task['status']}. O resultado foi preservado."
                     return (
                         f"Tarefa {task['id']} cancelada; resultados anteriores foram preservados."
                     )
@@ -989,7 +993,9 @@ def handle_task_command(
             # A cancelled task is resumable only when the user merely stopped the
             # stream; if they rejected a specific pending action, that decision
             # stands and RETOMAR only reports it.
-            if strict and task["status"] in {"completed", "failed", "cancelled"}:
+            if (strict and task["status"] in {"completed", "failed", "cancelled"}) or (
+                task["status"] == "cancelled" and task.get("authorization_closed")
+            ):
                 return f"Tarefa {task['id']}: {task['status']}. O acesso foi encerrado."
             if task["status"] in {"completed", "failed"} or task.get("rejected_action"):
                 return f"Tarefa {task['id']}: {task['status']}.\n{task['result'] or task['error']}".rstrip()
@@ -1005,7 +1011,9 @@ def handle_task_command(
                 if task.get("mode") != task["authorization"].get("mode"):
                     return "Modo da tarefa alterado. Crie uma nova tarefa."
                 authorization_stack.enter_context(bind_module_access(restored))
-                authorization_stack.enter_context(bind_agent_mode(task["mode"]))
+            # A reply such as AUTORIZAR has no new mode selection. Resume the
+            # stored task mode even for the trusted local legacy flow.
+            authorization_stack.enter_context(bind_agent_mode(task["mode"]))
             session = TaskSession(
                 store, task, should_cancel=should_cancel, fn_status=fn_status, settings=settings
             )

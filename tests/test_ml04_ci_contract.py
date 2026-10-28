@@ -32,6 +32,11 @@ def test_current_workflow_contract():
     ("old", "new", "expected"),
     [
         (
+            'python-version: ["3.11", "3.12", "3.14"]',
+            'python-version: ["3.10", "3.12", "3.14"]',
+            "python_matrix_changed",
+        ),
+        (
             "agent/consolida-web-seguranca",
             "not-this-branch",
             "development_branch_not_tested_on_push",

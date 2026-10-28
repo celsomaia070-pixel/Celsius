@@ -1,15 +1,68 @@
 # Celsius ML Intelligence — plano complementar e retomável
 
-Criado em 13/10/2026; retomada atualizada em 14/10/2026, revisão 2.
+Criado em 13/10/2026; retomada atualizada em 27/10/2026, revisão 17.
 Incorporado ao [plano empresarial E0–E9](PLANO_EVOLUCAO_EMPRESARIAL.md).
-**Estado: ML.3 em avaliação, com cache RAG experimental ML.3.19 e controles
-de cancelamento/memória ML.3.20. CI e aceites ponta a ponta permanecem pendentes.**
+
+**Prioridade executável: [fluxo documental completo V0–V4](ML_PRIORIDADE_FLUXO_DOCUMENTAL.md).**
+Primeiro organizar o estado e fechar um domínio pequeno com fontes, citações,
+abstenção, segurança e custo avaliados. Congelar novas frentes ML.3.36+ até
+o aceite do recorte, com exceção de correções necessárias e diretamente ligadas
+a esse fluxo. Os registros e etapas abaixo permanecem como histórico e pendências.
+**Estado: ML.3 em avaliação, com cache RAG experimental ML.3.19, controles
+de cancelamento/memória ML.3.20 e carga sintética integrada
+[ML.3.21](ML321_RAG_INTEGRATED_LOAD.md) aprovada com até 100 mil vetores,
+e [ML.3.22](ML322_CONCURRENCY_REAL_ENCODER_GATES.md) com concorrência real
+entre processos, RSS amostrado, restauração sintética e Qwen3-Embedding
+local. [ML.3.23](ML323_SAME_ACCOUNT_PARITY_GATES.md) confirmou segurança
+entre escritor/leitor da mesma conta, mas expôs diferença de backfill no top-5,
+resolvida no recorte [ML.3.24](ML324_AUTHORIZED_TOPK.md): seleção de até cinco
+trechos autorizados e revalidação antes da entrega. SEM homologação empresarial.
+O [piloto ML.3.25](ML325_SEMANTIC_RELEVANCE_PILOT.md) mediu relevância
+com embeddings locais reais em documentos e perguntas fictícios; corpus independente,
+CI e aceites ponta a ponta pendentes.
+[ML.3.26](ML326_ABSTENTION_GATES.md) bloqueou o corte simples de similaridade:
+três falsas aceitações em oito perguntas sem fonte.
+[ML.3.27](ML327_NEGATION_ROUTING.md) corrigiu negações nas regras de intenção,
+com regressão local aprovada; classificador treinado permanece desativado.
+[ML.3.28/3.29](ML328_RETRIEVAL_AND_ML329_CORPUS.md) compararam denso/BM25/híbrido:
+nenhum aprovou abstenção; contrato executável de corpus disponível, sem
+certificar revisão humana ou suficiência semântica.
+[ML.3.30](ML330_PASSAGE_EVIDENCE.md) avalia cobertura de todas as passagens
+e integridade de citações; [ML.3.31](ML331_LOCAL_SUFFICIENCY_SHADOW.md)
+mediu verificação local em modo sombra: oito acertos iniciais com operações
+auxiliares no backend, mas repetição com essas operações na CPU atingiu timeout.
+Sem ativação no chat ou aprovação de qualidade/desempenho.
+[ML.3.32](ML332_VERIFIER_BUDGET_ADVERSARIAL.md) reprovou o candidato 4B:
+11/12 controles concluídos, duas recusas indevidas e timeout; três ataques
+executados recusados, sem conclusão do quarto.
+[ML.3.33](ML333_SELECTIVE_VERIFICATION.md) implementou admissão seletiva,
+fallback e bloqueio por orçamento/residência/concorrência, experimental e
+desativado no chat; isso não detecta contradição semântica nem autoriza respostas.
+[ML.3.34](ML334_STRUCTURED_CONFLICTS.md) detecta divergências/lacunas em
+fatos estruturados com âncoras; [ML.3.35](ML335_MANAGED_SOURCE_BRIDGE.md)
+conecta a proveniência gerenciada real, com revalidação de conta, permissão
+e fonte na entrega. Ambos são experimentais, sem ativação no chat.**
 Diagnóstico local e correções incrementais registrados em
 [ML0_DIAGNOSTICO_DECISAO.md](ML0_DIAGNOSTICO_DECISAO.md). Ensaios posteriores de
 ML.2 usaram treinamento sintético offline; classificação não foi ativada no chat.
-Esta retomada não treina modelos nem altera configurações da instalação normal.
-Controles atuais: [ML.3.19](ML319_ROLLOUT_PREFLIGHT_EXACT_CACHE.md) e
-[ML.3.20](ML320_CANCELAMENTO_CACHE_RAG.md).
+O classificador e o cache experimental continuam sem ativação na instalação normal.
+A integração posterior de [LLMs locais](ATUALIZACAO_LLMS.md) estabeleceu Qwen3.5 9B
+como principal, com Gemma 4 E4B e Qwen3.5 4B disponíveis. Essa entrega não fecha
+as etapas ML.0–ML.11. O incremento atual de segurança altera permissões de contas
+por migração explícita, sem treinamento nem mudança dos modelos escolhidos.
+Controles atuais: [ML.3.19](ML319_ROLLOUT_PREFLIGHT_EXACT_CACHE.md),
+[ML.3.20](ML320_CANCELAMENTO_CACHE_RAG.md),
+[ML.3.21](ML321_RAG_INTEGRATED_LOAD.md),
+[ML.3.22](ML322_CONCURRENCY_REAL_ENCODER_GATES.md) e
+[ML.3.23](ML323_SAME_ACCOUNT_PARITY_GATES.md) e
+[ML.3.24](ML324_AUTHORIZED_TOPK.md) e
+[ML.3.25](ML325_SEMANTIC_RELEVANCE_PILOT.md),
+[ML.3.26](ML326_ABSTENTION_GATES.md) e [ML.3.27](ML327_NEGATION_ROUTING.md) e
+[ML.3.28/3.29](ML328_RETRIEVAL_AND_ML329_CORPUS.md),
+[ML.3.30](ML330_PASSAGE_EVIDENCE.md) e [ML.3.31](ML331_LOCAL_SUFFICIENCY_SHADOW.md) e
+[ML.3.32](ML332_VERIFIER_BUDGET_ADVERSARIAL.md) e
+[ML.3.33](ML333_SELECTIVE_VERIFICATION.md),
+[ML.3.34](ML334_STRUCTURED_CONFLICTS.md) e [ML.3.35](ML335_MANAGED_SOURCE_BRIDGE.md).
 O registro geral permanece em [enterprise-progress.md](enterprise-progress.md).
 
 ## 1. Objetivo e decisão técnica
@@ -64,6 +117,24 @@ Continuam abertos: recuperação fundamentada de `Biblia.pdf` adiada pelo usuár
 homologação física de WhatsApp/reconexão, VRAM medida, carga real e aceites globais E1–E9.
 A trilha ML não fecha essas pendências nem libera produção automaticamente.
 
+### Revisão de segurança de 23/10/2026 — gate anterior à inteligência híbrida
+
+A [revisão dos quatro P0](REVISAO_SEGURANCA_P0_20261023.md) confronta o resumo
+OpenCode/DeepSeek com o código e reproduções sintéticas. Reaproveita E1/E2/E5,
+ML.6/ML.9 e o plano de plataforma; não cria outra arquitetura de memória ou agentes.
+
+| Ponto | Trilha existente | Estado e próximo aceite |
+| --- | --- | --- |
+| Credencial mobile e pareamento administrativo | E1/E2; ML.9.3 | **Recorte v1 aplicado em 26/10:** [identidade/revogação durável por dispositivo](ML_IDENTIDADE_DISPOSITIVOS_V1.md), finalidades e conta vinculadas, QR único, refresh atômico, guarda do job e 81 sessões legadas inscritas sem perder a já v1. Homologação física/escala e CI permanecem pendentes. |
+| Permissão ausente aceita acesso | E1/E2; ML.9.1/9.3 | **Recorte aplicado em 24/10:** [permissões v1](ML_PERMISSOES_DEFAULT_DENY_V1.md) negam grants ausentes; duas contas legadas convertidas offline com direitos efetivos preservados. Bootstrap local, autorizações legítimas e revogação entre processos cobertos. Não fecha os demais P0 nem todos os canais. |
+| Memória de conversa e notificações compartilhadas | E1/E5; ML.6.1/6.2; ML.9.1 | **Recorte v1 aplicado em 24/10:** [memória pessoal e recibos individuais](ML_MEMORIA_NOTIFICACOES_ESCOPO_V1.md), busca e mutações filtradas, quatro registros antigos preservados sem atribuição e revisão administrativa explícita. Isolamento multiempresa universal e aceites globais continuam abertos. |
+| Revalidação da ferramenta no efeito | E1/E2/E6; ML.9.3 | Revalidação de modo no executor e confirmação exigida por padrão; consumidores de aprovação já validada mantêm efeito legítimo. Não equivale à homologação de todos os atalhos/canais. |
+
+Fechar esses aceites antes de habilitar provedores externos com dados reais, antes
+do piloto multiempresa e antes de coleta/treino com conversas. O endurecimento de
+privacidade em ML.6 começa agora por E1/E5; não precisa aguardar treinamento ML.5.
+Os modelos locais já implantados permanecem independentes desses novos gates.
+
 ## 3. Hardware e limites de engenharia
 
 Referência informada: Ryzen 5 5500, RX 7600 de 8 GB, RAM de 32 GB e SSD de 1 TB.
@@ -103,16 +174,16 @@ e [backends de compilação llama.cpp](https://github.com/ggml-org/llama.cpp/blo
 
 | Etapa | Entrega central | Dependências | Estado inicial |
 | --- | --- | --- | --- |
-| ML.0 | Diagnóstico, baseline e plano de estabilização do CI | Estado atual E0–E9 | Em validação: baseline real e correções locais; medições completas/CI pendentes |
-| ML.1 | Contratos de execução local e orçamento de recursos | ML.0 | **Parcial:** cache de catálogo ML.1.2 já validado e [inventário conservador ML.1.1](ML11_INVENTARIO_MODELOS.md) implementado; licenças, revisões, carga/fallback e orçamento completo ainda pendentes |
-| ML.2 | Comparação de classificadores leves de intenção | ML.0/ML.1 | **ML.2.1–2.3 em avaliação offline:** [baseline de 100 frases](ML22_BENCHMARK_INTENCOES.md) e [60 casos adversariais + Qwen3-Embedding real](ML23_STRESS_ENCODER.md). Melhor stress 86,7%, porém 4 erros críticos; **classificador não ativado**, calibragem, corpus independente maior e autorização continuam como gates |
-| ML.3 | Recuperação e seleção semântica avaliadas | ML.0/ML.1; resultados de ML.2 | **Em avaliação:** recortes ML.3.1–3.19, cache integrado opt-in e [cancelamento/orçamento ML.3.20](ML320_CANCELAMENTO_CACHE_RAG.md); carga integrada grande e homologação empresarial pendentes |
+| ML.0 | Diagnóstico, baseline e plano de estabilização do CI | Estado atual E0–E9 | **Parcial:** [regressão isolada](ML0_ISOLATED_REGRESSION.md) concluída em execução única com 4.652 aprovados, 6 ignorados e 59 desmarcados, sem falhas; 27 testes de módulos omitidos e 173 de caminhos rápidos passaram em recortes separados; CI hospedado, testes reais, homologação física e incidente nativo Qt pendentes |
+| ML.1 | Contratos de execução local e orçamento de recursos | ML.0 | **Parcial:** cache de catálogo ML.1.2, [inventário ML.1.1](ML11_INVENTARIO_MODELOS.md) e [registro/validação de atualizações GGUF](ATUALIZACAO_LLMS.md) implementados; governança completa de licenças/revisões, carga/fallback e orçamento ainda pendentes |
+| ML.2 | Comparação de classificadores leves de intenção | ML.0/ML.1 | **ML.2.1–2.3 em avaliação offline:** [baseline de 100 frases](ML22_BENCHMARK_INTENCOES.md) e [60 casos adversariais + Qwen3-Embedding real](ML23_STRESS_ENCODER.md). Melhor stress 86,7%, porém 4 erros críticos; **classificador não ativado**; regras de negação corrigidas no recorte ML.3.27 (não corrige o modelo treinado); calibragem, corpus independente maior e autorização continuam como gates |
+| ML.3 | Recuperação e seleção semântica avaliadas | ML.0/ML.1; resultados de ML.2 | **Em avaliação:** recortes ML.3.1–3.35 incluem carga sintética de 100 mil vetores, concorrência e contrato de top-k autorizado e piloto de relevância com encoder real; corpus independente, carga prolongada e homologação empresarial pendentes; abstenção por similaridade bloqueada por 3/8 falsas aceitações; cache permanece opt-in/desligado |
 | ML.4 | Decisão híbrida e orquestração com confiança | ML.2/ML.3; controles E1/E2 | Pendente |
 | ML.5 | Exemplos revisados e treinamento supervisionado | ML.0/ML.4; contrato de dados ML.9 | Pendente |
-| ML.6 | Personalização e memória com escopo | ML.4/ML.5; E1/E5 | Pendente |
+| ML.6 | Personalização e memória com escopo | ML.4/ML.5; E1/E5 | **Parcial:** privacidade v1 aplicada antes do treinamento; memória pessoal, publicação empresarial explícita e revisão de legados. Personalização aprendida, continuidade e aceite global pendentes |
 | ML.7 | Tarefas compostas e conclusão verificada | ML.4; validadores E4/E5/E6 | Pendente |
 | ML.8 | Perfis econômico, balanceado e acelerado | Medições transversais desde ML.0 | Pendente |
-| ML.9 | Auditoria e fechamento de governança | Controles começam em ML.0; evidências ML.5–ML.8 | Pendente |
+| ML.9 | Auditoria e fechamento de governança | Controles começam em ML.0; evidências ML.5–ML.8 | **Parcial:** mobile/executor, permissões, memória/recibos e identidade durável de dispositivos v1 aplicados. Isolamento multiempresa, homologação física/escala, CI e aceite global pendentes |
 | ML.10 | Integração Web, janela, celular, voz e WhatsApp | Contratos estáveis ML.4/ML.6/ML.7 | Pendente |
 | ML.11 | Piloto, instalação e dossiê | Gates do escopo E1–E9 e ML.0–ML.10 | Pendente |
 
@@ -389,11 +460,39 @@ falha de provedor, reconexão e ausência de progresso. Ensaios com mocks e mode
 
 ## 7. Primeiro pacote e retomada
 
-**Próximo executável: carga comparada do cache integrado após ML.3.20.**
-Recortes ML.2/ML.3 avançaram em outros commits; não repetir inventário/classificadores.
-Continuar por corpus sintético maior, vários usuários, cancelamento, revogação,
-orçamento e resultados idênticos à busca original. Cache permanece OFF na instalação
-normal; gates administrativos de ML.3.19 e CI continuam pendentes.
+**Próximo executável: V0 do [fluxo documental completo](ML_PRIORIDADE_FLUXO_DOCUMENTAL.md).**
+Inventariar as alterações e suas dependências, preservar o trabalho preexistente
+e organizar pacotes revisáveis. Depois executar V1–V4 para um domínio pequeno.
+Os componentes mencionados a seguir são insumos para esse recorte, não uma
+autorização para abrir novas frentes experimentais antes do aceite.
+Em 27/10/2026 foi acrescentado um primeiro adaptador experimental isolado em
+`core/reviewed_fact_annotations.py`: aceita apenas anotações com revisão atestada
+por callback confiável, citação literal única e fonte atual da conta autorizada.
+Vinte e oito testes dirigidos passaram junto ao avaliador estruturado; Ruff e mypy
+do novo componente passaram. Ele não está ligado ao chat, não extrai fatos de prosa
+automaticamente e não comprova suficiência semântica. Ainda faltam persistência
+confiável das revisões, corpus independente, avaliação de qualidade/custo e CI.
+ML.3.34/3.35 cobrem fatos estruturados e proveniência, mas não extração semântica
+ou validação de fatos arbitrários em prosa.
+ML.3.33 oferece o contrato seletivo, mas permanece desativado no chat e não substitui o detector.
+Os verificadores locais ainda não fecharam qualidade/custo. Não repetir os mesmos testes
+caros nem ativar verificação em toda pergunta; preservar os bloqueios ML.3.31/3.32.
+ML.3.30 já compara todas as passagens necessárias; ML.3.31 é piloto local em modo sombra, sem aceite de produção.
+A comparação ML.3.28 reprovou os três cortes; ranking não é prova de resposta suficiente.
+A ordem foi atualizada após a revisão P0, preservando E1/E2/E5 e ML.6/ML.9.
+A migração explícita das duas contas existentes foi aplicada em 24/10, preservando
+direitos efetivos e configuração dos modelos. O [escopo v1 de memória/notificações](ML_MEMORIA_NOTIFICACOES_ESCOPO_V1.md)
+também foi aplicado, com quatro memórias antigas preservadas para revisão humana.
+O [cadastro de dispositivos v1](ML_IDENTIDADE_DISPOSITIVOS_V1.md) foi aplicado em
+26/10, com expiração, revogação e renovação entre processos e guarda de execução
+no worker. Manter a homologação física e os aceites globais abertos. Prosseguir
+na qualidade local após o contrato autorizado de ML.3.24, sem ativação do cache/classificador por resultado parcial.
+Provedores externos e treinamento com conversas continuam dependentes desses gates.
+
+Na retomada de qualidade/desempenho, preservar ML.3.21–3.35 e avançar na suficiência de evidência
+e corpus independente antes de repetir carga. Não recalibrar o corte usando o teste já observado. Validar corpus independente, vários usuários,
+carga prolongada, orçamento e CI. Cache permanece OFF na instalação normal; não
+repetir inventário ou ativar classificador apenas porque um benchmark parcial passou.
 Inventário, reprodução, fases de catalogação/query, RSS/CPU do processo e ensaio GGUF
 curto CPU/Vulkan executados. Cache estático público demonstrou redução do custo inicial
 em novo processo, com decisões preservadas. Validar CI nas versões suportadas; fechar
@@ -409,11 +508,12 @@ Ao interromper, guardar também comandos de reprodução e quais processos próp
 
 Comando de retomada para o usuário:
 
-> Continue o Celsius ML Intelligence a partir da primeira etapa pendente, preservando E0–E9
-> e alterações não commitadas. Leia ML320_CANCELAMENTO_CACHE_RAG.md e continue
-> a carga comparada do cache integrado, com dados sintéticos, sem ativação em produção.
+> Continue pelo V0 de ML_PRIORIDADE_FLUXO_DOCUMENTAL.md e avance V1–V4,
+> preservando alterações anteriores, modelos locais, permissões, revogação
+> e privacidade. Registre qualidade, fontes, custos e testes; não trate a
+> conclusão do recorte como homologação de ML.4–ML.11 ou multiempresa.
 
 A revisão inicial era documental. A execução de 13/10/2026 acrescentou baseline real,
 contrato de medição, isolamento do Golden Set, correção CRLF, preparação do CI,
 ensaio GGUF CPU/Vulkan e cache estático com reuso real entre processos.
-Nenhum treino foi realizado e nenhuma meta global ou ativação foi declarada aprovada.
+Nenhum treinamento com dados de usuários foi realizado e nenhuma meta global ou ativação foi declarada aprovada.

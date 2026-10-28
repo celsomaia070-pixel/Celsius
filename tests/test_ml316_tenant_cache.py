@@ -350,6 +350,7 @@ def test_account_deactivation_during_query_is_denied(tmp_path):
             is_active=state["active"],
             role=SimpleNamespace(value="user"),
             module_permissions={"knowledge": ["read"]},
+            module_permissions_version=1,
         )
 
     try:
@@ -381,6 +382,7 @@ def test_module_read_permission_revoked_mid_query(tmp_path):
             is_active=True,
             role=SimpleNamespace(value="user"),
             module_permissions={"knowledge": ["read"] if state["access"] else ["write"]},
+            module_permissions_version=1,
         )
 
     try:

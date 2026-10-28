@@ -13,7 +13,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core.file_security import restrict_private_file
 from core.json_persistence import atomic_write_json
-from core.model_catalog import DEFAULT_LLM_MODEL
+from core.model_catalog import (
+    DEFAULT_LLM_MODEL,
+    FAST_LLM_MODEL,
+    QUALITY_LLM_MODEL,
+    VISION_LLM_MODEL,
+)
 from core.modules import default_enabled_module_ids, normalize_module_ids
 
 ASSISTANT_NAME = "Celsius"
@@ -314,10 +319,10 @@ class ModelSettings(BaseSettings):
     model_mode: str = "equilibrado"
     default_llm_model: str = DEFAULT_LLM_MODEL
     llm_model: str = DEFAULT_LLM_MODEL
-    fast_llm_model: str = "gemma3-4b-q4km"
-    quality_llm_model: str = "qwen3-14b-q4km"
+    fast_llm_model: str = FAST_LLM_MODEL
+    quality_llm_model: str = QUALITY_LLM_MODEL
     reasoning_llm_model: str = "deepseek-r1-distill-qwen-7b-q4km"
-    vision_llm_model: str = "qwen2.5-vl-7b-q4km"
+    vision_llm_model: str = VISION_LLM_MODEL
     embedding_model: str = "qwen3-embedding-0.6b"
     whisper_model: str = "small"
     num_ctx: int = 16384
@@ -333,15 +338,25 @@ class ModelSettings(BaseSettings):
     model_client_choice: bool = False
     warm_up_on_load: bool = True
     enabled_llm_model_ids: list[str] = Field(
-        default_factory=lambda: ["qwen3-8b-q4km"],
+        default_factory=lambda: [DEFAULT_LLM_MODEL],
         description="IDs dos modelos LLM instalados e ativos. A ordem determina a prioridade de seleção.",
     )
+
+    single_model_resident: bool = True
 
     def to_storage(self) -> dict[str, object]:
         return {
             "llm_model": self.llm_model,
             "model_client_choice": self.model_client_choice,
             "enabled_llm_model_ids": self.enabled_llm_model_ids,
+            "default_llm_model": self.default_llm_model,
+            "fast_llm_model": self.fast_llm_model,
+            "quality_llm_model": self.quality_llm_model,
+            "vision_llm_model": self.vision_llm_model,
+            "reasoning_llm_model": self.reasoning_llm_model,
+            "single_model_resident": self.single_model_resident,
+            "num_ctx": self.num_ctx,
+            "n_batch": self.n_batch,
         }
 
     def apply_storage(self, data: Mapping[str, object], *, preserve_explicit: bool = True) -> None:
@@ -358,6 +373,22 @@ class ModelSettings(BaseSettings):
             value = data.get("enabled_llm_model_ids")
             if isinstance(value, list):
                 self.enabled_llm_model_ids = value
+        for field in (
+            "default_llm_model",
+            "fast_llm_model",
+            "quality_llm_model",
+            "vision_llm_model",
+            "reasoning_llm_model",
+        ):
+            if field not in explicit and isinstance(data.get(field), str) and data[field]:
+                setattr(self, field, data[field])
+        resident = data.get("single_model_resident")
+        if "single_model_resident" not in explicit and isinstance(resident, bool):
+            self.single_model_resident = resident
+        for field, upper in (("num_ctx", 262144), ("n_batch", 8192)):
+            value = data.get(field)
+            if field not in explicit and type(value) is int and 1 <= value <= upper:
+                setattr(self, field, value)
 
 
 class ResponseStyleSettings(BaseSettings):

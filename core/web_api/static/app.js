@@ -35,10 +35,26 @@ const state = {
   speechReceivedText: "",
   jarvisEnabled: false,
   jarvisMode: "idle",
-  jarvisAnimationId: null,
-  jarvisParticles: [],
-  jarvisParticleCount: 420,
-  jarvisDrag: null,
+  jarvisRenderer: null,
+  jarvisAudioLevel: 0,
+  jarvisOutputContext: null,
+  jarvisOutputAnalyser: null,
+  jarvisOutputSamples: null,
+  jarvisMicrophoneOwned: false,
+  jarvisConversation: false,
+  jarvisResumeTimer: null,
+  jarvisVoiceBefore: null,
+  speechQueued: 0,
+  jarvisAmbientGeneration: 0,
+  jarvisAmbientPending: false,
+  jarvisAmbientStream: null,
+  jarvisAmbientContext: null,
+  jarvisAmbientAnalyser: null,
+  jarvisAmbientSamples: null,
+  jarvisSuppressSpeechUntilNextTurn: false,
+  voiceInputBargeIn: false,
+  voiceInputBargeDetector: null,
+  voiceInputInterrupted: false,
   activeView: "chat",
   chatTitle: "Nova conversa",
   sidebarCollapsed: false,
@@ -59,6 +75,11 @@ const state = {
   audioContext: null,
   documentsVisible: false,
   documentItems: [],
+  documentPage: 0,
+  documentLoad: null,
+  documentRecoveryEnabled: false,
+  documentCompletionEnabled: false,
+  documentRecoveryRequest: null,
   documentFiles: [],
   customersVisible: false,
   suppliersVisible: false,
@@ -88,6 +109,9 @@ const state = {
   casesVisible: false,
   caseItems: [],
   voiceInputRecording: false,
+  voiceInputRequestPending: false,
+  voiceInputGeneration: 0,
+  voiceInputController: null,
   voiceInputBusy: false,
   voiceInputStream: null,
   voiceInputContext: null,
@@ -97,11 +121,13 @@ const state = {
   voiceInputTimer: null,
   voiceInputSpeechDetected: false,
   voiceInputSilenceStartedAt: 0,
+  voiceInputTurn: null,
   // Work Mode
   workMode: localStorage.getItem("celsius-work-mode") === "true",
   workApprovalMode: ["ask", "approve_for_me", "full_access"].includes(sessionStorage.getItem("celsius-work-approvals"))
     ? sessionStorage.getItem("celsius-work-approvals") : "ask",
   workAccessModules: (sessionStorage.getItem("celsius-work-modules") || "").split(",").filter(Boolean),
+  workAvailableModules: [],
   workAgents: [],
   workActivity: [],
   // Agent activity stays compact until the user explicitly opens it.
@@ -210,6 +236,12 @@ const elements = {
   jarvisVisual: document.querySelector("#jarvis-visual"),
   jarvisCanvas: document.querySelector("#jarvis-canvas"),
   jarvisStatus: document.querySelector("#jarvis-status"),
+  jarvisControls: document.querySelector("#jarvis-controls"),
+  jarvisSound: document.querySelector("#jarvis-sound"),
+  jarvisMicrophone: document.querySelector("#jarvis-microphone"),
+  jarvisSpeaker: document.querySelector("#jarvis-speaker"),
+  jarvisInterrupt: document.querySelector("#jarvis-interrupt"),
+  jarvisHint: document.querySelector("#jarvis-hint"),
   agendaView: document.querySelector("#agenda-view"),
   agendaSummary: document.querySelector("#agenda-summary"),
   agendaList: document.querySelector("#agenda-list"),
@@ -252,6 +284,10 @@ const elements = {
   documentsFilter: document.querySelector("#documents-filter"),
   documentsStatusFilter: document.querySelector("#documents-status-filter"),
   documentsList: document.querySelector("#documents-list"),
+  documentsPagination: document.querySelector("#documents-pagination"),
+  documentsPageLabel: document.querySelector("#documents-page-label"),
+  documentsPrevious: document.querySelector("#documents-previous"),
+  documentsNext: document.querySelector("#documents-next"),
   documentsEmpty: document.querySelector("#documents-empty"),
   knowledgeSearchForm: document.querySelector("#knowledge-search-form"),
   knowledgeSearchInput: document.querySelector("#knowledge-search-input"),
@@ -834,7 +870,7 @@ function renderMemories(items) {
     const date = document.createElement("time");
     date.textContent = memory.date || "Local";
     row.append(text, date);
-    if (Number.isSafeInteger(memory.id) && memory.id > 0) {
+    if (memory.editable !== false && Number.isSafeInteger(memory.id) && memory.id > 0) {
       const actions = document.createElement("div");
       actions.className = "memory-actions";
       const edit = document.createElement("button");
@@ -970,6 +1006,7 @@ function showView(view) {
                   : adminActive
                     ? "admin"
                     : "chat";
+  if (state.activeView !== "chat" && state.jarvisEnabled) setJarvisEnabled(false);
   if (previousView !== state.activeView &&
       (relationshipsActive || ["customers", "suppliers"].includes(previousView))) {
     resetRelationshipView();
@@ -1725,6 +1762,7 @@ function documentStatusClass(status) {
   if (normalized === "indexado") return "indexed";
   if (normalized === "processando") return "processing";
   if (normalized === "revisar") return "review";
+  if (normalized === "interrompido") return "review";
   return "";
 }
 
@@ -1761,13 +1799,103 @@ function documentActionButton({ icon, label, className = "", handler, disabled =
   return button;
 }
 
+function canWithdrawDocument(item) {
+  const permissions = state.currentUser?.module_permissions?.knowledge;
+  return Boolean(item.processing?.can_cancel) && state.currentUser?.role !== "viewer"
+    && state.currentUser?.module_permissions_version === 1
+    && Array.isArray(permissions) && permissions.includes("write");
+}
+
+function canRecoverDocument(item) {
+  const user = state.currentUser;
+  const permissions = user?.module_permissions?.knowledge;
+  return Boolean(state.documentRecoveryEnabled && user?.id && item.managed && item.file_available
+    && item.status === "Processando" && item.processing_unconfirmed && !item.processing)
+    && user.role !== "viewer" && user.module_permissions_version === 1
+    && Array.isArray(permissions) && permissions.includes("write");
+}
+
+function canReconcileDocument(item) {
+  const user = state.currentUser;
+  const permissions = user?.module_permissions?.knowledge;
+  return Boolean(state.documentCompletionEnabled && user?.id && item.managed && item.file_available
+    && item.status === "Indexado" && !item.processing)
+    && user.role !== "viewer" && user.module_permissions_version === 1
+    && Array.isArray(permissions) && permissions.includes("write");
+}
+
+function canInterruptDocument(item) {
+  const permissions = state.currentUser?.module_permissions?.knowledge;
+  return Boolean(item.processing?.can_interrupt) && state.currentUser?.role !== "viewer"
+    && state.currentUser?.module_permissions_version === 1
+    && Array.isArray(permissions) && permissions.includes("write");
+}
+
+function documentProcessingText(item) {
+  const job = item.processing;
+  if (item.status === "Processando" && item.processing_unconfirmed && !job) {
+    return "Execução não confirmada nesta instância · verifique o servidor";
+  }
+  if (item.status !== "Processando" || !job || !["queued", "processing", "cancelling"].includes(job.status)) return "";
+  const labels = {
+    queued: "Na fila",
+    extracting: "Extraindo texto",
+    indexing: "Criando índice de pesquisa",
+    persisting: "Salvando resultado",
+    cancelling: "Interrompendo processamento",
+  };
+  const label = labels[job.phase];
+  if (!label) return "";
+  if (job.status === "cancelling") return `${label} · aguardando a etapa atual`;
+  const milliseconds = Number(job.timings?.[job.status === "queued" ? "queue_ms" : "processing_ms"]);
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return label;
+  const seconds = Math.floor(milliseconds / 1000).toLocaleString("pt-BR");
+  return `${label} · ${seconds} s ${job.status === "queued" ? "de espera" : "de processamento"}`;
+}
+
+function newestDocumentJob(current, incoming) {
+  if (!current || !incoming) return incoming;
+  if (current.id === incoming.id) {
+    if (Number(current.revision || 0) > Number(incoming.revision || 0)) return current;
+    if (Number(current.revision || 0) === Number(incoming.revision || 0)
+      && Number(current.timings?.total_ms || 0) > Number(incoming.timings?.total_ms || 0)) return current;
+  } else if (Date.parse(current.created_at) > Date.parse(incoming.created_at)) {
+    return current;
+  }
+  return incoming;
+}
+
+function documentPageItems(items) {
+  const pageSize = 50;
+  const lastPage = Math.max(0, Math.ceil(items.length / pageSize) - 1);
+  state.documentPage = Math.min(lastPage, Math.max(0, Number(state.documentPage) || 0));
+  const offset = state.documentPage * pageSize;
+  elements.documentsPagination.hidden = items.length <= pageSize;
+  elements.documentsPageLabel.textContent = items.length
+    ? `${(offset + 1).toLocaleString("pt-BR")}–${Math.min(offset + pageSize, items.length).toLocaleString("pt-BR")} de ${items.length.toLocaleString("pt-BR")} documentos`
+    : "Nenhum documento";
+  elements.documentsPrevious.disabled = state.documentPage === 0;
+  elements.documentsNext.disabled = state.documentPage >= lastPage;
+  return items.slice(offset, offset + pageSize);
+}
+
+function moveDocumentsPage(direction) {
+  state.documentPage = (Number(state.documentPage) || 0) + direction;
+  renderDocuments();
+}
+
+function filterDocuments() {
+  state.documentPage = 0;
+  renderDocuments();
+}
+
 function renderDocuments() {
   renderDocumentMetrics();
   const items = state.documentItems.filter(matchesDocumentFilters);
   elements.documentsList.replaceChildren();
   elements.documentsEmpty.hidden = items.length > 0;
 
-  for (const item of items) {
+  for (const item of documentPageItems(items)) {
     const row = document.createElement("tr");
     const titleCell = document.createElement("td");
     titleCell.className = "document-title";
@@ -1788,9 +1916,11 @@ function renderDocuments() {
 
     const statusCell = document.createElement("td");
     const status = document.createElement("span");
-    status.className = `document-status ${documentStatusClass(item.status)}`;
-    status.textContent = item.status;
-    if (item.error) status.title = item.error;
+    status.className = `document-status ${item.processing_unconfirmed ? "review" : documentStatusClass(item.status)}`;
+    status.textContent = item.processing_unconfirmed ? "Situação não confirmada" : item.status;
+    if (item.processing_unconfirmed) {
+      status.title = "Esta instância não consegue confirmar se a indexação está ativa em outro processo ou foi interrompida.";
+    } else if (item.error || item.processing?.error) status.title = item.error || item.processing.error;
     statusCell.append(status);
 
     const indexCell = document.createElement("td");
@@ -1798,12 +1928,50 @@ function renderDocuments() {
     const chunks = document.createElement("strong");
     chunks.textContent = `${item.chunk_count || 0} trechos`;
     const updated = document.createElement("span");
-    updated.textContent = item.updated_at || (item.managed ? "Aguardando indexacao" : "Indice existente");
+    updated.textContent = documentProcessingText(item) || item.updated_at || (item.managed ? "Aguardando indexacao" : "Indice existente");
     indexCell.append(chunks, updated);
 
     const actionsCell = document.createElement("td");
     const actions = document.createElement("div");
     actions.className = "document-row-actions";
+    if (canWithdrawDocument(item)) {
+      actions.append(
+        documentActionButton({
+          icon: svg.close,
+          label: `Retirar ${item.title} da fila`,
+          handler: () => cancelDocumentProcessing(item),
+        }),
+      );
+    }
+    if (canInterruptDocument(item)) {
+      actions.append(
+        documentActionButton({
+          icon: svg.close,
+          label: `Interromper processamento de ${item.title}`,
+          handler: () => interruptDocumentProcessing(item),
+        }),
+      );
+    }
+    if (canRecoverDocument(item)) {
+      actions.append(
+        documentActionButton({
+          icon: svg.reindex,
+          label: `Revisar processamento de ${item.title}`,
+          disabled: Boolean(state.documentRecoveryRequest),
+          handler: () => recoverDocument(item),
+        }),
+      );
+    }
+    if (canReconcileDocument(item)) {
+      actions.append(
+        documentActionButton({
+          icon: svg.reindex,
+          label: `Revisar conclusão de ${item.title}`,
+          disabled: Boolean(state.documentRecoveryRequest),
+          handler: () => reconcileDocumentCompletion(item),
+        }),
+      );
+    }
     if (item.file_available) {
       actions.append(
         documentActionButton({
@@ -1837,15 +2005,56 @@ function renderDocuments() {
   }
 }
 
-async function loadDocuments() {
+function refreshDocumentsIfIdle() {
+  return loadDocuments({ ifIdle: true });
+}
+
+async function loadDocuments({ ifIdle = false } = {}) {
   if (!state.documentsVisible) return;
-  try {
-    const data = await api("/documents");
-    state.documentItems = data.items || [];
-    renderDocuments();
-  } catch (error) {
-    showToast(`Documentos: ${error.message}`, "error");
+  if (state.documentLoad) {
+    if (!ifIdle) state.documentLoad.refresh = true;
+    return state.documentLoad.promise;
   }
+  const flight = { refresh: false, promise: null, controller: null };
+  state.documentLoad = flight;
+  flight.promise = (async () => {
+    do {
+      flight.refresh = false;
+      const sequence = state.documentLoadSequence = Number(state.documentLoadSequence || 0) + 1;
+      const controller = flight.controller = new AbortController();
+      let timedOut = false;
+      const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 30_000);
+      try {
+        const data = await api("/documents", { signal: controller.signal });
+        if (state.documentLoad !== flight || sequence !== state.documentLoadSequence || !state.documentsVisible) return;
+        // api() can turn an aborted JSON body into an empty object.
+        if (timedOut) throw new Error("Catalog request timed out");
+        if (flight.refresh) continue;
+        const currentJobs = new Map(state.documentItems.map(item => [item.id, item.processing]));
+        state.documentRecoveryEnabled = data.recovery_enabled === true;
+        state.documentCompletionEnabled = data.completion_reconciliation_enabled === true;
+        state.documentItems = (data.items || []).map(item => ({
+          ...item,
+          processing: item.processing_unconfirmed ? null : newestDocumentJob(currentJobs.get(item.id), item.processing),
+        }));
+        renderDocuments();
+      } catch (error) {
+        if (state.documentLoad !== flight || sequence !== state.documentLoadSequence || !state.documentsVisible) return;
+        if (!flight.refresh) showToast(timedOut
+          ? "Documentos: a consulta demorou além do limite. Tente atualizar novamente."
+          : `Documentos: ${error.message}`, "error");
+      } finally {
+        clearTimeout(timeout);
+        flight.controller = null;
+      }
+    } while (flight.refresh && state.documentLoad === flight && state.documentsVisible);
+  })().finally(() => {
+    if (state.documentLoad === flight) state.documentLoad = null;
+  });
+  return flight.promise;
 }
 
 function openDocumentsDialog() {
@@ -1965,6 +2174,96 @@ function downloadDocument(item) {
   link.remove();
 }
 
+async function recoverDocument(item) {
+  if (!canRecoverDocument(item) || state.documentRecoveryRequest) return;
+  const ownerId = state.currentUser.id;
+  const flight = { controller: new AbortController() };
+  const timeout = setTimeout(() => flight.controller.abort(), 30_000);
+  state.documentRecoveryRequest = flight;
+  const isCurrent = () => state.documentRecoveryRequest === flight && state.currentUser?.id === ownerId;
+  renderDocuments();
+  try {
+    const path = `/documents/${encodeURIComponent(item.id)}/recovery`;
+    const data = await api(path, { signal: flight.controller.signal });
+    if (!isCurrent()) return;
+    if (flight.controller.signal.aborted) throw new Error("Revisão interrompida. Atualize a lista antes de tentar novamente.");
+    if (!window.confirm(`Tentar retomar a indexação de "${item.title}"? O arquivo original será preservado. Se houver outro processo ativo ou a origem tiver mudado, a recuperação será recusada.`)) return;
+    if (!isCurrent()) return;
+    const checkpoint = data.checkpoint;
+    await api(path, { method: "POST", signal: flight.controller.signal, json: {
+      expected_sha256: checkpoint.sha256,
+      expected_source_claim_id: checkpoint.source_claim_id,
+      expected_filename_claim_id: checkpoint.filename_claim_id,
+      confirmed: true,
+    } });
+    if (!isCurrent()) return;
+    if (flight.controller.signal.aborted) throw new Error("Não foi possível confirmar a recuperação. Atualize a lista antes de tentar novamente.");
+    showToast("Recuperação solicitada. Acompanhe o processamento do documento.");
+    await loadDocuments();
+  } catch (error) {
+    if (!isCurrent()) return;
+    showToast(error.message, "error");
+    await loadDocuments();
+  } finally {
+    clearTimeout(timeout);
+    if (state.documentRecoveryRequest === flight) {
+      state.documentRecoveryRequest = null;
+      renderDocuments();
+    }
+  }
+}
+
+async function reconcileDocumentCompletion(item) {
+  if (!canReconcileDocument(item) || state.documentRecoveryRequest) return;
+  const ownerId = state.currentUser.id;
+  const flight = { controller: new AbortController() };
+  const timeout = setTimeout(() => flight.controller.abort(), 30_000);
+  state.documentRecoveryRequest = flight;
+  const isCurrent = () => state.documentRecoveryRequest === flight && state.currentUser?.id === ownerId;
+  renderDocuments();
+  try {
+    const path = `/documents/${encodeURIComponent(item.id)}/completion`;
+    const data = await api(path, { signal: flight.controller.signal });
+    if (!isCurrent()) return;
+    if (flight.controller.signal.aborted) throw new Error("Revisão interrompida. Atualize a lista antes de tentar novamente.");
+    const checkpoint = data.checkpoint;
+    if (!checkpoint || checkpoint.document_id !== item.id || typeof checkpoint.pending !== "boolean") {
+      throw new Error("Não foi possível verificar a conclusão. Atualize a lista antes de tentar novamente.");
+    }
+    if (!checkpoint.pending) {
+      showToast("A conclusão deste documento já está regularizada.");
+      return;
+    }
+    if (!window.confirm(`Regularizar a conclusão de "${item.title}"? O índice já foi verificado. O arquivo será preservado e a análise não será repetida. Se houver processo ativo ou os dados mudarem, a operação será recusada.`)) return;
+    if (!isCurrent() || flight.controller.signal.aborted) return;
+    const result = await api(path, { method: "POST", signal: flight.controller.signal, json: {
+      expected_sha256: checkpoint.sha256,
+      expected_source_claim_id: checkpoint.source_claim_id,
+      expected_filename_claim_id: checkpoint.filename_claim_id,
+      expected_ledger_revision: checkpoint.ledger_revision,
+      expected_index_digest: checkpoint.index_digest,
+      confirmed: true,
+    } });
+    if (!isCurrent()) return;
+    if (flight.controller.signal.aborted || result.completion?.document_id !== item.id
+      || result.completion?.status !== "completed" || result.completion?.reindexed !== false) {
+      throw new Error("Não foi possível confirmar a regularização. Atualize a lista antes de tentar novamente.");
+    }
+    showToast("Conclusão regularizada. A análise do documento foi preservada.");
+    await loadDocuments();
+  } catch (error) {
+    if (!isCurrent()) return;
+    showToast(error.message, "error");
+    await loadDocuments();
+  } finally {
+    clearTimeout(timeout);
+    if (state.documentRecoveryRequest === flight) {
+      state.documentRecoveryRequest = null;
+      renderDocuments();
+    }
+  }
+}
+
 async function reindexDocument(item) {
   try {
     await api(`/documents/${encodeURIComponent(item.id)}/reindex`, { method: "POST" });
@@ -1972,6 +2271,37 @@ async function reindexDocument(item) {
     showToast("Reindexacao iniciada.");
   } catch (error) {
     showToast(error.message, "error");
+  }
+}
+
+async function cancelDocumentProcessing(item) {
+  const job = item.processing;
+  if (!canWithdrawDocument(item)) return;
+  try {
+    const result = await api(`/documents/jobs/${encodeURIComponent(job.id)}/cancel`, { method: "POST" });
+    await loadDocuments();
+    showToast(result.job?.status === "cancelled"
+      ? "Retirado da fila. O arquivo original foi preservado."
+      : "Este processamento já terminou.");
+  } catch (error) {
+    showToast(error.message, "error");
+    await loadDocuments();
+  }
+}
+
+async function interruptDocumentProcessing(item) {
+  if (!canInterruptDocument(item)) return;
+  try {
+    const result = await api(`/documents/jobs/${encodeURIComponent(item.processing.id)}/cancel`, { method: "POST" });
+    await loadDocuments();
+    showToast(result.job?.status === "cancelling"
+      ? "Interrupção solicitada. Aguarde a etapa atual terminar."
+      : result.job?.status === "cancelled"
+        ? "Processamento interrompido. O arquivo original foi preservado."
+        : "Este processamento já terminou.");
+  } catch (error) {
+    showToast(error.message, "error");
+    await loadDocuments();
   }
 }
 
@@ -3606,12 +3936,14 @@ async function loadWorkAutonomyModules() {
     const data = await api("/chat/access-modules");
     container.replaceChildren();
     if (!data.enabled || !(data.items || []).length) {
+      state.workAvailableModules = [];
       container.textContent = "Arquivos anexados disponíveis. Acesso à biblioteca depende da configuração da conta.";
       state.workAccessModules = [];
       sessionStorage.removeItem("celsius-work-modules");
       return;
     }
     const allowed = new Set((data.items || []).map(item => item.id));
+    state.workAvailableModules = [...allowed];
     state.workAccessModules = state.workAccessModules.filter(id => allowed.has(id));
     sessionStorage.setItem("celsius-work-modules", state.workAccessModules.join(","));
     syncWorkAutonomy();
@@ -3633,7 +3965,9 @@ async function loadWorkAutonomyModules() {
       label.append(checkbox, caption);
       container.append(label);
     }
+    syncWorkAutonomy();
   } catch (_error) {
+    state.workAvailableModules = [];
     container.textContent = "Não foi possível consultar os módulos. Nenhum acesso adicional será enviado.";
     state.workAccessModules = [];
     sessionStorage.removeItem("celsius-work-modules");
@@ -3653,13 +3987,20 @@ function syncWorkAutonomy() {
     full_access: "Acesso completo",
   };
   elements.workAutonomyCurrent.textContent = currentLabels[state.workApprovalMode];
-  elements.workAutonomyCount.textContent = state.workAccessModules.length
-    ? `${state.workAccessModules.length} selecionado(s)`
-    : "Nenhum selecionado";
+  const fullAccess = state.workApprovalMode === "full_access";
+  elements.workAutonomyCount.textContent = fullAccess
+    ? `${state.workAvailableModules.length} módulo(s) disponíveis`
+    : state.workAccessModules.length
+      ? `${state.workAccessModules.length} selecionado(s)`
+      : "Nenhum selecionado";
+  for (const checkbox of elements.workAutonomyModules?.querySelectorAll('input[type="checkbox"]') || []) {
+    checkbox.checked = fullAccess || state.workAccessModules.includes(checkbox.value);
+    checkbox.disabled = fullAccess;
+  }
   const descriptions = {
     ask: "Acesso aos anexos sem confirmação; alterações continuam pedindo aprovação.",
     approve_for_me: "Preenchimento de cópias de documentos sem interrupção. Ações críticas continuam protegidas.",
-    full_access: "Permite alterações reversíveis nos módulos selecionados. Não autoriza acesso livre ao PC nem operações irreversíveis.",
+    full_access: "Autoriza leitura de todos os módulos empresariais e memórias disponíveis à conta, além de algumas alterações reversíveis. Ações críticas continuam protegidas.",
   };
   elements.workAutonomyDescription.textContent = descriptions[state.workApprovalMode];
 }
@@ -3677,15 +4018,17 @@ async function revokeWorkAutonomy() {
   const task = state.workTask;
   if (state.conversationId && task?.id && !["completed", "failed", "cancelled"].includes(task.status)) {
     try {
-      await api(`/agents/tasks/${encodeURIComponent(task.id)}/cancel?scope=${encodeURIComponent(state.conversationId)}`,
+      const result = await api(`/agents/tasks/${encodeURIComponent(task.id)}/cancel?scope=${encodeURIComponent(state.conversationId)}`,
         { method: "POST" });
-      task.status = "cancelled";
+      if (["completed", "failed", "cancelled"].includes(result.status)) task.status = result.status;
+      showToast(`Autonomia revogada. ${result.message || "Confira o estado atual da tarefa."}`);
+      return;
     } catch (_error) {
       showToast("Modo redefinido. Confira a tarefa atual antes de retomar.", "error");
       return;
     }
   }
-  showToast("Autonomia revogada. Tarefa em andamento interrompida, quando aplicável.");
+  showToast("Autonomia revogada.");
 }
 
 function toggleWorkMode() {
@@ -3960,208 +4303,264 @@ function toggleWorkActivity() {
   elements.workActivityToggle.title = state.workActivityExpanded ? "Recolher atividade" : "Expandir atividade";
 }
 
+function syncJarvisControls() {
+  if (!elements.jarvisMicrophone) return;
+  const recording = state.voiceInputRecording;
+  elements.jarvisSound.setAttribute("aria-pressed", String(!!state.jarvisAmbientStream));
+  elements.jarvisSound.disabled = state.jarvisAmbientPending || recording || state.voiceInputRequestPending;
+  elements.jarvisSound.title = state.jarvisAmbientPending ? "Aguardando permissão do microfone"
+    : state.jarvisAmbientStream ? "Parar reação ao som ambiente" : "Reagir ao som ambiente (microfone, sem enviar mensagens)";
+  elements.jarvisMicrophone.disabled = !state.jarvisConversation && !recording && (state.busy || state.voiceInputBusy || state.voiceInputRequestPending);
+  elements.jarvisMicrophone.setAttribute("aria-pressed", String(state.jarvisConversation || recording));
+  const micLabel = state.jarvisConversation ? "Pausar conversa por voz" : "Retomar conversa por voz";
+  elements.jarvisMicrophone.setAttribute("aria-label", micLabel);
+  elements.jarvisMicrophone.title = micLabel;
+  elements.jarvisSpeaker.setAttribute("aria-pressed", String(state.voiceEnabled));
+  elements.jarvisSpeaker.setAttribute("aria-label", state.voiceEnabled ? "Desativar respostas por voz" : "Ativar respostas por voz");
+  elements.jarvisInterrupt.disabled = !(state.jarvisConversation || state.busy || recording || state.voiceInputBusy || state.voiceInputRequestPending || state.jarvisAmbientStream || state.jarvisAmbientPending || state.currentAudio || state.speechPendingPlayback || state.jarvisMode === "speaking");
+  if (state.jarvisMode === "idle") elements.jarvisStatus.textContent = state.voiceInputRequestPending ? "Ativando microfone…"
+    : state.jarvisAmbientStream ? "Reagindo ao som ambiente" : state.jarvisConversation ? "Retomando escuta…" : "Pronto para conversar";
+  elements.jarvisHint.textContent = state.voiceInputRequestPending || state.jarvisAmbientPending ? "Aguardando permissão do microfone"
+    : state.voiceInputBargeIn ? "Pode falar para interromper o Jarvis"
+    : recording ? state.jarvisConversation ? "Fale e faça uma pausa para enviar. Microfone para pausar." : "Toque novamente para enviar"
+    : state.voiceInputBusy ? "Transcrevendo sua pergunta"
+    : state.jarvisMode === "speaking" ? "Você pode interromper quando quiser"
+    : state.busy ? "Você pode acompanhar ou interromper"
+    : state.jarvisAmbientStream ? "Som ambiente local, sem enviar mensagens"
+    : "Toque no microfone para falar";
+}
+
 function setJarvisMode(mode) {
-  state.jarvisMode = mode;
-  elements.jarvisVisual.dataset.state = mode;
-  const labels = {
-    idle: "Jarvis ativo",
-    thinking: "Celsius pensando",
-    speaking: "Celsius falando",
+  const labels = { idle: "Pronto para conversar", listening: "Ouvindo você", thinking: "Processando", speaking: "Falando com você", error: "Vamos tentar novamente" };
+  state.jarvisMode = labels[mode] ? mode : "idle";
+  elements.jarvisVisual.dataset.state = state.jarvisMode;
+  elements.jarvisStatus.textContent = labels[state.jarvisMode];
+  state.jarvisRenderer?.setMode(state.jarvisMode);
+  syncJarvisControls();
+  syncJarvisConversation();
+  if (state.jarvisMode === "speaking" && state.jarvisEnabled && state.jarvisConversation &&
+      !state.voiceInputRecording && !state.voiceInputRequestPending) {
+    void startVoiceInput({jarvis:true, continuous:true, bargeIn:true});
+  }
+}
+
+function pauseJarvisConversation() {
+  state.jarvisConversation = false;
+  window.clearTimeout(state.jarvisResumeTimer);
+  state.jarvisResumeTimer = null;
+  syncJarvisControls();
+}
+
+function jarvisVoiceBlocked() {
+  return document.hidden || elements.appShell.hidden || state.activeView !== "chat" ||
+    state.busy || state.voiceInputBusy || state.currentAudio || state.speechQueued ||
+    state.speechPendingPlayback || window.CelsiusResponseActions?.isReading?.();
+}
+
+function syncJarvisConversation() {
+  if (!state.jarvisEnabled || !state.jarvisConversation) return;
+  if (jarvisVoiceBlocked()) {
+    window.clearTimeout(state.jarvisResumeTimer); state.jarvisResumeTimer = null;
+    // Nunca alimentar o reconhecimento com a resposta tocada nos alto-falantes.
+    if (state.voiceInputRecording && state.jarvisMicrophoneOwned && !state.voiceInputBargeIn && !state.voiceInputInterrupted) cancelVoiceInput();
+    return;
+  }
+  if (state.voiceInputRecording || state.voiceInputRequestPending || state.jarvisResumeTimer !== null) return;
+  state.jarvisResumeTimer = window.setTimeout(() => {
+    state.jarvisResumeTimer = null;
+    if (state.jarvisEnabled && state.jarvisConversation && !jarvisVoiceBlocked() &&
+        !state.voiceInputRecording && !state.voiceInputRequestPending) {
+      void startVoiceInput({jarvis:true, continuous:true});
+    }
+  }, 600);
+}
+
+function toggleJarvisConversation() {
+  if (state.jarvisConversation) {
+    pauseJarvisConversation(); cancelVoiceInput();
+    setVoiceInputStatus("Microfone pausado. Toque no microfone para retomar.");
+  } else {
+    state.jarvisConversation = true;
+    setVoiceEnabled(true, false);
+    if (!jarvisVoiceBlocked()) void startVoiceInput({jarvis:true, continuous:true});
+    else syncJarvisConversation();
+  }
+}
+
+function stopJarvisOutputMeter() {
+  state.jarvisOutputAnalyser = null;
+  state.jarvisOutputSamples = null;
+  const context = state.jarvisOutputContext;
+  state.jarvisOutputContext = null;
+  if (context) context.close().catch(() => {});
+}
+
+function startJarvisOutputMeter(audio) {
+  if (!audioVisualsNeeded() || !audio) return;
+  const connect = () => {
+    if (!audioVisualsNeeded() || (state.currentAudio !== audio && window.CelsiusResponseActions?.activeAudio?.() !== audio)) return;
+    stopJarvisOutputMeter();
+    const AudioEngine = window.AudioContext || window.webkitAudioContext;
+    const capture = audio.captureStream || audio.mozCaptureStream;
+    if (!AudioEngine || !capture) return;
+    try {
+      // Observa uma cópia da saída: o áudio original não é redirecionado pelo Orb.
+      const stream = capture.call(audio);
+      if (!stream.getAudioTracks().length) return;
+      const context = new AudioEngine();
+      state.jarvisOutputContext = context;
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      const source = context.createMediaStreamSource(stream);
+      const silent = context.createGain();
+      silent.gain.value = 0;
+      source.connect(analyser); analyser.connect(silent); silent.connect(context.destination);
+      state.jarvisOutputAnalyser = analyser;
+      state.jarvisOutputSamples = new Float32Array(analyser.fftSize);
+      if (context.state === "suspended") context.resume().catch(() => {});
+    } catch (_error) { stopJarvisOutputMeter(); }
   };
-  elements.jarvisStatus.textContent = labels[mode] || labels.idle;
+  if (audio.paused) audio.addEventListener("playing", connect, { once: true });
+  else connect();
 }
 
-function initializeJarvisParticles() {
-  if (state.jarvisParticles.length) return;
-  const total = Math.max(240, Math.min(Number(state.jarvisParticleCount || 420), 720));
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  for (let index = 0; index < total; index += 1) {
-    const y = 1 - (index / (total - 1)) * 2;
-    const radius = Math.sqrt(Math.max(0, 1 - y * y));
-    const angle = goldenAngle * index;
-    state.jarvisParticles.push({
-      x: Math.cos(angle) * radius,
-      y,
-      z: Math.sin(angle) * radius,
-      size: 0.55 + (index % 7) * 0.12,
-      phase: (index * 1.618) % (Math.PI * 2),
-      band: index % 3,
-    });
+function audioVisualsNeeded() {
+  return !document.hidden && (state.jarvisEnabled || document.body.classList.contains("celsius-home"));
+}
+
+function syncAudioVisualMeter() {
+  if (!audioVisualsNeeded()) { stopJarvisOutputMeter(); return; }
+  const playing = state.currentAudio || window.CelsiusResponseActions?.activeAudio?.();
+  if (playing && !state.jarvisOutputContext) startJarvisOutputMeter(playing);
+}
+
+function jarvisOutputRms() {
+  if (!state.jarvisOutputAnalyser || !state.jarvisOutputSamples) return 0;
+  state.jarvisOutputAnalyser.getFloatTimeDomainData(state.jarvisOutputSamples);
+  return voiceInputRms(state.jarvisOutputSamples);
+}
+
+function jarvisAudioLevel() {
+  if (state.voiceInputRecording) return state.jarvisAudioLevel;
+  let level = 0;
+  if (state.jarvisOutputAnalyser) {
+    state.jarvisOutputAnalyser.getFloatTimeDomainData(state.jarvisOutputSamples);
+    level = voiceInputRms(state.jarvisOutputSamples) * 8;
   }
-}
-
-function jarvisPalette() {
-  if (state.jarvisMode === "speaking") {
-    return { front: [255, 166, 69], back: [218, 55, 69], ring: [255, 118, 58] };
+  if (state.jarvisAmbientAnalyser) {
+    state.jarvisAmbientAnalyser.getFloatTimeDomainData(state.jarvisAmbientSamples);
+    level = Math.max(level, voiceInputRms(state.jarvisAmbientSamples) * 10);
   }
-  if (state.jarvisMode === "thinking") {
-    return { front: [55, 210, 191], back: [55, 102, 194], ring: [46, 176, 194] };
-  }
-  return { front: [92, 205, 238], back: [56, 91, 169], ring: [72, 151, 211] };
+  return Math.min(1, level);
 }
 
-function jarvisColor(back, front, depth, alpha = 1) {
-  const mix = (start, end) => Math.round(start + (end - start) * depth);
-  return `rgba(${mix(back[0], front[0])}, ${mix(back[1], front[1])}, ${mix(back[2], front[2])}, ${alpha})`;
+function stopJarvisAmbientSound() {
+  state.jarvisAmbientGeneration += 1;
+  state.jarvisAmbientPending = false;
+  state.jarvisAmbientStream?.getTracks().forEach(track => track.stop());
+  state.jarvisAmbientStream = null;
+  const context = state.jarvisAmbientContext;
+  state.jarvisAmbientContext = null;
+  state.jarvisAmbientAnalyser = state.jarvisAmbientSamples = null;
+  if (context) context.close().catch(() => {});
+  syncJarvisControls();
 }
 
-function animateJarvis(timestamp = 0) {
-  if (!state.jarvisEnabled) {
-    state.jarvisAnimationId = null;
+async function toggleJarvisAmbientSound() {
+  if (state.jarvisAmbientStream || state.jarvisAmbientPending) {
+    stopJarvisAmbientSound();
     return;
   }
-  const canvas = elements.jarvisCanvas;
-  const context = canvas.getContext("2d");
-  const palette = jarvisPalette();
-  const energy = state.jarvisMode === "speaking" ? 1 : state.jarvisMode === "thinking" ? 0.68 : 0.36;
-  const rotationY = timestamp * (0.00026 + energy * 0.00034);
-  const rotationX = timestamp * (0.00015 + energy * 0.00015);
-  const rotationZ = timestamp * 0.00009;
-  const pulsePhase = timestamp * (0.0045 + energy * 0.0025);
-  const pulse = 1 + Math.sin(pulsePhase) * (0.025 + energy * 0.045);
-  const cosY = Math.cos(rotationY);
-  const sinY = Math.sin(rotationY);
-  const cosX = Math.cos(rotationX);
-  const sinX = Math.sin(rotationX);
-  const cosZ = Math.cos(rotationZ);
-  const sinZ = Math.sin(rotationZ);
-  const center = canvas.width / 2;
-  const sphereRadius = canvas.width * (0.29 + energy * 0.025) * pulse;
-
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  const projected = state.jarvisParticles.map((point) => {
-    const wave = Math.sin(pulsePhase * (1.4 + point.band * 0.24) + point.phase + point.z * 5);
-    const displacement = 1 + Math.max(0, wave) * energy * 0.11;
-    const bx = point.x * displacement;
-    const by = point.y * displacement;
-    const bz = point.z * displacement;
-    const x1 = bx * cosY - bz * sinY;
-    const z1 = bx * sinY + bz * cosY;
-    const y1 = by * cosX - z1 * sinX;
-    const z2 = by * sinX + z1 * cosX;
-    return {
-      x: x1 * cosZ - y1 * sinZ,
-      y: x1 * sinZ + y1 * cosZ,
-      z: z2,
-      size: point.size,
-      wave,
-    };
-  }).sort((a, b) => a.z - b.z);
-
-  context.save();
-  context.globalCompositeOperation = "lighter";
-  for (const point of projected) {
-    const depth = (point.z + 1) / 2;
-    const alpha = 0.2 + depth * 0.72;
-    context.fillStyle = jarvisColor(palette.back, palette.front, depth, alpha);
-    context.beginPath();
-    context.arc(
-      center + point.x * sphereRadius,
-      center + point.y * sphereRadius,
-      Math.max(0.65, point.size * (0.5 + depth) * (0.9 + energy * 0.42)),
-      0,
-      Math.PI * 2,
-    );
-    context.fill();
-  }
-  const ringPulse = 1 + Math.sin(pulsePhase) * 0.055;
-  context.strokeStyle = `rgba(${palette.ring.join(",")}, ${0.18 + energy * 0.3})`;
-  context.lineWidth = 1.1 + energy * 0.7;
-  context.beginPath();
-  context.arc(center, center, sphereRadius * 1.08 * ringPulse, 0, Math.PI * 2);
-  context.stroke();
-  if (state.jarvisMode !== "idle") {
-    context.strokeStyle = `rgba(${palette.front.join(",")}, ${0.08 + energy * 0.12})`;
-    context.lineWidth = 0.8;
-    context.beginPath();
-    context.arc(center, center, sphereRadius * (1.25 + Math.sin(pulsePhase) * 0.08), 0, Math.PI * 2);
-    context.stroke();
-  }
-  context.restore();
-  state.jarvisAnimationId = window.requestAnimationFrame(animateJarvis);
-}
-
-function setJarvisPosition(left, top, persist = false) {
-  const visual = elements.jarvisVisual;
-  const width = visual.offsetWidth || 150;
-  const height = visual.offsetHeight || 175;
-  const maxLeft = Math.max(8, window.innerWidth - width - 8);
-  const maxTop = Math.max(8, window.innerHeight - height - 8);
-  const safeLeft = Math.max(8, Math.min(Number(left) || 8, maxLeft));
-  const safeTop = Math.max(8, Math.min(Number(top) || 8, maxTop));
-  visual.style.left = `${safeLeft}px`;
-  visual.style.top = `${safeTop}px`;
-  visual.style.right = "auto";
-  if (persist) {
-    const x = maxLeft > 8 ? (safeLeft - 8) / (maxLeft - 8) : 1;
-    const y = maxTop > 8 ? (safeTop - 8) / (maxTop - 8) : 0;
-    localStorage.setItem("celsius-jarvis-position", JSON.stringify({ x, y }));
-  }
-}
-
-function resetJarvisPosition() {
-  localStorage.removeItem("celsius-jarvis-position");
-  const width = elements.jarvisVisual.offsetWidth || 150;
-  setJarvisPosition(window.innerWidth - width - (window.innerWidth <= 560 ? 10 : 28), 76);
-}
-
-function restoreJarvisPosition() {
-  if (!state.jarvisEnabled) return;
-  const saved = localStorage.getItem("celsius-jarvis-position");
-  if (!saved) {
-    resetJarvisPosition();
+  if (state.jarvisConversation) { pauseJarvisConversation(); cancelVoiceInput(); }
+  if (!state.jarvisEnabled || state.voiceInputRecording || state.voiceInputRequestPending) return;
+  const AudioEngine = window.AudioContext || window.webkitAudioContext;
+  if (!navigator.mediaDevices?.getUserMedia || !AudioEngine) {
+    showToast("Este navegador não disponibilizou o microfone.", "error");
     return;
   }
+  const generation = ++state.jarvisAmbientGeneration;
+  state.jarvisAmbientPending = true;
+  syncJarvisControls();
   try {
-    const position = JSON.parse(saved);
-    const width = elements.jarvisVisual.offsetWidth || 150;
-    const height = elements.jarvisVisual.offsetHeight || 175;
-    const maxLeft = Math.max(8, window.innerWidth - width - 8);
-    const maxTop = Math.max(8, window.innerHeight - height - 8);
-    setJarvisPosition(8 + Number(position.x || 0) * (maxLeft - 8), 8 + Number(position.y || 0) * (maxTop - 8));
-  } catch (_error) {
-    resetJarvisPosition();
+    // Esta captura apenas mede amplitude; não grava, transcreve ou envia o som.
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation:true}});
+    if (generation !== state.jarvisAmbientGeneration || !state.jarvisEnabled || document.hidden) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    state.jarvisAmbientStream = stream;
+    const context = new AudioEngine();
+    state.jarvisAmbientContext = context;
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 256;
+    const source = context.createMediaStreamSource(stream);
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    source.connect(analyser); analyser.connect(silent); silent.connect(context.destination);
+    state.jarvisAmbientAnalyser = analyser;
+    state.jarvisAmbientSamples = new Float32Array(analyser.fftSize);
+    stream.getTracks().forEach(track => track.addEventListener("ended", () => {
+      if (generation === state.jarvisAmbientGeneration) stopJarvisAmbientSound();
+    }, {once:true}));
+    if (context.state === "suspended") await context.resume();
+  } catch (error) {
+    if (generation === state.jarvisAmbientGeneration) {
+      stopJarvisAmbientSound();
+      showToast("Não foi possível usar o microfone para reagir ao som.", "error");
+    }
+  } finally {
+    if (generation === state.jarvisAmbientGeneration) state.jarvisAmbientPending = false;
+    syncJarvisControls();
   }
 }
 
-function startJarvisDrag(event) {
-  if (!state.jarvisEnabled || event.button !== 0) return;
-  const rect = elements.jarvisVisual.getBoundingClientRect();
-  state.jarvisDrag = { pointerId: event.pointerId, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top };
-  elements.jarvisVisual.classList.add("dragging");
-  elements.jarvisStatus.setPointerCapture(event.pointerId);
-  event.preventDefault();
-}
-
-function moveJarvis(event) {
-  if (!state.jarvisDrag || state.jarvisDrag.pointerId !== event.pointerId) return;
-  setJarvisPosition(event.clientX - state.jarvisDrag.offsetX, event.clientY - state.jarvisDrag.offsetY);
-}
-
-function stopJarvisDrag(event) {
-  if (!state.jarvisDrag || state.jarvisDrag.pointerId !== event.pointerId) return;
-  const rect = elements.jarvisVisual.getBoundingClientRect();
-  state.jarvisDrag = null;
-  elements.jarvisVisual.classList.remove("dragging");
-  setJarvisPosition(rect.left, rect.top, true);
-}
-
-function setJarvisEnabled(enabled) {
+function setJarvisEnabled(enabled, {listen = true} = {}) {
+  const opening = Boolean(enabled) && !state.jarvisEnabled;
   state.jarvisEnabled = Boolean(enabled);
   elements.jarvisToggle.checked = state.jarvisEnabled;
   elements.jarvisVisual.hidden = !state.jarvisEnabled;
-  localStorage.setItem("celsius-jarvis-enabled", String(state.jarvisEnabled));
+  elements.jarvisControls.hidden = !state.jarvisEnabled;
+  elements.chatStage.classList.toggle("jarvis-active", state.jarvisEnabled);
+  // O fundo só é ativado por clique nesta abertura da página.
+  localStorage.removeItem("celsius-jarvis-enabled");
   if (state.jarvisEnabled) {
-    initializeJarvisParticles();
-    window.requestAnimationFrame(restoreJarvisPosition);
-    if (!state.jarvisAnimationId) {
-      state.jarvisAnimationId = window.requestAnimationFrame(animateJarvis);
+    if (!state.jarvisRenderer && window.CelsiusJarvisOrb) {
+      state.jarvisRenderer = window.CelsiusJarvisOrb.create(elements.jarvisCanvas, { sampleLevel: jarvisAudioLevel });
     }
-  } else if (state.jarvisAnimationId) {
-    window.cancelAnimationFrame(state.jarvisAnimationId);
-    state.jarvisAnimationId = null;
-    elements.jarvisCanvas.getContext("2d")?.clearRect(0, 0, elements.jarvisCanvas.width, elements.jarvisCanvas.height);
+    state.jarvisRenderer?.setMode(state.jarvisMode);
+    state.jarvisRenderer?.setActive(true);
+    const playing = state.currentAudio || window.CelsiusResponseActions?.activeAudio?.();
+    if (playing) startJarvisOutputMeter(playing);
+  } else {
+    pauseJarvisConversation();
+    state.jarvisRenderer?.setActive(false);
+    stopJarvisOutputMeter();
+    if (state.jarvisMicrophoneOwned) cancelVoiceInput();
+    stopJarvisAmbientSound();
+    if (state.jarvisVoiceBefore !== null) {
+      const previous = state.jarvisVoiceBefore; state.jarvisVoiceBefore = null;
+      setVoiceEnabled(previous, false);
+    }
   }
+  if (opening && listen) {
+    state.jarvisVoiceBefore = state.voiceEnabled;
+    state.jarvisConversation = true;
+    setVoiceEnabled(true, false);
+    if (state.voiceInputRecording) state.jarvisMicrophoneOwned = true;
+    else if (!jarvisVoiceBlocked()) void startVoiceInput({jarvis:true, continuous:true});
+    else syncJarvisConversation();
+  }
+  syncAudioVisualMeter();
+  syncJarvisControls();
+}
+
+async function interruptJarvis() {
+  pauseJarvisConversation();
+  stopJarvisAmbientSound();
+  cancelVoiceInput();
+  stopSpeech();
+  if (state.busy) await cancelResponse();
+  else setJarvisMode("idle");
 }
 
 function nextSpeechChunk(force = false) {
@@ -4211,7 +4610,10 @@ function stopSpeech() {
   state.speechSynthesisChain = Promise.resolve();
   state.speechPlaybackChain = Promise.resolve();
   state.speechPendingPlayback = 0;
-  if (!state.busy) setJarvisMode("idle");
+  state.speechQueued = 0;
+  stopJarvisOutputMeter();
+  setJarvisMode(state.voiceInputRecording ? "listening" : state.busy ? "thinking" : "idle");
+  syncJarvisControls();
 }
 
 function smoothSpeechBoundary(text, continuation) {
@@ -4226,6 +4628,7 @@ async function playSpeechBlob(blob, generation) {
   const audio = new Audio(url);
   state.currentAudio = audio;
   setJarvisMode("speaking");
+  startJarvisOutputMeter(audio);
   try {
     await new Promise((resolve, reject) => {
       let settled = false;
@@ -4247,18 +4650,24 @@ async function playSpeechBlob(blob, generation) {
     });
   } finally {
     URL.revokeObjectURL(url);
-    if (state.currentAudio === audio) state.currentAudio = null;
+    if (state.currentAudio === audio) { state.currentAudio = null; stopJarvisOutputMeter(); }
     if (generation === state.speechGeneration) {
       state.speechPendingPlayback = Math.max(0, state.speechPendingPlayback - 1);
-      if (!state.speechPendingPlayback) setJarvisMode(state.busy ? "thinking" : "idle");
+      if (!state.speechPendingPlayback) {
+        if (state.voiceInputBargeIn) cancelVoiceInput();
+        setJarvisMode(state.busy ? "thinking" : "idle");
+      }
     }
   }
 }
 
 function queueSpeech(text, continuation = true) {
+  if (state.jarvisSuppressSpeechUntilNextTurn) return;
   const clean = smoothSpeechBoundary(text, continuation);
   if (!state.voiceEnabled || !clean) return;
   const generation = state.speechGeneration;
+  state.speechQueued += 1;
+  syncJarvisConversation();
   state.speechSynthesisChain = state.speechSynthesisChain.then(async () => {
     if (!state.voiceEnabled || generation !== state.speechGeneration) return;
     const controller = new AbortController();
@@ -4282,10 +4691,14 @@ function queueSpeech(text, continuation = true) {
       });
   }).catch((error) => {
     if (error.name !== "AbortError") showToast(`Voz: ${error.message}`, "error");
+  }).finally(() => {
+    if (generation === state.speechGeneration) state.speechQueued = Math.max(0, state.speechQueued - 1);
+    syncJarvisConversation();
   });
 }
 
 function consumeSpeechText(text, force = false) {
+  if (state.jarvisSuppressSpeechUntilNextTurn) return;
   if (!state.voiceEnabled) return;
   if (text) state.speechBuffer += text;
   let chunk = nextSpeechChunk(force);
@@ -4299,6 +4712,7 @@ function setVoiceEnabled(enabled, notify = true) {
   state.voiceEnabled = Boolean(enabled);
   elements.voiceToggle.checked = state.voiceEnabled;
   localStorage.setItem("celsius-voice-enabled", String(state.voiceEnabled));
+  syncJarvisControls();
   if (!state.voiceEnabled) {
     stopSpeech();
   } else if (notify && state.voiceRequiresInternet) {
@@ -4311,14 +4725,10 @@ async function loadVoiceCapabilities() {
     const data = await api("/voice");
     state.voiceRequiresInternet = Boolean(data.requires_internet);
     const savedVoice = localStorage.getItem("celsius-voice-enabled") === "true";
-    const savedJarvis = localStorage.getItem("celsius-jarvis-enabled");
-    state.jarvisParticleCount = Number(data.jarvis?.particle_count || 420);
-    state.jarvisParticles = [];
     setVoiceEnabled(savedVoice, false);
-    setJarvisEnabled(savedJarvis === null ? Boolean(data.jarvis?.default_enabled) : savedJarvis === "true");
+    syncJarvisControls();
   } catch (error) {
     elements.voiceToggle.disabled = true;
-    elements.jarvisToggle.disabled = true;
     showToast(`Voz: ${error.message}`, "error");
   }
 }
@@ -4338,7 +4748,9 @@ function updateSendState() {
     state.busy ? "Interromper resposta" : "Enviar mensagem",
   );
   elements.attachButton.disabled = state.busy;
-  elements.voiceInputButton.disabled = state.busy || state.voiceInputBusy;
+  elements.voiceInputButton.disabled = state.busy || state.voiceInputBusy || state.voiceInputRequestPending;
+  setJarvisMode(state.voiceInputRecording ? "listening" : state.currentAudio ? "speaking"
+    : (state.busy || state.voiceInputBusy) ? "thinking" : "idle");
 }
 
 function isNearBottom() {
@@ -4715,7 +5127,6 @@ function finishStream(text, status = "completed", attachments = [], messageId = 
   state.pollTimer = null;
   finishWorkActivity(status);
   updateSendState();
-  if (!state.voiceEnabled || !state.speechBuffer) setJarvisMode("idle");
   scrollToLatest(true);
   loadConversations();
 }
@@ -4803,6 +5214,7 @@ function resetConversation() {
   updateWorkIndicator();
   elements.messages.replaceChildren(elements.emptyState);
   elements.emptyState.hidden = false;
+  window.CelsiusHomeGreeting?.next();
   state.chatTitle = "Nova conversa";
   elements.conversationTitle.textContent = state.chatTitle;
   document.querySelectorAll(".conversation-item.active").forEach((item) => item.classList.remove("active"));
@@ -5076,9 +5488,27 @@ function cleanupVoiceInputCapture() {
   state.voiceInputSource = null;
   state.voiceInputProcessor = null;
   state.voiceInputRecording = false;
+  state.voiceInputTurn = null;
+  state.voiceInputBargeIn = false;
+  state.voiceInputBargeDetector = null;
+  state.voiceInputInterrupted = false;
+  state.voiceInputChunks = [];
+  state.jarvisAudioLevel = 0;
   elements.voiceInputButton.classList.remove("recording");
   elements.voiceInputButton.setAttribute("aria-label", "Fazer pergunta por audio");
   elements.voiceInputButton.title = "Fazer pergunta por audio";
+}
+
+function cancelVoiceInput() {
+  state.voiceInputGeneration += 1;
+  state.voiceInputController?.abort();
+  state.voiceInputController = null;
+  cleanupVoiceInputCapture();
+  state.voiceInputBusy = false;
+  state.voiceInputRequestPending = false;
+  state.jarvisMicrophoneOwned = false;
+  setVoiceInputStatus("");
+  updateSendState();
 }
 
 function spokenInventoryDecision(transcript) {
@@ -5108,7 +5538,17 @@ function spokenInventoryDecision(transcript) {
 
 async function stopVoiceInput({ send = true } = {}) {
   if (!state.voiceInputRecording || state.voiceInputBusy) return;
+  const interruptedTurn = state.voiceInputInterrupted;
+  const turn = state.voiceInputTurn?.finish();
+  if (turn) {
+    state.voiceInputChunks = turn.chunks;
+    state.voiceInputSpeechDetected = turn.speech;
+    if (turn.limit) pauseJarvisConversation();
+  }
   state.voiceInputBusy = true;
+  const generation = state.voiceInputGeneration;
+  const controller = new AbortController();
+  state.voiceInputController = controller;
   const chunks = [...state.voiceInputChunks];
   const sampleRate = state.voiceInputContext?.sampleRate || 44100;
   cleanupVoiceInputCapture();
@@ -5116,6 +5556,8 @@ async function stopVoiceInput({ send = true } = {}) {
   if (!send || !chunks.length || !state.voiceInputSpeechDetected) {
     setVoiceInputStatus("Nenhuma fala detectada. Toque no microfone para tentar novamente.");
     state.voiceInputBusy = false;
+    state.voiceInputController = null;
+    state.jarvisMicrophoneOwned = false;
     updateSendState();
     return;
   }
@@ -5125,16 +5567,25 @@ async function stopVoiceInput({ send = true } = {}) {
     const wav = encodeVoiceInputWav(chunks, sampleRate);
     const data = await api("/voice/transcribe", {
       method: "POST",
+      signal: controller.signal,
       json: {
         audio_base64: await voiceInputBase64(wav),
         mime_type: "audio/wav",
       },
     });
+    if (generation !== state.voiceInputGeneration) return;
     const decision = spokenInventoryDecision(data.transcript);
     if (decision === false) {
       state.voiceInputBusy = false;
       setVoiceInputStatus("Confira a operacao de estoque pendente na tela.");
       updateSendState();
+      return;
+    }
+    if (turn && elements.input.value.trim()) {
+      pauseJarvisConversation();
+      elements.input.value += data.transcript ? `\n${data.transcript}` : "";
+      autoResizeInput();
+      setVoiceInputStatus("Sua fala foi acrescentada ao rascunho. Revise e envie quando desejar.");
       return;
     }
     elements.input.value = decision || data.transcript || "";
@@ -5143,33 +5594,60 @@ async function stopVoiceInput({ send = true } = {}) {
     state.voiceInputBusy = false;
     updateSendState();
     if (elements.input.value.trim()) {
+      if (interruptedTurn && state.busy) {
+        // Esperar o cancelamento do turno anterior antes de enviar o novo.
+        for (let retry = 0; retry < 50 && state.busy; retry++) {
+          await new Promise(resolve => window.setTimeout(resolve, 150));
+        }
+        if (state.busy) {
+          pauseJarvisConversation();
+          setVoiceInputStatus("Pergunta preservada no campo. Aguarde o cancelamento e envie.");
+          return;
+        }
+      }
       await sendMessage();
-      setVoiceInputStatus("Pergunta enviada por audio.");
+      setVoiceInputStatus(turn?.limit ? "Enviei até o limite de 60 segundos. Retome o microfone para continuar sua pergunta." : "Pergunta enviada por audio.");
       window.setTimeout(() => {
         if (!state.voiceInputRecording) setVoiceInputStatus("");
       }, 1800);
     }
   } catch (error) {
+    if (generation !== state.voiceInputGeneration || error.name === "AbortError") return;
+    if (state.jarvisConversation) pauseJarvisConversation();
     state.voiceInputBusy = false;
     setVoiceInputStatus(error.message);
     showToast(`Microfone: ${error.message}`, "error");
     updateSendState();
+  } finally {
+    if (generation === state.voiceInputGeneration) {
+      state.voiceInputController = null;
+      state.jarvisMicrophoneOwned = false;
+      updateSendState();
+    }
   }
 }
 
-async function startVoiceInput() {
-  if (state.busy || state.voiceInputBusy) return;
+async function startVoiceInput({ jarvis = false, continuous = false, bargeIn = false } = {}) {
+  stopJarvisAmbientSound();
+  if (state.voiceInputBusy || state.voiceInputRequestPending || (state.busy && !bargeIn)) return;
+  if (bargeIn && (!state.jarvisEnabled || !state.jarvisConversation || document.hidden ||
+      state.jarvisMode !== "speaking")) return;
   if (state.voiceInputRecording) {
     await stopVoiceInput();
     return;
   }
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   if (!navigator.mediaDevices?.getUserMedia || !AudioContextClass) {
+    if (continuous) pauseJarvisConversation();
     showToast("Este navegador nao disponibilizou o microfone.", "error");
     return;
   }
+  const generation = ++state.voiceInputGeneration;
+  state.jarvisMicrophoneOwned = jarvis;
+  state.voiceInputRequestPending = true;
+  updateSendState();
   try {
-    state.voiceInputStream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -5177,21 +5655,65 @@ async function startVoiceInput() {
         channelCount: 1,
       },
     });
+    if (generation !== state.voiceInputGeneration || (bargeIn &&
+        (!state.jarvisEnabled || !state.jarvisConversation || document.hidden ||
+        state.jarvisMode !== "speaking"))) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    state.voiceInputStream = stream;
+    stream.getTracks().forEach(track => track.addEventListener?.("ended", () => {
+      if (generation !== state.voiceInputGeneration) return;
+      if (continuous) pauseJarvisConversation();
+      cancelVoiceInput();
+      setVoiceInputStatus("O microfone foi desconectado. Reconecte e toque no microfone para retomar.");
+    }, {once:true}));
     state.voiceInputContext = new AudioContextClass();
     if (state.voiceInputContext.state === "suspended") await state.voiceInputContext.resume();
+    if (generation !== state.voiceInputGeneration) return;
     if (state.voiceInputContext.state !== "running") {
       throw new Error("Toque novamente e permita o uso do microfone.");
     }
     state.voiceInputSource = state.voiceInputContext.createMediaStreamSource(state.voiceInputStream);
     state.voiceInputProcessor = state.voiceInputContext.createScriptProcessor(4096, 1, 1);
     state.voiceInputChunks = [];
+    state.voiceInputBargeIn = bargeIn;
+    state.voiceInputBargeDetector = bargeIn
+      ? window.CelsiusVoiceTurn.createBargeIn(state.voiceInputContext.sampleRate) : null;
+    state.voiceInputTurn = continuous && !bargeIn
+      ? window.CelsiusVoiceTurn.create(state.voiceInputContext.sampleRate) : null;
     state.voiceInputSpeechDetected = false;
     state.voiceInputSilenceStartedAt = 0;
     state.voiceInputProcessor.onaudioprocess = (event) => {
       if (!state.voiceInputRecording) return;
       const samples = new Float32Array(event.inputBuffer.getChannelData(0));
-      state.voiceInputChunks.push(samples);
       const level = voiceInputRms(samples);
+      state.jarvisAudioLevel = Math.min(1, level * 10);
+      if (state.voiceInputBargeIn) {
+        // Voz sustentada deve superar o limiar adaptado ao volume de saida.
+        if (state.jarvisMode !== "speaking") return;
+        const observation = state.voiceInputBargeDetector.push(samples, level, jarvisOutputRms());
+        if (!observation.interrupted) return;
+        state.voiceInputBargeIn = false;
+        state.voiceInputBargeDetector = null;
+        state.voiceInputInterrupted = true;
+        state.jarvisSuppressSpeechUntilNextTurn = true;
+        state.voiceInputTurn = window.CelsiusVoiceTurn.create(state.voiceInputContext.sampleRate);
+        for (const frame of observation.chunks) state.voiceInputTurn.push(frame, voiceInputRms(frame));
+        state.voiceInputSpeechDetected = true;
+        stopSpeech();
+        if (state.busy) void cancelResponse();
+        setJarvisMode("listening");
+        setVoiceInputStatus("Interrompido. Estou ouvindo voce...");
+        return;
+      }
+      if (state.voiceInputTurn) {
+        const result = state.voiceInputTurn.push(samples, level);
+        state.voiceInputSpeechDetected = result.speech;
+        if (result.finished) void stopVoiceInput();
+        return;
+      }
+      state.voiceInputChunks.push(samples);
       if (level > 0.012) {
         state.voiceInputSpeechDetected = true;
         state.voiceInputSilenceStartedAt = 0;
@@ -5203,15 +5725,26 @@ async function startVoiceInput() {
     state.voiceInputSource.connect(state.voiceInputProcessor);
     state.voiceInputProcessor.connect(state.voiceInputContext.destination);
     state.voiceInputRecording = true;
+    if (!bargeIn) setJarvisMode("listening");
     elements.voiceInputButton.classList.add("recording");
     elements.voiceInputButton.setAttribute("aria-label", "Parar e enviar pergunta por audio");
     elements.voiceInputButton.title = "Parar e enviar";
-    setVoiceInputStatus("Ouvindo... fale e aguarde, ou toque novamente para enviar.");
-    state.voiceInputTimer = window.setTimeout(() => stopVoiceInput(), 20000);
+    if (!bargeIn) setVoiceInputStatus("Ouvindo... fale e aguarde, ou toque novamente para enviar.");
+    if (!continuous) state.voiceInputTimer = window.setTimeout(() => stopVoiceInput(), 20000);
   } catch (error) {
+    if (generation !== state.voiceInputGeneration) return;
     cleanupVoiceInputCapture();
+    state.jarvisMicrophoneOwned = false;
+    if (continuous) pauseJarvisConversation();
+    setJarvisMode("error");
     setVoiceInputStatus("Autorize o microfone deste site HTTPS e tente novamente.");
     showToast(`Microfone: ${error.message}`, "error");
+  } finally {
+    if (generation === state.voiceInputGeneration) {
+      state.voiceInputRequestPending = false;
+      syncJarvisControls();
+      elements.voiceInputButton.disabled = state.busy || state.voiceInputBusy;
+    }
   }
 }
 
@@ -5222,6 +5755,8 @@ async function sendMessage() {
   }
   const typedMessage = elements.input.value.trim();
   if (!typedMessage && !state.files.length) return;
+  state.jarvisSuppressSpeechUntilNextTurn = false;
+  if (state.jarvisMicrophoneOwned && state.voiceInputBusy) cancelVoiceInput();
   const message = typedMessage || "Analise o arquivo anexado.";
   // The server classifies intent once; Work also supports normal conversation.
   const submittedMessage = message;
@@ -5403,7 +5938,23 @@ function handleServerEvent(event) {
     if (event.payload?.kind === state.relationshipKind) loadRelationships();
     return;
   }
-  if (event.type === "documents.changed" || event.type === "documents.job") {
+  if (event.type === "documents.job") {
+    const job = event.payload?.job;
+    const item = state.documentItems.find((document) => document.id === job?.document_id);
+    if (!job || !item) {
+      loadDocuments();
+      return;
+    }
+    if (item.processing_unconfirmed) {
+      loadDocuments();
+      return;
+    }
+    if (newestDocumentJob(item.processing, job) !== job) return;
+    item.processing = job;
+    renderDocuments();
+    return;
+  }
+  if (event.type === "documents.changed") {
     loadDocuments();
     return;
   }
@@ -5508,12 +6059,20 @@ function bindEvents() {
   elements.mobilePairDialog.addEventListener("click", (event) => {
     if (event.target === elements.mobilePairDialog) elements.mobilePairDialog.close();
   });
-  elements.jarvisStatus.addEventListener("pointerdown", startJarvisDrag);
-  elements.jarvisStatus.addEventListener("pointermove", moveJarvis);
-  elements.jarvisStatus.addEventListener("pointerup", stopJarvisDrag);
-  elements.jarvisStatus.addEventListener("pointercancel", stopJarvisDrag);
-  elements.jarvisStatus.addEventListener("dblclick", resetJarvisPosition);
-  window.addEventListener("resize", restoreJarvisPosition);
+  document.getElementById("jarvis-close").addEventListener("click", () => setJarvisEnabled(false));
+  elements.jarvisSound.addEventListener("click", toggleJarvisAmbientSound);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopJarvisAmbientSound();
+      if (state.jarvisMicrophoneOwned) cancelVoiceInput();
+    }
+    syncAudioVisualMeter();
+    syncJarvisConversation();
+  });
+  elements.jarvisMicrophone.addEventListener("click", toggleJarvisConversation);
+  elements.jarvisSpeaker.addEventListener("click", () => setVoiceEnabled(!state.voiceEnabled));
+  elements.jarvisInterrupt.addEventListener("click", interruptJarvis);
+  window.addEventListener("pagehide", () => { setJarvisEnabled(false); stopJarvisOutputMeter(); });
   elements.menuButton.addEventListener("click", handleMenuButton);
   if (elements.settingsBtn) {
     elements.settingsBtn.addEventListener("click", openSettingsDialog);
@@ -5587,8 +6146,10 @@ function bindEvents() {
   elements.agendaAlertDismiss.addEventListener("click", acknowledgeAgendaReminders);
   elements.documentsRefresh.addEventListener("click", loadDocuments);
   elements.documentsAdd.addEventListener("click", openDocumentsDialog);
-  elements.documentsFilter.addEventListener("input", renderDocuments);
-  elements.documentsStatusFilter.addEventListener("change", renderDocuments);
+  elements.documentsFilter.addEventListener("input", filterDocuments);
+  elements.documentsStatusFilter.addEventListener("change", filterDocuments);
+  elements.documentsPrevious.addEventListener("click", () => moveDocumentsPage(-1));
+  elements.documentsNext.addEventListener("click", () => moveDocumentsPage(1));
   elements.knowledgeSearchForm.addEventListener("submit", searchKnowledge);
   elements.knowledgeResultsClose.addEventListener("click", () => {
     elements.knowledgeResults.hidden = true;
@@ -5812,6 +6373,7 @@ function bindEvents() {
   });
   elements.notificationsMarkAll.addEventListener("click", markAllNotificationsRead);
   elements.profileClose.addEventListener("click", () => elements.profileDialog.close());
+  document.getElementById("profile-devices-refresh")?.addEventListener("click", loadDevices);
   elements.profileDialog.addEventListener("click", (event) => {
     if (event.target === elements.profileDialog) elements.profileDialog.close();
   });
@@ -6293,6 +6855,71 @@ function openProfileDialog() {
   elements.profilePasswordForm.reset();
   elements.profileDialog.showModal();
   elements.profileDisplayName.focus();
+  loadDevices();
+}
+
+function renderDevices(items) {
+  const list = document.getElementById("profile-devices-list");
+  if (!list) return;
+  list.replaceChildren();
+  for (const device of items) {
+    const row = document.createElement("article");
+    const title = document.createElement("strong");
+    title.textContent = `${device.label || "Dispositivo"}${device.current ? " — Este dispositivo" : ""}`;
+    const details = document.createElement("p");
+    const expiry = new Date(Number(device.expires_at) * 1000).toLocaleString("pt-BR");
+    details.textContent = device.active ? `Acesso até ${expiry}` : "Acesso revogado ou expirado";
+    row.append(title, details);
+    if (device.active) {
+      const actions = document.createElement("div");
+      actions.className = "profile-actions";
+      const rename = document.createElement("button");
+      rename.type = "button";
+      rename.className = "secondary-command";
+      rename.textContent = "Renomear";
+      rename.addEventListener("click", async () => {
+        const label = window.prompt("Nome do dispositivo:", device.label || "");
+        if (!label?.trim()) return;
+        try {
+          await api(`/auth/devices/${encodeURIComponent(device.id)}`, { method: "PATCH", json: { label: label.trim() } });
+          await loadDevices();
+        } catch (error) { showToast(error.message, "error"); }
+      });
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className = "secondary-command";
+      revoke.textContent = "Revogar acesso";
+      revoke.addEventListener("click", async () => {
+        if (!window.confirm("Revogar o acesso deste dispositivo? Os outros continuam conectados.")) return;
+        revoke.disabled = true;
+        try {
+          await api(`/auth/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+          if (device.current) {
+            elements.profileDialog.close();
+            showLoginScreen();
+            resetConversation();
+          } else {
+            await loadDevices();
+            showToast("Acesso do dispositivo revogado.");
+          }
+        } catch (error) { revoke.disabled = false; showToast(error.message, "error"); }
+      });
+      actions.append(rename, revoke);
+      row.append(actions);
+    }
+    list.append(row);
+  }
+}
+
+async function loadDevices() {
+  const status = document.getElementById("profile-devices-status");
+  if (!status) return;
+  status.textContent = "Consultando dispositivos…";
+  try {
+    const response = await api("/auth/devices");
+    renderDevices(response.items || []);
+    status.textContent = `${(response.items || []).length} dispositivo(s) registrado(s).`;
+  } catch (error) { status.textContent = error.message || "Não foi possível consultar os dispositivos."; }
 }
 
 function profileRoleLabel(role) {
@@ -6421,6 +7048,17 @@ async function saveProfilePassword(event) {
    ============================================ */
 
 function showLoginScreen() {
+  state.documentRecoveryRequest?.controller?.abort();
+  state.documentRecoveryRequest = null;
+  state.documentRecoveryEnabled = false;
+  state.documentCompletionEnabled = false;
+  state.documentLoad?.controller?.abort();
+  state.documentLoad = null;
+  state.documentLoadSequence = Number(state.documentLoadSequence || 0) + 1;
+  state.documentItems = [];
+  if (typeof renderDocuments === "function") renderDocuments();
+  setJarvisEnabled(false);
+  cancelVoiceInput();
   // Never carry an elevated approval choice into another signed-in account.
   state.workApprovalMode = "ask";
   state.workAccessModules = [];
@@ -6834,7 +7472,7 @@ async function initialize() {
   state.agendaRefreshTimer = window.setInterval(() => {
     if (state.activeView === "agenda") refreshAgendaIfIdle();
     if (state.activeView === "documents" || state.documentItems.some((item) => item.status === "Processando")) {
-      loadDocuments();
+      refreshDocumentsIfIdle();
     }
     if (state.activeView === "customers" || state.activeView === "suppliers") {
       refreshRelationshipsIfIdle();

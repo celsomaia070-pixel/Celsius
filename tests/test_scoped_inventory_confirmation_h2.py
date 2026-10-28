@@ -38,8 +38,8 @@ def setup(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "get_settings", lambda: settings)
     return SimpleNamespace(
         settings=settings,
-        alice=Principal(id="alice", role="admin"),
-        bob=Principal(id="bob", role="admin"),
+        alice=Principal(id="alice", role="admin", permissions=(("inventory", ("read", "write")),)),
+        bob=Principal(id="bob", role="admin", permissions=(("inventory", ("read", "write")),)),
         manager=ConversationManager(tmp_path / "conversations"),
     )
 

@@ -229,7 +229,13 @@ class TestWebApi:
         assert 'classList.toggle("celsius-design", !shell.hidden)' in home_script.text
         assert 'workModeToggle.addEventListener("click", toggleWorkMode)' in script.text
         assert "body.celsius-design .composer-band" in home_stylesheet.text
-        assert "celsius-jarvis-position" in script.text
+        assert 'id="jarvis-controls"' in page.text
+        assert 'id="jarvis-drag"' not in page.text
+        orb_script = client.get("/app/assets/jarvis-orb.js")
+        orb_stylesheet = client.get("/app/assets/jarvis-orb.css")
+        assert orb_script.status_code == orb_stylesheet.status_code == 200
+        assert 'stage.addEventListener("pointermove"' in orb_script.text
+        assert "pointer-events: none" in orb_stylesheet.text
         assert "conversation-delete" in script.text
         assert 'api("/voice/transcribe"' in script.text
         assert "startVoiceInput" in script.text

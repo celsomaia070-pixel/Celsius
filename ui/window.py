@@ -733,12 +733,16 @@ class ModernChatWindow(QMainWindow):
             self.settings.mobile.pairing_token = token
             self.settings.save_local_preferences()
 
-            server, https_warning = start_for_settings(
-                self.settings,
-                command_callback=runtime.command,
-                voice_command_callback=runtime.voice,
-                attachment_callback=runtime.attachment,
-            )
+            try:
+                server, https_warning = start_for_settings(
+                    self.settings,
+                    command_callback=runtime.command,
+                    voice_command_callback=runtime.voice,
+                    attachment_callback=runtime.attachment,
+                )
+            except PermissionError as exc:
+                self.chat_view.add_assistant_message(str(exc))
+                return
             runtime.attach(server)
             self._mobile_server = server
         runtime.set_sink(self)

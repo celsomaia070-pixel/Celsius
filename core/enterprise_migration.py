@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -319,6 +320,13 @@ def _prepare_candidate(root: Path, sources: dict[str, Path]) -> None:
     if tokens.exists():
         _object(tokens)
         atomic_write_json(tokens, {})
+    devices = data / "device_access.db"
+    if devices.exists():
+        with connect(devices) as database:
+            if database.execute("PRAGMA user_version").fetchone()[0] != 1:
+                raise ValueError("Cadastro de dispositivos incompatível; candidato não preparado.")
+            database.execute("DELETE FROM device_pairings")
+            database.execute("UPDATE devices SET revoked_at=? WHERE revoked_at=0", (time.time(),))
     for name in _ACTIVE_DATABASES:
         path = _relative(data, name)
         if path.exists():

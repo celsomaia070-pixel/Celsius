@@ -58,14 +58,27 @@ def runtime_requirements(project: dict) -> list[str]:
 
 def render_files() -> dict[Path, str]:
     with PYPROJECT.open("rb") as handle:
-        project = tomllib.load(handle)["project"]
+        document = tomllib.load(handle)
+        project = document["project"]
 
     runtime = "\n".join(runtime_requirements(project)) + "\n"
     development = "\n".join(project["optional-dependencies"]["dev"]) + "\n"
+    commercial = document["tool"]["celsius"]["commercial"]
+    web = []
+    for requirement in project["dependencies"]:
+        web.append(
+            "llama-cpp-python==" + commercial["native-binding-version"]
+            if requirement.startswith("llama-cpp-python")
+            else requirement
+        )
+    for name in commercial["extras"]:
+        web.extend(project["optional-dependencies"][name])
+    web_runtime = "\n".join(dict.fromkeys(web)) + "\n"
     return {
         ROOT / "requirements.in": _header("runtime") + runtime,
         ROOT / "requirements.txt": _header("runtime") + runtime,
         ROOT / "requirements-dev.in": _header("development") + development,
+        ROOT / "requirements-web.in": _header("commercial-web") + web_runtime,
     }
 
 

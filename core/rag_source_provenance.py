@@ -233,6 +233,33 @@ class SourceLedger:
                 ],
             )
 
+    def current_receipt(self, record_id: str, stored_filename: str) -> SourceReceipt:
+        """Read existing exact ledger revision; never enroll or rewrite on recovery."""
+        owner = self._owner()
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT stored_filename, file_sha256, revision, revoked "
+                "FROM managed_sources WHERE owner_id=? AND record_id=?",
+                (owner, record_id),
+            ).fetchone()
+        if not row or row[3] or row[0] != stored_filename:
+            raise PermissionError("Origem não cadastrada ou revogada para recuperação.")
+        receipt = SourceReceipt(owner, record_id, row[1], int(row[2]), row[0])
+        if not self.validate_source(receipt):
+            raise PermissionError("Origem não autorizada, alterada ou revogada.")
+        return receipt
+
+    def passage_ids(self, receipt: SourceReceipt) -> list[str]:
+        if not self.validate_source(receipt):
+            raise PermissionError("Origem não autorizada para conferir o índice.")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT chunk_id FROM managed_passages WHERE owner_id=? AND record_id=? "
+                "ORDER BY chunk_id",
+                (receipt.owner_id, receipt.record_id),
+            ).fetchall()
+        return [row[0] for row in rows]
+
     def validate_source(self, receipt: SourceReceipt) -> bool:
         if self._owner() != receipt.owner_id:
             return False

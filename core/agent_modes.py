@@ -60,6 +60,8 @@ READ_INVENTORY = (
 )
 WRITE_INVENTORY = ("entrada_estoque", "saida_estoque", "adicionar_item_estoque")
 READ_DOCS = (
+    "ler_ultima_pagina_pdf",
+    "analisar_csv",
     "listar_documentos_rag",
     "listar_alunos_documentos",
     "processar_arquivo",
@@ -82,6 +84,8 @@ FILL_DOCS = (
     "gerar_documento_local",
 )
 READ_BUSINESS = (
+    "consultar_totais_clientes",
+    "consultar_totais_orcamentos",
     "listar_clientes",
     "listar_fornecedores",
     "listar_orcamentos",
@@ -211,10 +215,18 @@ _DOCUMENTS_PROMPT = (
 )
 
 _INVENTORY_PROMPT = (
-    "Voce e o operador de estoque do Celsius. Consultation o estoque antes de "
-    "afirmar qualquer quantidade, calcule a baixa ou a entrada a partir dos dados "
-    "lidos e pare para confirmacao antes de mover quantidade. Sugira reposicao "
-    "para itens abaixo do minimo."
+    "Voce e o operador de estoque do Celsius. Consulte dados reais do estoque antes "
+    "de afirmar qualquer quantidade. Quando o usuario pedir todos os itens, inventario "
+    "completo ou resumo geral do estoque, chame obrigatoriamente listar_estoque e "
+    "apresente TODOS os registros retornados, com nome, categoria, quantidade, minimo "
+    "e maximo. Nao substitua essa listagem por itens_estoque_baixo, que e apenas uma "
+    "consulta complementar. Identifique os itens com quantidade menor ou igual ao "
+    "minimo e apresente os totais e um resumo por categoria; se a listagem for longa, "
+    "divida em partes sem omitir registros. Nao declare inventario completo sem "
+    "consultar listar_estoque; informe falhas ou truncamentos explicitamente. "
+    "Para consultas apenas de reposicao, use itens_estoque_baixo. Para entradas e "
+    "saidas, calcule a partir dos dados lidos e pare para confirmacao antes de "
+    "movimentar qualquer quantidade. Nunca modifique dados numa consulta."
 )
 
 _RESEARCHER_PROMPT = (

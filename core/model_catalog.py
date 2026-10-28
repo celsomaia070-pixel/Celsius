@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from core.model_releases import model_releases
+
 
 class ModelCapability(str, Enum):
     """Capacidades usadas pelo roteador de modelos e telas de configuração."""
@@ -235,12 +237,30 @@ CELSIUS_MODEL_CATALOG: dict[str, CelsiusModelSpec] = {
 }
 
 
+for _release in model_releases():
+    CELSIUS_MODEL_CATALOG[_release.id] = CelsiusModelSpec(
+        id=_release.id,
+        name=_release.name,
+        family=_release.family,
+        role=_release.role,
+        capabilities=tuple(ModelCapability(value) for value in _release.capabilities),
+        recommended_quant=_release.quant,
+        size_gb=_release.size_gb,
+        context_tokens=_release.context_tokens,
+        min_ram_gb=_release.min_ram_gb,
+        recommended_ram_gb=_release.recommended_ram_gb,
+        min_vram_mb=_release.min_vram_mb,
+        recommended_vram_mb=_release.recommended_vram_mb,
+        notes="Execução local com adaptador e artefatos versionados.",
+    )
+
+
 MODEL_PRESETS: dict[ModelPreset, str] = {
-    ModelPreset.FAST: "gemma3-4b-q4km",
-    ModelPreset.BALANCED: "qwen3-8b-q4km",
-    ModelPreset.QUALITY: "qwen3-14b-q4km",
+    ModelPreset.FAST: "qwen3.5-4b-q4km",
+    ModelPreset.BALANCED: "qwen3.5-9b-q4km",
+    ModelPreset.QUALITY: "qwen3.5-9b-q4km",
     ModelPreset.DEEP_ANALYSIS: "deepseek-r1-distill-qwen-7b-q4km",
-    ModelPreset.DOCUMENTS: "qwen2.5-vl-7b-q4km",
+    ModelPreset.DOCUMENTS: "qwen3.5-9b-q4km",
 }
 
 

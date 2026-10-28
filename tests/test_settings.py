@@ -72,15 +72,15 @@ def test_dotenv_example_maps_to_real_fields(tmp_path, monkeypatch):
 class TestModelSettingsDefaults:
     def test_default_llm_model(self):
         s = ModelSettings()
-        assert s.default_llm_model == "qwen3-8b-q4km"
+        assert s.default_llm_model == "qwen3.5-9b-q4km"
 
     def test_llm_model(self):
         s = ModelSettings()
-        assert s.llm_model == "qwen3-8b-q4km"
+        assert s.llm_model == "qwen3.5-9b-q4km"
 
     def test_fast_llm_model(self):
         s = ModelSettings()
-        assert s.fast_llm_model == "gemma3-4b-q4km"
+        assert s.fast_llm_model == "qwen3.5-4b-q4km"
 
     def test_embedding_model(self):
         s = ModelSettings()
@@ -495,7 +495,7 @@ class TestSettingsMain:
     def test_nested_model_settings(self):
         s = Settings()
         assert isinstance(s.model, ModelSettings)
-        assert s.model.llm_model == "qwen3-8b-q4km"
+        assert s.model.llm_model == "qwen3.5-9b-q4km"
 
     def test_nested_customer_settings(self):
         s = Settings()

@@ -328,10 +328,10 @@ def plan_fill_from_sources(
             "turma": "Ano/série:",
         }
         for source_key, label in aliases.items():
-            field = next((f for f in fields if f.label == label), None)
+            alias_field = next((f for f in fields if f.label == label), None)
             if (
-                field is not None
-                and not field.current_value.strip()
+                alias_field is not None
+                and not alias_field.current_value.strip()
                 and label not in resolved
                 and source_key in merged
             ):

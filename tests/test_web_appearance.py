@@ -200,7 +200,8 @@ def test_web_composer_preserved_and_other_refinements_removed(appearance_page, t
     assert requests == before
     page.evaluate("resetConversation()")
     page.wait_for_selector("body.celsius-home")
-    assert page.locator("#home-jarvis-orb").bounding_box()["height"] > 72
+    assert page.locator("#home-jarvis-orb").count() == 0
+    assert page.locator(".empty-state h2").is_visible()
     assert page.locator(".home-shortcut:visible").count() == 0
     page.locator("#home-shortcuts-toggle").click()
     assert page.locator("#home-shortcuts-toggle").get_attribute("aria-expanded") == "true"
@@ -222,10 +223,17 @@ def test_work_approval_settings_remain_compact_and_functional(appearance_page, w
     page.set_viewport_size({"width": width, "height": 900})
     # Work asks for authorized modules when enabled; emulate an authenticated
     # response so the fake HTTP 401 fixture does not log out during this UI test.
-    page.route("**/chat/access-modules", lambda route: route.fulfill(
-        status=200, json={"ok": True, "enabled": True,
-                          "items": [{"id": "knowledge", "label": "Documentos"}]}
-    ))
+    page.route(
+        "**/chat/access-modules",
+        lambda route: route.fulfill(
+            status=200,
+            json={
+                "ok": True,
+                "enabled": True,
+                "items": [{"id": "knowledge", "label": "Documentos"}],
+            },
+        ),
+    )
     # The appearance fixture deliberately returns HTTP 401 for its fake account.
     # Wait until that unauthenticated bootstrap settles, then expose the test shell.
     page.wait_for_timeout(400)
@@ -286,8 +294,97 @@ def test_home_shortcuts_popover_stays_visible_and_closes(appearance_page, width)
     assert grid.is_hidden()
     toggle.click()
     assert grid.is_visible()
-    page.locator("#home-shortcuts-toggle").evaluate("node => node.dispatchEvent(new Event('pointerdown', {bubbles:true}))")
+    page.locator("#home-shortcuts-toggle").evaluate(
+        "node => node.dispatchEvent(new Event('pointerdown', {bubbles:true}))"
+    )
     # Pointer events on the trigger must not dismiss its own menu.
     assert grid.is_visible()
     page.locator("#home-shortcuts-toggle").click()
     assert grid.is_hidden()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("width", [390, 1440])
+def test_dynamic_welcome_rotates_and_is_centered(appearance_page, width):
+    page, _, requests = appearance_page
+    page.set_viewport_size({"width": width, "height": 850})
+    before = list(requests)
+    page.evaluate("resetConversation()")
+    page.wait_for_selector("body.celsius-home")
+    assert page.locator("#empty-state h2").is_visible()
+    assert page.locator("#empty-subtitle").is_visible()
+    assert page.locator("#home-jarvis-orb").count() == 0
+    greetings = []
+    for _ in range(6):
+        heading = page.locator("#empty-state h2").inner_text()
+        suggestion = page.locator("#empty-subtitle").inner_text()
+        assert heading and suggestion and "Fale ou digite um comando" not in suggestion
+        assert not greetings or (heading, suggestion) != greetings[-1]
+        greetings.append((heading, suggestion))
+        page.evaluate("resetConversation()")
+    assert len(set(greetings)) >= 2
+    bounds = page.evaluate("""() => {
+      const stage = document.getElementById("chat-stage").getBoundingClientRect();
+      const heading = document.querySelector("#empty-state h2").getBoundingClientRect();
+      const subtitle = document.getElementById("empty-subtitle").getBoundingClientRect();
+      return {
+        middleX: stage.x + stage.width/2,
+        middleY: stage.y + stage.height/2,
+        textX: heading.x + heading.width/2,
+        textY: (heading.top + subtitle.bottom)/2,
+        within: heading.left>=stage.left && heading.right<=stage.right+1 &&
+          subtitle.left>=stage.left && subtitle.right<=stage.right+1,
+      };
+    }""")
+    assert bounds["within"]
+    assert abs(bounds["middleX"] - bounds["textX"]) < 2
+    assert abs(bounds["middleY"] - bounds["textY"]) < 35
+    assert page.locator(".home-waves").is_visible()
+    assert requests == before
+
+
+@pytest.mark.integration
+def test_welcome_changes_when_new_chat_button_is_pressed(appearance_page):
+    page, _, _ = appearance_page
+    page.evaluate("resetConversation()")
+    first = page.locator("#empty-state h2").inner_text()
+    page.locator("#new-chat").click()
+    assert page.locator("#empty-state h2").inner_text() != first
+
+
+@pytest.mark.integration
+def test_unconfirmed_document_browser_warning(appearance_page):
+    """Real Chrome: uncertain document state does not offer unsafe reindex."""
+    page, _, requests = appearance_page
+    baseline = list(requests)
+    observed = page.evaluate("""() => {
+      state.documentItems = [{
+        id: 'synthetic-resume-doc',
+        title: 'Fonte fictícia em revisão',
+        filename: 'sintetico.txt',
+        document_type: 'Outro',
+        status: 'Processando',
+        processing: null,
+        processing_unconfirmed: true,
+        managed: true,
+        file_available: true,
+        size: 38,
+        chunk_count: 0,
+        char_count: 0
+      }];
+      renderDocuments();
+      const row = elements.documentsList.querySelector('tr');
+      return {
+        status: row?.querySelector('.document-status')?.textContent,
+        details: row?.querySelector('.document-index span')?.textContent,
+        reindexDisabled: row?.querySelector('button[title^="Reindexar"]')?.disabled,
+        actionTitles: [...row.querySelectorAll('button')].map(b => b.title)
+      };
+    }""")
+    assert observed["status"] == "Situação não confirmada"
+    assert "não confirmada nesta instância" in observed["details"]
+    assert observed["reindexDisabled"] is True
+    assert not any(
+        "Retirar" in title or "Interromper" in title for title in observed["actionTitles"]
+    )
+    assert requests == baseline, "Rendering a synthetic checkpoint must not query private APIs"

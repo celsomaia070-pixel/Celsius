@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core.model_catalog import DEFAULT_LLM_MODEL
+from core.model_catalog import DEFAULT_LLM_MODEL, FAST_LLM_MODEL
+from core.model_releases import model_releases
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class GGUFModel:
     chat_format: str | None = None
     sha256: str = ""
     mmproj_sha256: str = ""
+    revision: str = ""
 
     @property
     def display_name(self) -> str:
@@ -205,6 +207,28 @@ GGUF_MODELS: list[GGUFModel] = [
 ]
 
 
+GGUF_MODELS.extend(
+    [
+        GGUFModel(
+            id=release.id,
+            name=release.name,
+            category="multimodal",
+            filename=release.filename,
+            hf_repo=release.hf_repo,
+            hf_file=release.filename,
+            size_gb=release.size_gb,
+            quant=release.quant,
+            has_mmproj=True,
+            mmproj_file=release.mmproj_file,
+            sha256=release.sha256,
+            mmproj_sha256=release.mmproj_sha256,
+            revision=release.revision,
+        )
+        for release in model_releases()
+    ]
+)
+
+
 def get_model_by_id(model_id: str) -> GGUFModel | None:
     return next((m for m in GGUF_MODELS if m.id == model_id), None)
 
@@ -273,7 +297,7 @@ class Settings:
 
     default_llm_model: str = DEFAULT_LLM_MODEL
     llm_model: str = DEFAULT_LLM_MODEL
-    fast_llm_model: str = "gemma3-4b-q4km"  # Small fast model for simple tasks
+    fast_llm_model: str = FAST_LLM_MODEL
     embedding_model: str = "qwen3-embedding-0.6b"
     whisper_model: str = "small"
 

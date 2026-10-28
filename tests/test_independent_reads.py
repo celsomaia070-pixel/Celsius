@@ -175,7 +175,11 @@ def test_queued_read_rechecks_permissions_and_owner(tmp_path, monkeypatch):
     entered, release = threading.Event(), threading.Event()
     calls = []
     user = SimpleNamespace(
-        id="alpha", is_active=True, role=SimpleNamespace(value="user"), module_permissions={}
+        id="alpha",
+        is_active=True,
+        role=SimpleNamespace(value="user"),
+        module_permissions={"agenda": ["read"]},
+        module_permissions_version=1,
     )
 
     def responder(prompt, **kwargs):

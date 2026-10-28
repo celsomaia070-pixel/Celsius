@@ -190,7 +190,7 @@ def test_http_legacy_structured_and_reconciled_preview(quote_ctx):
 def test_preview_respects_module_source_grant_and_account(quote_ctx):
     settings, _, service = quote_ctx
     created = service.save_quote({"titulo": "Protegido", "line_items": _lines()})
-    with bind_principal(Principal("allowed", "user")):
+    with bind_principal(Principal("allowed", "user", (("quotes", ("read", "write", "execute")),))):
         denied = preflight_access("veja a proposta", settings=settings, scope="quote-preview")
         with bind_module_access(denied), pytest.raises(PermissionError):
             service.preview_quote(created["id"])

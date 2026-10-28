@@ -104,7 +104,7 @@ def test_sql_range_requires_explicit_grant_and_account_permission(services, tmp_
     records, agenda = services
     records.save_record("agenda", "autorizado", {"data_hora": "09/10/2026 15:00"})
     settings = Settings(base_dir=tmp_path, data_dir=tmp_path / "settings-data")
-    allowed_user = Principal("reader", "user")
+    allowed_user = Principal("reader", "user", (("agenda", ("read",)),))
     day = date(2026, 10, 9)
     with bind_principal(allowed_user):
         no_grant = preflight_access("liste os compromissos", settings=settings, scope="sql")

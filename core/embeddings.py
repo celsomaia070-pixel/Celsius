@@ -7,9 +7,15 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from contextlib import contextmanager
 from typing import Any
 
-from core.operation_control import OperationTimeoutError, cancellable_lock, check_control
+from core.operation_control import (
+    OperationTimeoutError,
+    cancellable_lock,
+    check_control,
+    has_operation_control,
+)
 from core.turn_metrics import phase
 
 EMBEDDING_MODEL_ALIASES = {
@@ -20,6 +26,56 @@ _MODEL_CACHE: dict[str, Any] = {}
 _MODEL_CACHE_LOCK = threading.RLock()
 
 
+def _check_forward_control(_module, _inputs):
+    check_control()
+
+
+@contextmanager
+def _cancellable_forward(model):
+    if (
+        not has_operation_control()
+        or str(getattr(model, "device", None)) != "cpu"
+        or not callable(getattr(model, "modules", None))
+    ):
+        yield
+        return
+    try:
+        import torch
+    except ImportError:
+        yield
+        return
+    if not isinstance(model, torch.nn.Module) or torch.jit.is_tracing():
+        yield
+        return
+    modules = list(model.modules())
+    # Opaque/compiled backends and existing hooks may require uninterrupted cleanup.
+    globals_ = torch.nn.modules.module
+    unsupported = bool(
+        getattr(globals_, "_global_forward_hooks", {})
+        or getattr(globals_, "_global_forward_pre_hooks", {})
+    ) or any(
+        isinstance(module, torch.jit.ScriptModule)
+        or getattr(module, "_orig_mod", None) is not None
+        or getattr(module, "_compiled_call_impl", None) is not None
+        or getattr(module, "_hf_hook", None) is not None
+        or module._forward_hooks
+        or module._forward_pre_hooks
+        for module in modules
+    )
+    if unsupported:
+        yield
+        return
+    handles = []
+    try:
+        check_control()
+        for module in modules:
+            handles.append(module.register_forward_pre_hook(_check_forward_control))
+        yield
+    finally:
+        for handle in handles:
+            handle.remove()
+
+
 def encode_static_descriptions(model: Any, texts: list[str]):
     """Bound CPU padding/work per batch without changing shared model settings."""
     check_control()
@@ -28,12 +84,12 @@ def encode_static_descriptions(model: Any, texts: list[str]):
         vectors = []
         for start in range(0, len(texts), 4):
             check_control()
-            with cancellable_lock(_MODEL_CACHE_LOCK):
+            with cancellable_lock(_MODEL_CACHE_LOCK), _cancellable_forward(model):
                 vectors.extend(
                     model.encode(texts[start : start + 4], batch_size=4, show_progress_bar=False)
                 )
     else:
-        with cancellable_lock(_MODEL_CACHE_LOCK):
+        with cancellable_lock(_MODEL_CACHE_LOCK), _cancellable_forward(model):
             vectors = model.encode(texts)
     check_control()
     return vectors
@@ -58,7 +114,7 @@ def encode_retrieval_query(model: Any, text: str):
     key = (id(model), hashlib.sha256((str(prompt) + "\0" + text).encode("utf-8")).digest())
     if key in cache:
         return cache[key]
-    with phase("embedding_query"), cancellable_lock(_MODEL_CACHE_LOCK):
+    with phase("embedding_query"), cancellable_lock(_MODEL_CACHE_LOCK), _cancellable_forward(model):
         vector = model.encode([text], **options)[0]
     check_control()
     if metrics is not None:
@@ -75,18 +131,20 @@ def resolve_embedding_model_name(model_name: str) -> str:
 
 def create_sentence_transformer(model_name: str):
     """Return one shared SentenceTransformer instance per resolved model."""
-    from sentence_transformers import SentenceTransformer
-
     resolved_name = resolve_embedding_model_name(model_name)
     with cancellable_lock(_MODEL_CACHE_LOCK):
         model = _MODEL_CACHE.get(resolved_name)
         if model is None:
             # Separar o custo frio do encoder do carregamento do LLM principal.
             with phase("embedding_load"):
-                model = SentenceTransformer(
-                    resolved_name,
-                    local_files_only=True,
-                )
+                if has_operation_control():
+                    from core.embedding_worker import IsolatedSentenceTransformer
+
+                    model = IsolatedSentenceTransformer(resolved_name)
+                else:
+                    from sentence_transformers import SentenceTransformer
+
+                    model = SentenceTransformer(resolved_name, local_files_only=True)
                 check_control()
                 _MODEL_CACHE[resolved_name] = model
         return model
@@ -95,6 +153,11 @@ def create_sentence_transformer(model_name: str):
 def clear_sentence_transformer_cache() -> None:
     """Clear shared models for controlled shutdowns and isolated tests."""
     with _MODEL_CACHE_LOCK:
+        from core.embedding_worker import IsolatedSentenceTransformer
+
+        for model in _MODEL_CACHE.values():
+            if isinstance(model, IsolatedSentenceTransformer):
+                model.close()
         _MODEL_CACHE.clear()
 
 

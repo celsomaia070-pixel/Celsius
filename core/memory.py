@@ -1,10 +1,7 @@
-import contextlib
 import json
 import logging
-import os
 import re
 import sqlite3
-import tempfile
 import threading
 import unicodedata
 from contextvars import copy_context
@@ -14,8 +11,10 @@ from typing import Any, overload
 import numpy as np
 
 from core.embeddings import create_sentence_transformer
+from core.file_security import validate_managed_path
 from core.json_persistence import locked_path
 from core.module_tool_access import protect_service, protect_source
+from core.resource_access import current_principal, require_module
 from core.settings import get_settings
 from core.sqlite_store import (
     connect,
@@ -146,7 +145,8 @@ class MemoryService:
                 conn.execute("BEGIN IMMEDIATE")
                 migrate_memories_json(self.settings.memorias_file, conn)
                 for row in conn.execute(
-                    "SELECT id, texto, data, origem, conversation_id FROM memories ORDER BY id"
+                    "SELECT id, texto, data, origem, conversation_id, scope_version, scope, "
+                    "owner_id FROM memories ORDER BY id"
                 ):
                     self._memories.append(
                         {
@@ -155,6 +155,9 @@ class MemoryService:
                             "data": row["data"] or "",
                             "origem": row["origem"] or ORIGEM_USUARIO,
                             "conversation_id": row["conversation_id"] or "",
+                            "scope_version": row["scope_version"],
+                            "scope": row["scope"],
+                            "owner_id": row["owner_id"],
                         }
                     )
                 self._file_signature = self._db_path.stat().st_ino, self._revision(conn)
@@ -165,22 +168,7 @@ class MemoryService:
             self._rebuild_search_index()
             self._load_error = error
 
-        if self._load_error is None:
-            cached_embeddings = None
-            if self._cache_path.exists():
-                try:
-                    cached_embeddings = np.load(self._cache_path, allow_pickle=False)
-                except Exception as e:
-                    logger.warning("Falha ao carregar cache de embeddings: %s", e)
-
-            texts = self._texts
-
-            # Embeddings são opcionais e só carregam quando uma busca de lembrança
-            # precisa de ajuda por significado. O chat comum não deve iniciar um
-            # modelo grande só porque existem memórias.
-            if cached_embeddings is not None and len(cached_embeddings) == len(texts):
-                for texto, vetor in zip(texts, cached_embeddings, strict=True):
-                    self._embeddings_cache[texto] = vetor
+        # O cache legado não identifica conta, IDs ou revisão; nunca reaproveitá-lo.
 
     def _rebuild_search_index(self) -> None:
         self._texts = []
@@ -218,31 +206,72 @@ class MemoryService:
                 self._load_unlocked()
 
     def _persist_embeddings(self) -> None:
-        tmp_name = ""
-        try:
-            texts = [m.get("texto", "") if isinstance(m, dict) else m for m in self._memories]
-            vetores = np.array(
-                [self._embeddings_cache[k] for k in texts if k in self._embeddings_cache]
+        # Até existir um recibo por escopo/revisão, embeddings ficam apenas em RAM.
+        validate_managed_path(
+            self._cache_path, data_root=self.settings.memorias_file.parent
+        ).unlink(missing_ok=True)
+
+    @staticmethod
+    def _visible(memory: dict) -> bool:
+        require_module("memory")
+        principal = current_principal()
+        return (
+            type(memory.get("scope_version")) is int
+            and memory["scope_version"] == 1
+            and (
+                (memory.get("scope") == "personal" and memory.get("owner_id") == principal.id)
+                or (
+                    memory.get("scope") == "company"
+                    and not memory.get("owner_id")
+                    and memory.get("origem") == ORIGEM_USUARIO
+                    and not memory.get("conversation_id")
+                )
             )
-            self._cache_path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                prefix=f".{self._cache_path.name}.", suffix=".npy", dir=self._cache_path.parent
-            )
-            os.close(fd)
-            np.save(tmp_name, vetores)
-            os.replace(tmp_name, self._cache_path)
-        except Exception as e:
-            logger.warning("Falha ao persistir cache de embeddings: %s", e)
-            if tmp_name:
-                with contextlib.suppress(FileNotFoundError):
-                    os.unlink(tmp_name)
+        )
+
+    @classmethod
+    def _writable(cls, memory: dict) -> bool:
+        require_module("memory", "write")
+        if not cls._visible(memory):
+            return False
+        principal = current_principal()
+        return memory.get("scope") == "personal" or principal.system or principal.role == "admin"
+
+    @staticmethod
+    def _new_memory(texto, origem, conversation_id, scope="personal") -> dict:
+        require_module("memory", "write")
+        principal = current_principal()
+        if scope not in {"personal", "company"}:
+            raise ValueError("Escopo de memória inválido.")
+        if scope == "company" and (
+            origem != ORIGEM_USUARIO
+            or conversation_id
+            or not (principal.system or principal.role == "admin")
+        ):
+            raise PermissionError("Somente administrador pode criar memória empresarial manual.")
+        return {
+            "texto": texto,
+            "data": datetime.now().strftime("%d/%m/%Y"),
+            "origem": origem,
+            "conversation_id": conversation_id,
+            "scope_version": 1,
+            "scope": scope,
+            "owner_id": principal.id if scope == "personal" else "",
+        }
 
     def get_all(self) -> list[dict]:
         with self._lock:
             self._refresh_if_changed()
-            return self._memories.copy()
+            return [memory.copy() for memory in self._memories if self._visible(memory)]
 
-    def add(self, texto: str, origem: str = ORIGEM_USUARIO, conversation_id: str = "") -> dict:
+    def add(
+        self,
+        texto: str,
+        origem: str = ORIGEM_USUARIO,
+        conversation_id: str = "",
+        *,
+        scope: str = "personal",
+    ) -> dict:
         # Encode e' custoso (CPU/network) e nao depende do estado: roda fora do
         # lock para nao bloquear a GUI durante a extracao de memorias.
         try:
@@ -252,23 +281,20 @@ class MemoryService:
             nova_embedding = None
         with self._lock, locked_path(self._db_path):
             self._load_unlocked()
-            memoria = {
-                "texto": texto,
-                "data": datetime.now().strftime("%d/%m/%Y"),
-                "origem": origem,
-                "conversation_id": conversation_id,
-            }
+            memoria = self._new_memory(texto, origem, conversation_id, scope)
             self._memories.append(memoria)
             self._rebuild_search_index()
             if nova_embedding is not None:
                 self._embeddings_cache[texto] = nova_embedding
             self._save_unlocked()
-            return memoria
+            return memoria.copy()
 
     def get_all_texts(self) -> list[str]:
         with self._lock:
             self._refresh_if_changed()
-            return self._texts.copy()
+            return [
+                str(memory.get("texto", "")) for memory in self._memories if self._visible(memory)
+            ]
 
     def search(self, query: str) -> list[str]:
         all_texts = self.get_all_texts()
@@ -277,11 +303,8 @@ class MemoryService:
             return []
 
         query_terms = _search_terms(query)
-        candidate_indices: set[int] = set()
-        for term in query_terms:
-            candidate_indices.update(self._term_index.get(term, ()))
         lexical_matches: list[tuple[float, int, str]] = []
-        for index in candidate_indices:
+        for index in range(len(all_texts)):
             text = all_texts[index]
             memory_terms = _search_terms(text)
             overlap = query_terms & memory_terms
@@ -291,7 +314,10 @@ class MemoryService:
             lexical_matches.append((score, -index, text))
         if lexical_matches:
             lexical_matches.sort(reverse=True)
-            return [item[2] for item in lexical_matches[: self.settings.top_memories]]
+            allowed = set(self.get_all_texts())
+            return [item[2] for item in lexical_matches if item[2] in allowed][
+                : self.settings.top_memories
+            ]
 
         # A busca por significado é reservada para lembrança explícita. Isso
         # evita codificar toda mensagem sem relação na CPU.
@@ -302,7 +328,7 @@ class MemoryService:
         # responsiva mesmo quando a extracao de memorias roda em paralelo.
         try:
             with self._lock:
-                cache_pronto = len(self._embeddings_cache) == len(all_texts)
+                cache_pronto = all(text in self._embeddings_cache for text in all_texts)
                 cache_snapshot = dict(self._embeddings_cache)
 
             if cache_pronto:
@@ -326,11 +352,14 @@ class MemoryService:
             similarities = np.dot(vetores, query_embedding) / (norm_vetores * norm_query)
             top_indices = np.argsort(similarities)[::-1][: self.settings.top_memories]
 
+            allowed = set(self.get_all_texts())
             return [
                 all_texts[i]
                 for i in top_indices
-                if similarities[i] > self.settings.memory_threshold
+                if similarities[i] > self.settings.memory_threshold and all_texts[i] in allowed
             ]
+        except PermissionError:
+            raise
         except Exception as e:
             logger.warning("Memory search failed: %s", e)
             return []
@@ -353,20 +382,15 @@ class MemoryService:
             nova_embedding = None
         with self._lock, locked_path(self._db_path):
             self._load_unlocked()
-            if _is_near_duplicate(texto, self._texts):
+            if _is_near_duplicate(texto, [m["texto"] for m in self._memories if self._visible(m)]):
                 return None
-            memoria = {
-                "texto": texto,
-                "data": datetime.now().strftime("%d/%m/%Y"),
-                "origem": origem,
-                "conversation_id": conversation_id,
-            }
+            memoria = self._new_memory(texto, origem, conversation_id)
             self._memories.append(memoria)
             self._rebuild_search_index()
             if nova_embedding is not None:
                 self._embeddings_cache[texto] = nova_embedding
             self._save_unlocked()
-            return memoria
+            return memoria.copy()
 
     def search_multi(self, queries: list[str]) -> list[str]:
         """Busca em vários turnos, juntando e tirando resultados repetidos."""
@@ -377,9 +401,11 @@ class MemoryService:
                 if match not in seen:
                     seen.add(match)
                     results.append(match)
-        return results[: self.settings.top_memories]
+        allowed = set(self.get_all_texts())
+        return [text for text in results if text in allowed][: self.settings.top_memories]
 
     def _save_unlocked(self) -> None:
+        require_module("memory", "write")
         if self._load_error is not None:
             raise RuntimeError(
                 "As memorias nao foram salvas porque o arquivo existente esta invalido."
@@ -394,8 +420,8 @@ class MemoryService:
                     if type(memory_id) is not int or memory_id <= 0:
                         memory_id = None
                     cursor = conn.execute(
-                        "INSERT INTO memories (id, texto, data, origem, conversation_id) "
-                        "VALUES (?, ?, ?, ?, ?)",
+                        "INSERT INTO memories (id, texto, data, origem, conversation_id, "
+                        "scope_version, scope, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             memory_id,
                             memory.get("texto", "") if isinstance(memory, dict) else str(memory),
@@ -404,6 +430,9 @@ class MemoryService:
                             if isinstance(memory, dict)
                             else ORIGEM_USUARIO,
                             memory.get("conversation_id", "") if isinstance(memory, dict) else "",
+                            memory.get("scope_version", 0),
+                            memory.get("scope", "legacy"),
+                            memory.get("owner_id", ""),
                         ),
                     )
                     saved_ids.append(cursor.lastrowid)
@@ -422,7 +451,7 @@ class MemoryService:
     def clear(self) -> None:
         with self._lock, locked_path(self._db_path):
             self._load_unlocked()
-            self._memories.clear()
+            self._memories = [m for m in self._memories if not self._writable(m)]
             self._rebuild_search_index()
             self._embeddings_cache.clear()
             self._save_unlocked()
@@ -444,6 +473,7 @@ class MemoryService:
                 if not (
                     memory.get("origem") == ORIGEM_CONVERSA
                     and memory.get("conversation_id") == conversation_id
+                    and self._writable(memory)
                 )
             ]
             removed = len(self._memories) - len(survivors)
@@ -478,6 +508,9 @@ class MemoryService:
             if not replacement or len(replacement) > 2000:
                 raise ValueError("A memoria deve ter entre 1 e 2000 caracteres.")
         with self._lock, locked_path(self._db_path):
+            self._load_unlocked()
+            if not any(m.get("id") == memory_id and self._writable(m) for m in self._memories):
+                raise ValueError("Memoria alterada ou removida por outra sessao. Atualize a lista.")
             with connect(self._db_path) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 record = conn.execute(
@@ -493,11 +526,11 @@ class MemoryService:
                     )
                 if replacement is not None:
                     if any(
-                        row["texto"].strip().casefold() == replacement.casefold()
-                        for row in conn.execute(
-                            "SELECT texto FROM memories WHERE id != ? AND origem != ?",
-                            (memory_id, ORIGEM_CONVERSA),
-                        )
+                        m.get("id") != memory_id
+                        and m.get("origem") != ORIGEM_CONVERSA
+                        and self._visible(m)
+                        and m["texto"].strip().casefold() == replacement.casefold()
+                        for m in self._memories
                     ):
                         raise ValueError("Esta memoria ja existe.")
                     if replacement != expected_text:
@@ -544,7 +577,7 @@ class MemoryService:
             return [
                 memory.copy()
                 for memory in self._memories
-                if memory.get("origem") != ORIGEM_CONVERSA
+                if memory.get("origem") != ORIGEM_CONVERSA and self._visible(memory)
             ]
 
     def get_conversation_memories(self, conversation_id: str) -> list[str]:
@@ -558,46 +591,96 @@ class MemoryService:
                 for memory in self._memories
                 if memory.get("origem") == ORIGEM_CONVERSA
                 and memory.get("conversation_id") == conversation_id
+                and self._visible(memory)
             ]
 
     def replace_all(self, memories: list[dict]) -> None:
         with self._lock, locked_path(self._db_path):
+            self._load_unlocked()
             normalized = []
             for memoria in memories:
                 if not isinstance(memoria, dict):
-                    normalized.append(
-                        {
-                            "texto": str(memoria),
-                            "data": "",
-                            "origem": ORIGEM_USUARIO,
-                            "conversation_id": "",
-                        }
-                    )
+                    normalized.append(self._new_memory(str(memoria), ORIGEM_USUARIO, ""))
                     continue
                 normalized.append(
                     {
-                        "texto": memoria.get("texto", ""),
+                        **self._new_memory(
+                            memoria.get("texto", ""),
+                            memoria.get("origem", ORIGEM_USUARIO),
+                            memoria.get("conversation_id", ""),
+                        ),
                         "data": memoria.get("data", ""),
-                        "origem": memoria.get("origem", ORIGEM_USUARIO),
-                        "conversation_id": memoria.get("conversation_id", ""),
                     }
                 )
-            self._memories = normalized
-            self._load_error = None
+            self._memories = [m for m in self._memories if not self._writable(m)] + normalized
             self._embeddings_cache.clear()
             self._rebuild_search_index()
-            for memoria in self._memories:
+            for memoria in normalized:
                 texto = memoria.get("texto", "") if isinstance(memoria, dict) else memoria
                 if texto:
                     try:
                         self._embeddings_cache[texto] = self._model_instance.encode([texto])[0]
                     except Exception as error:
                         logger.warning(
-                            "Erro ao gerar embedding para memoria importada '%s...': %s",
-                            texto[:40],
+                            "Erro ao gerar embedding para memoria importada: %s",
                             error,
                         )
             self._save_unlocked()
+
+    def get_legacy_memories(self) -> list[dict]:
+        principal = current_principal()
+        if not (principal.system or principal.role == "admin"):
+            raise PermissionError("Somente administrador pode revisar memórias sem proprietário.")
+        with self._lock:
+            self._refresh_if_changed()
+            principal = current_principal()
+            if not (principal.system or principal.role == "admin"):
+                raise PermissionError("Revisão administrativa revogada.")
+            return [m.copy() for m in self._memories if m.get("scope_version") == 0]
+
+    def classify_legacy_memory(
+        self, memory_id: int, expected_text: str, *, scope: str, owner_id: str = ""
+    ) -> dict:
+        principal = current_principal()
+        if not (principal.system or principal.role == "admin"):
+            raise PermissionError("Somente administrador pode classificar memórias antigas.")
+        if scope not in {"personal", "company"} or (scope == "company" and owner_id):
+            raise ValueError("Escopo inválido.")
+        if scope == "personal":
+            from core.users import UserService
+
+            if (
+                owner_id != "local"
+                and UserService(data_dir=self.settings.data_dir).get_user(owner_id) is None
+            ):
+                raise ValueError("Conta proprietária inválida.")
+        with self._lock, locked_path(self._db_path):
+            self._load_unlocked()
+            memory = next((m for m in self._memories if m.get("id") == memory_id), None)
+            if (
+                memory is None
+                or memory.get("scope_version") != 0
+                or memory["texto"] != expected_text
+            ):
+                raise ValueError(
+                    "Memória alterada, removida ou já classificada. Atualize a revisão."
+                )
+            if scope == "company" and (
+                memory.get("origem") != ORIGEM_USUARIO or memory.get("conversation_id")
+            ):
+                raise PermissionError("Fatos de conversa exigem um proprietário pessoal explícito.")
+            require_module("memory", "write")
+            principal = current_principal()
+            if not (principal.system or principal.role == "admin"):
+                raise PermissionError("Classificação administrativa revogada.")
+            with connect(self._db_path) as conn:
+                conn.execute(
+                    "UPDATE memories SET scope_version=1, scope=?, owner_id=? WHERE id=? AND scope_version=0",
+                    (scope, owner_id, memory_id),
+                )
+            self._persist_embeddings()
+            self._load_unlocked()
+            return next(m.copy() for m in self._memories if m.get("id") == memory_id)
 
 
 # Instância global para compatibilidade com código antigo

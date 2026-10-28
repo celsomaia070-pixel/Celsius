@@ -17,6 +17,7 @@ from core.model_catalog import (
     DEFAULT_LLM_MODEL,
     VISION_LLM_MODEL,
 )
+from core.model_releases import model_releases, safe_batch
 from core.settings import get_settings
 from core.telemetry import trace_span
 
@@ -215,6 +216,19 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
 }
 
 
+for _release in model_releases():
+    MODEL_PROFILES[_release.id] = ModelProfile(
+        name=_release.name,
+        max_context=_release.context_tokens,
+        supports_vision="vision" in _release.capabilities,
+        supports_tools=True,
+        speed_rating=_release.speed_rating,
+        quality_rating=_release.quality_rating,
+        default_n_ctx=_release.default_n_ctx,
+        default_n_gpu_layers=-1,
+    )
+
+
 def get_model_profile(model_id: str) -> ModelProfile | None:
     """Retorna o perfil de *model_id*, ou ``None`` se desconhecido."""
     return MODEL_PROFILES.get(model_id)
@@ -249,6 +263,8 @@ def model_start_kwargs(model_id: str, *, settings=None) -> dict[str, Any]:
         value = getattr(cfg, field, None)
         if value is not None:
             start_kwargs[field] = value
+    if "n_batch" in start_kwargs:
+        start_kwargs["n_batch"] = safe_batch(model_id, start_kwargs["n_batch"])
     return start_kwargs
 
 
@@ -526,7 +542,7 @@ class ModelRouter:
 
             confidence = max(0.1, min(1.0, confidence))
 
-            # Celsius runs with a SINGLE LLM: qwen2.5-vl-7b.
+            # Keep the selected model resident rather than escalating on complexity.
             # Complexity / fast / quality / reasoning escalation is intentionally
             # disabled so only ONE model is ever loaded into GPU memory
             # (fits the 8 GB RX 7600; no spill to CPU, no second manager).
@@ -627,7 +643,15 @@ class MultiModelManager:
         settings = get_settings()
         start_kwargs = model_start_kwargs(model_id, settings=settings)
 
-        if model_id == getattr(settings, "fast_llm_model", None):
+        single_resident = getattr(getattr(settings, "model", None), "single_model_resident", False)
+        if single_resident and self.fast_manager._started:
+            self.fast_manager.stop()
+
+        if (
+            not single_resident
+            and model_id == getattr(settings, "fast_llm_model", None)
+            and model_id != settings.llm_model
+        ):
             if self.fast_manager._started and getattr(
                 self.fast_manager, "configuration_matches", lambda **kw: True
             )(model_id=model_id, **start_kwargs):

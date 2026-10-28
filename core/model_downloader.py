@@ -137,7 +137,9 @@ def _download_artifact(
     registered = str(getattr(model, sha_field, "") or "").strip()
     if dest.exists():
         try:
-            expected = registered or _remote_sha256(model.hf_repo, source_filename, revision="main")
+            expected = registered or _remote_sha256(
+                model.hf_repo, source_filename, revision=getattr(model, "revision", "") or "main"
+            )
             verify_model_file(dest, expected)
             _store_digest(dest, expected)
             return dest
@@ -163,7 +165,9 @@ def _download_artifact(
 
     staging = _staging_dir(resources)
     try:
-        revision = _call_with_retry(lambda: _resolve_revision(model.hf_repo))
+        revision = getattr(model, "revision", "") or _call_with_retry(
+            lambda: _resolve_revision(model.hf_repo)
+        )
         expected = registered or _call_with_retry(
             lambda: _remote_sha256(model.hf_repo, source_filename, revision=revision)
         )

@@ -12,13 +12,54 @@
   const body = document.body;
   if (!shell || !empty || !stage || !input) return;
 
+  // Sugestoes locais: nenhuma requisicao a API, historico ou dados pessoais.
+  const welcomes = [
+    ["Como posso ajudar hoje?", "Vamos organizar suas ideias e transformar uma delas em algo concreto?"],
+    ["Por onde come?amos?", "Conte o que voc? precisa resolver. Podemos pensar juntos no pr?ximo passo."],
+    ["Qual ideia vamos desenvolver?", "Descreva seu projeto e eu ajudo a estruturar um plano de a??o."],
+    ["Vamos organizar suas prioridades?", "Podemos dividir suas tarefas em etapas claras para come?ar."],
+    ["Precisa de ajuda com um documento?", "Conte o que voc? quer escrever, revisar ou compreender."],
+    ["O que voc? quer explorar hoje?", "Traga uma d?vida, um tema ou uma ideia que merece aten??o."],
+    ["Vamos simplificar seu trabalho?", "Podemos revisar um processo e buscar um caminho mais pr?tico."],
+    ["Quer analisar alguma informa??o?", "Descreva os dados ou a situa??o que voc? gostaria de entender."],
+    ["Que tal tirar uma ideia do papel?", "Comece com poucas palavras. Vamos desenvolver o restante juntos."],
+    ["Qual ? o seu pr?ximo desafio?", "Pode ser uma pergunta r?pida ou um projeto mais complexo."],
+    ["Vamos preparar algo novo?", "Posso ajudar a planejar, escrever ou organizar o que voc? imaginar."],
+    ["O que podemos resolver juntos?", "Escreva sua pergunta e vamos encontrar o melhor ponto de partida."],
+  ];
+  const heading = empty.querySelector("h2");
+  const subtitle = document.getElementById("empty-subtitle");
+  let lastGreeting = -1;
+  try {
+    const saved = Number(localStorage.getItem("celsius-welcome-last-v1"));
+    if (Number.isInteger(saved) && saved >= 0 && saved < welcomes.length) lastGreeting = saved;
+  } catch (_error) { /* Preferencias locais sao opcionais. */ }
+  function nextGreeting() {
+    const advance = 1 + Math.floor(Math.random() * (welcomes.length - 1));
+    lastGreeting = (lastGreeting + advance + welcomes.length) % welcomes.length;
+    heading.textContent = welcomes[lastGreeting][0];
+    subtitle.textContent = welcomes[lastGreeting][1];
+    try { localStorage.setItem("celsius-welcome-last-v1", String(lastGreeting)); }
+    catch (_error) { /* A saudacao continua a funcionar sem armazenamento. */ }
+  }
+  window.CelsiusHomeGreeting = {next:nextGreeting};
+  nextGreeting();
+
   const items = [...document.querySelectorAll("[data-home-destination]")];
   const actionButtons = [...document.querySelectorAll("[data-home-action]")];
+  const waveSvg = empty.querySelector(".home-waves");
+  const waves = waveSvg && window.CelsiusLakeWaves?.create(waveSvg, {
+    sampleLevel: () => typeof jarvisAudioLevel === "function" ? jarvisAudioLevel() : 0,
+  });
+  window.CelsiusHomeWaves = waves;
 
   function syncHomeState() {
     const home = !shell.hidden && !empty.hidden && !stage.hidden;
+    const changed = body.classList.contains("celsius-home") !== home;
     body.classList.toggle("celsius-design", !shell.hidden);
     body.classList.toggle("celsius-home", home);
+    waves?.setActive(home);
+    if (changed && typeof syncAudioVisualMeter === "function") syncAudioVisualMeter();
     const inChat = !stage.hidden && !home;
     const activeView = typeof state === "object" ? state.activeView : "chat";
     for (const item of items) {
@@ -184,13 +225,6 @@
     });
   }
 
-  document.getElementById("home-jarvis-orb")?.addEventListener("click", () => {
-    const jarvis = document.getElementById("jarvis-toggle");
-    if (jarvis && !jarvis.checked) jarvis.click();
-    if (jarvis?.checked && typeof showToast === "function") {
-      showToast("Jarvis habilitado para acompanhar as respostas.");
-    }
-  });
 
   document.addEventListener("keydown", (event) => {
     if (!shell.hidden && (event.ctrlKey || event.metaKey) &&

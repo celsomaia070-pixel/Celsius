@@ -158,7 +158,7 @@ def test_page_respects_turn_grant_and_principal(services, tmp_path):
 
     _, agenda = services
     settings = Settings(base_dir=tmp_path, data_dir=tmp_path / "config-data")
-    with bind_principal(Principal("reader", "user")):
+    with bind_principal(Principal("reader", "user", (("agenda", ("read",)),))):
         denied = preflight_access("liste agenda", settings=settings, scope="page")
         with bind_module_access(denied), pytest.raises(PermissionError):
             agenda.list_events_page(limit=1)

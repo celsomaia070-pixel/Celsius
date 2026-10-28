@@ -31,6 +31,7 @@ _APPROVAL_OUTCOMES: ContextVar[dict[str, bool] | None] = ContextVar(
     "approval_outcomes", default=None
 )
 _AGENT_MODE: ContextVar[str] = ContextVar("access_agent_mode", default="")
+_AGENT_MODES: ContextVar[tuple[str, ...]] = ContextVar("access_agent_modes", default=())
 
 
 @dataclass(frozen=True)
@@ -126,16 +127,23 @@ def bind_module_access(decision: ModuleAccessDecision | None):
 
 
 @contextmanager
-def bind_agent_mode(mode: str):
+def bind_agent_mode(mode: str, *, work_agents: Iterable[str] = ()):
     token = _AGENT_MODE.set(mode)
+    modes = tuple(work_agents) or ((mode,) if mode else ())
+    modes_token = _AGENT_MODES.set(modes)
     try:
         yield
     finally:
+        _AGENT_MODES.reset(modes_token)
         _AGENT_MODE.reset(token)
 
 
 def current_agent_mode() -> str:
     return _AGENT_MODE.get()
+
+
+def current_agent_modes() -> tuple[str, ...]:
+    return _AGENT_MODES.get()
 
 
 def approval_outcome(code: str, succeeded: bool | None = None) -> bool | None:
@@ -272,8 +280,9 @@ def preflight_access(
     selected_modules: Iterable[str] = (),
     attached_paths: Iterable[str] = (),
     enabled_ids: Iterable[str] | None = None,
+    enforce_policy: bool = False,
 ) -> ModuleAccessDecision | None:
-    if not access_policy_enabled(settings):
+    if not enforce_policy and not access_policy_enabled(settings):
         return None
     with phase("module_access"):
         control = (
@@ -536,7 +545,16 @@ def guard_chat_ingress(function):
             if arguments.get("fn_chunk"):
                 arguments["fn_chunk"](response)
             return response
-        with bind_module_access(decision), bind_agent_mode(str(cleaned.get("agent_mode", ""))):
+        from core.attachment_context import bind_attachment_names
+
+        with (
+            bind_module_access(decision),
+            bind_agent_mode(
+                str(cleaned.get("agent_mode", "")),
+                work_agents=cleaned.get("work_agents", ()) if get_settings().agent.enabled else (),
+            ),
+            bind_attachment_names(cleaned),
+        ):
             return function(cleaned, *args, **kwargs)
 
     return guarded
@@ -574,7 +592,11 @@ def guard_react_ingress(function):
         from core.settings import get_settings
 
         if current_access() is None and not access_policy_enabled(get_settings()):
-            return function(prompt, *args, **kwargs)
+            with bind_agent_mode(
+                str(prompt.get("agent_mode", "")),
+                work_agents=prompt.get("work_agents", ()) if get_settings().agent.enabled else (),
+            ):
+                return function(prompt, *args, **kwargs)
         bound = call_signature.bind_partial(prompt, *args, **kwargs)
         # Uma tarefa já criada converte cancelamento em checkpoint pausado;
         # respostas comuns continuam falhando cedo com OperationCancelled.
@@ -593,7 +615,16 @@ def guard_react_ingress(function):
             )
         elif decision is not None and "history" not in bound.arguments:
             bound.arguments["history"] = cleaned.get("historico") or []
-        with bind_module_access(decision), bind_agent_mode(str(cleaned.get("agent_mode", ""))):
+        from core.attachment_context import bind_attachment_names
+
+        with (
+            bind_module_access(decision),
+            bind_agent_mode(
+                str(cleaned.get("agent_mode", "")),
+                work_agents=cleaned.get("work_agents", ()) if get_settings().agent.enabled else (),
+            ),
+            bind_attachment_names(cleaned),
+        ):
             return function(*bound.args, **bound.kwargs)
 
     return guarded

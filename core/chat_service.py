@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -30,6 +30,7 @@ from core.chat_outputs import OutputAttachmentStore, collect_outputs
 from core.chat_request_ledger import ChatRequestLedger
 from core.chat_scheduling import QueueScheduler, queue_priority
 from core.conversations import ConversationManager, get_conversation_manager
+from core.device_access import current_device_guard
 from core.message_intent import strip_task_prefix
 from core.module_access import ModuleAccessDecision
 from core.module_access_context import (
@@ -107,6 +108,7 @@ class ChatJob:
     access_sources: list[str] | None = field(default=None, repr=False)
     principal: Any = field(default=None, repr=False)
     principal_resolver: Any = field(default=None, repr=False)
+    device_guard: Any = field(default=None, repr=False)
     lane: str = "model"
 
     def public_dict(self) -> dict[str, Any]:
@@ -195,6 +197,7 @@ class ChatCoordinator:
         self._request_ledger = ChatRequestLedger(settings.data_dir)
         self._active_job_id = ""
         self._lock = threading.RLock()
+        self._lifecycle_lock = threading.Lock()
         self._closed = False
         if any(
             not 1 <= limit <= 64
@@ -279,13 +282,20 @@ class ChatCoordinator:
             else ""
         )
         with bind_metrics(metrics), phase("routing", metrics=metrics):
+            requested_modules: Iterable[str] = access_modules or ()
+            if work_mode and source == "web" and work_approval_mode == "full_access":
+                from core.module_access_context import permitted_modules
+
+                # Full Access grants all ready modules this principal can actually use.
+                requested_modules = permitted_modules(self.settings, enabled_module_ids)
             access = preflight_access(
                 clean_message,
                 settings=self.settings,
                 scope=conversation_id or "new-turn",
-                selected_modules=access_modules or (),
+                selected_modules=requested_modules,
                 attached_paths=tuple(str(item.path) for item in stored_attachments),
                 enabled_ids=enabled_module_ids,
+                enforce_policy=work_mode and source == "web",
             )
             if access is not None:
                 clean_message = access.request.command
@@ -432,6 +442,7 @@ class ChatCoordinator:
                 access=access,
                 principal=principal,
                 principal_resolver=current_resolver(),
+                device_guard=current_device_guard(),
             )
             self._jobs[job.id] = job
             if request_id:
@@ -613,19 +624,43 @@ class ChatCoordinator:
     def shutdown(self) -> None:
         from core.resource_access import bind_principal
 
-        with self._lock:
-            self._closed = True
-            self._pending.clear()
-            self._read_pending.clear()
-            for job in self._jobs.values():
-                if job.status not in self._TERMINAL_STATUSES:
-                    job.cancel_event.set()
-                    if job.future and job.future.cancel():
-                        # O encerramento administrativo apenas finaliza o job do seu dono.
-                        with bind_principal(job.principal):
-                            self._finish_cancelled(job)
-        self._executor.shutdown(wait=False, cancel_futures=True)
-        self._read_executor.shutdown(wait=False, cancel_futures=True)
+        with self._lifecycle_lock:
+            with self._lock:
+                self._closed = True
+                self._pending.clear()
+                self._read_pending.clear()
+                for job in self._jobs.values():
+                    if job.status not in self._TERMINAL_STATUSES:
+                        job.cancel_event.set()
+                        if job.future and job.future.cancel():
+                            # O encerramento administrativo apenas finaliza o job do seu dono.
+                            with bind_principal(job.principal):
+                                self._finish_cancelled(job)
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._read_executor.shutdown(wait=False, cancel_futures=True)
+
+    def _resume(self) -> None:
+        with self._lifecycle_lock:
+            with self._lock:
+                if not self._closed:
+                    return
+                if any(job.status not in self._TERMINAL_STATUSES for job in self._jobs.values()):
+                    raise ChatBusyError("Aguarde o encerramento dos pedidos antes de reiniciar.")
+            # Terminal status precedes worker cleanup. Join outside the job lock
+            # so the previous drainers can finish before new executors exist.
+            self._executor.shutdown(wait=True, cancel_futures=True)
+            self._read_executor.shutdown(wait=True, cancel_futures=True)
+            with self._lock:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="CelsiusWebChat"
+                )
+                self._read_executor = ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="CelsiusLocalRead"
+                )
+                self._draining = False
+                self._read_draining = False
+                self._active_job_id = ""
+                self._closed = False
 
     def _resolve_conversation(self, conversation_id: str) -> dict[str, Any]:
         if not conversation_id:
@@ -656,9 +691,11 @@ class ChatCoordinator:
         deadline = deadline_for_intent(
             job.intent, job.agent_mode, question=message, settings=self.settings
         )
+        from core.device_access import bind_device_guard
         from core.resource_access import LOCAL, bind_principal
 
         with (
+            bind_device_guard(job.device_guard),
             bind_principal(job.principal or LOCAL, job.principal_resolver),
             bind_metrics(job.metrics),
             bind_control(job.cancel_event.is_set, deadline),
@@ -870,11 +907,7 @@ class ChatCoordinator:
             job.metrics.finish()
             with self._lock:
                 job.access_sources = access_metadata(job.access).get("access_modules", [])
-                job.status = (
-                    "failed"
-                    if job.metrics.response_state in {"error", "no_visible_answer"}
-                    else "completed"
-                )
+                job.status = "failed" if incomplete else "completed"
                 if job.status == "failed":
                     job.error = "O modelo não concluiu uma resposta válida."
                 job.completed_at = _now_iso()
@@ -894,6 +927,8 @@ class ChatCoordinator:
         except (ChatCancelled, OperationCancelled):
             self._finish_cancelled(job)
         except OperationTimeoutError as exc:
+            job.metrics.response_state = "incomplete"
+            job.metrics.finish()
             text = str(exc)
             if job.response.strip():
                 text = job.response + "\n\n" + text
@@ -901,7 +936,13 @@ class ChatCoordinator:
                 job.conversation_id,
                 "assistant",
                 text,
-                metadata={"job_id": job.id, "incomplete": True, **access_metadata(job.access)},
+                metadata={
+                    "source": job.source,
+                    "job_id": job.id,
+                    "incomplete": True,
+                    "timings": job.metrics.public_dict(),
+                    **access_metadata(job.access),
+                },
             )
             with self._lock:
                 job.access_sources = access_metadata(job.access).get("access_modules", [])
@@ -911,6 +952,8 @@ class ChatCoordinator:
                 job.response = text
             self.event_hub.publish("chat.failed", {"job_id": job.id, "error": str(exc)})
         except BaseException as exc:
+            job.metrics.response_state = "error"
+            job.metrics.finish()
             failure_text = "Não foi possível concluir a resposta: " + str(exc)
             if job.response.strip():
                 failure_text = job.response + "\n\n" + failure_text
@@ -924,7 +967,13 @@ class ChatCoordinator:
                 job.conversation_id,
                 "assistant",
                 failure_text,
-                metadata={"job_id": job.id, "incomplete": True, **access_metadata(job.access)},
+                metadata={
+                    "source": job.source,
+                    "job_id": job.id,
+                    "incomplete": True,
+                    "timings": job.metrics.public_dict(),
+                    **access_metadata(job.access),
+                },
             )
             self.event_hub.publish(
                 "chat.failed",
@@ -943,6 +992,8 @@ class ChatCoordinator:
 
         with self._lock:
             partial = str(job.response or "")
+            job.metrics.response_state = "cancelled"
+            job.metrics.finish()
         self.attachments.discard(job.attachment_ids)
         payload: dict[str, Any] = {"job_id": job.id, "attachments": job.attachments}
         if not partial.strip():
@@ -950,9 +1001,11 @@ class ChatCoordinator:
         if partial.strip():
             text = marcar_interrompida(partial)
             metadata: dict[str, Any] = {
-                "source": "web",
+                "source": job.source,
                 "job_id": job.id,
                 "interrupted": True,
+                "incomplete": True,
+                "timings": job.metrics.public_dict(),
                 **access_metadata(job.access),
             }
             # Um arquivo feito antes da parada ainda vale guardar.

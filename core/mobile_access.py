@@ -55,7 +55,7 @@ def ensure_mobile_token(current: str = "") -> str:
     return secrets.token_urlsafe(24)
 
 
-def rotate_mobile_token(settings: Any, current: str | None = None) -> str:
+def rotate_mobile_token(settings: Any, current: str | None = None, *, force: bool = False) -> str:
     """Retorna um token de pareamento, gerando de novo quando falta ou vence.
 
     ``settings.mobile.token_rotation_days`` controla a idade máxima (0 ou valor
@@ -64,7 +64,7 @@ def rotate_mobile_token(settings: Any, current: str | None = None) -> str:
     """
     max_age_days = int(getattr(settings.mobile, "token_rotation_days", 30))
     token = (current or settings.mobile.pairing_token or "").strip()
-    if max_age_days <= 0:
+    if max_age_days <= 0 and not force:
         return token or secrets.token_urlsafe(24)
 
     issued = None
@@ -75,7 +75,7 @@ def rotate_mobile_token(settings: Any, current: str | None = None) -> str:
 
     now = dt.datetime.now(dt.timezone.utc)
     expired = issued is not None and (now - issued).total_seconds() >= max_age_days * 86400
-    stale = not token or expired
+    stale = force or not token or expired
     if stale:
         token = secrets.token_urlsafe(24)
         settings.mobile.pairing_token = token
@@ -216,6 +216,11 @@ class MobileAccessServer:
         web_pairing_code_callback: PairingCodeCallback | None = None,
         attachment_callback: Callable[[str], "StoredAttachment"] | None = None,
         access_callback: Callable[[], None] | None = None,
+        device_store=None,
+        owner_id: str = "local",
+        owner_auth_version: int = 0,
+        pairing_ttl_seconds: int = 120,
+        session_ttl_seconds: int = 12 * 3600,
     ):
         self.host = host
         self.port = port
@@ -232,6 +237,11 @@ class MobileAccessServer:
         self.web_pairing_code_callback = web_pairing_code_callback
         self.attachment_callback = attachment_callback
         self.access_callback = access_callback
+        self.device_store = device_store
+        self.owner_id = owner_id
+        self.owner_auth_version = owner_auth_version
+        self.pairing_ttl_seconds = max(1, min(pairing_ttl_seconds, 300))
+        self.session_ttl_seconds = max(1, min(session_ttl_seconds, 30 * 86400))
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._response_lock = threading.Lock()
@@ -284,7 +294,16 @@ class MobileAccessServer:
             if now < self._display_pairing_expires_at:
                 return
             self._display_pairing_code = secrets.token_urlsafe(24)
-            self._display_pairing_expires_at = now + 120
+            if self.device_store is not None:
+                self._display_pairing_code = self.device_store.issue_pairing(
+                    self.owner_id,
+                    self.owner_auth_version,
+                    purpose="companion",
+                    label="Celular",
+                    ttl=self.pairing_ttl_seconds,
+                    session_ttl=self.session_ttl_seconds,
+                )
+            self._display_pairing_expires_at = now + self.pairing_ttl_seconds
             self._pairing_codes[self._display_pairing_code] = self._display_pairing_expires_at
 
     def _purge_auth(self) -> None:
@@ -295,6 +314,14 @@ class MobileAccessServer:
         self._sessions = {token: expiry for token, expiry in self._sessions.items() if expiry > now}
 
     def _issue_pairing_code(self) -> str:
+        if self.device_store is not None:
+            return self.device_store.issue_pairing(
+                self.owner_id,
+                self.owner_auth_version,
+                purpose="companion",
+                ttl=self.pairing_ttl_seconds,
+                session_ttl=self.session_ttl_seconds,
+            )
         with self._auth_lock:
             self._purge_auth()
             code = secrets.token_urlsafe(24)
@@ -302,6 +329,13 @@ class MobileAccessServer:
             return code
 
     def _exchange_pairing_code(self, code: str) -> str:
+        if self.device_store is not None:
+            session = self.device_store.exchange_pairing(
+                code, purpose="companion", owner_id=self.owner_id
+            )
+            if session and secrets.compare_digest(code, self._display_pairing_code):
+                self._display_pairing_expires_at = 0.0
+            return session
         with self._auth_lock:
             self._purge_auth()
             if not self._pairing_codes.pop(code, None):
@@ -313,9 +347,24 @@ class MobileAccessServer:
             return session
 
     def _valid_session(self, token: str) -> bool:
+        if self.device_store is not None:
+            return bool(
+                self.device_store.validate_credential(
+                    token, purpose="companion", owner_id=self.owner_id
+                )
+            )
         with self._auth_lock:
             self._purge_auth()
             return bool(token and token in self._sessions)
+
+    def revoke_credentials(self, token: str) -> None:
+        if self.device_store is not None:
+            self.device_store.revoke_pairing_devices()
+        with self._auth_lock:
+            self.token = ensure_mobile_token(token)
+            self._sessions.clear()
+            self._pairing_codes.clear()
+            self._display_pairing_expires_at = 0.0
 
     def start(self) -> "MobileAccessServer":
         if self._httpd is not None:
@@ -475,7 +524,9 @@ class MobileAccessServer:
                         )
                         return
                     try:
-                        stored = server_ref.attachment_callback(attachment_id)
+                        stored = self._call_authorized(
+                            server_ref.attachment_callback, attachment_id
+                        )
                         source = stored.path.open("rb")
                     except (OSError, ValueError, PermissionError):
                         self._send_json(
@@ -588,7 +639,7 @@ class MobileAccessServer:
 
                 response_version = server_ref.latest_response()["version"]
                 try:
-                    result = server_ref.command_callback(message, source)
+                    result = self._call_authorized(server_ref.command_callback, message, source)
                 except Exception as exc:
                     logger.exception("Falha ao entregar comando movel: %s", exc)
                     self._send_json(
@@ -648,7 +699,9 @@ class MobileAccessServer:
 
                 response_version = server_ref.latest_response()["version"]
                 try:
-                    result = server_ref.voice_command_callback(audio, mime_type)
+                    result = self._call_authorized(
+                        server_ref.voice_command_callback, audio, mime_type
+                    )
                 except Exception as exc:
                     logger.exception("Falha ao processar voz movel: %s", exc)
                     self._send_json(
@@ -685,15 +738,29 @@ class MobileAccessServer:
             def _authorized(self) -> bool:
                 auth = self.headers.get("Authorization", "")
                 expected_auth = f"Bearer {server_ref.token}"
-                valid = secrets.compare_digest(auth, expected_auth) or server_ref._valid_session(
-                    self._session_cookie()
-                )
+                if server_ref.device_store is not None:
+                    credential = (
+                        auth.removeprefix("Bearer ").strip() if auth else self._session_cookie()
+                    )
+                    valid = server_ref._valid_session(credential)
+                    self._device_guard = lambda: server_ref._valid_session(credential)
+                else:
+                    valid = secrets.compare_digest(
+                        auth, expected_auth
+                    ) or server_ref._valid_session(self._session_cookie())
                 if valid and server_ref.access_callback:
                     try:
                         server_ref.access_callback()
                     except PermissionError:
                         return False
                 return valid
+
+            def _call_authorized(self, callback, *args):
+                from core.device_access import bind_device_guard, check_device_authorization
+
+                with bind_device_guard(getattr(self, "_device_guard", None)):
+                    check_device_authorization()
+                    return callback(*args)
 
             @staticmethod
             def _is_web_proxy_path(path: str) -> bool:
@@ -931,6 +998,18 @@ def start_for_settings(
     attachment_callback: Callable[[str], "StoredAttachment"] | None = None,
 ) -> tuple[MobileAccessServer, str]:
     """Inicia o servidor móvel com as configs; retorna (servidor, aviso)."""
+    from core.resource_access import current_principal
+    from core.users import UserService
+
+    users = UserService(data_dir=settings.data_dir)
+    principal = current_principal()
+    if users.has_registered_users() and principal.id == "local":
+        raise PermissionError(
+            "Entre na conta administradora pela interface web para parear o celular."
+        )
+    if principal.role != "admin":
+        raise PermissionError("Pareamento restrito ao administrador.")
+    owner = users.get_user(principal.id) if principal.id != "local" else None
     host = settings.mobile.host if settings.mobile.allow_lan else "127.0.0.1"
     cert_file = None
     key_file = None
@@ -962,6 +1041,11 @@ def start_for_settings(
             web_proxy_url=web_proxy_url,
             web_pairing_code_callback=web_pairing_code_callback,
             attachment_callback=attachment_callback,
+            device_store=users.device_store,
+            owner_id=principal.id,
+            owner_auth_version=owner.auth_version if owner else 0,
+            pairing_ttl_seconds=getattr(settings.mobile, "pairing_ttl_seconds", 120),
+            session_ttl_seconds=getattr(settings.mobile, "session_ttl_seconds", 12 * 3600),
         )
 
     server = build(use_https)

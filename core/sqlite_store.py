@@ -62,7 +62,7 @@ SCHEMAS: tuple[str, ...] = (INVENTORY_SCHEMA, MEMORY_SCHEMA)
 #: Current schema version tracked in ``PRAGMA user_version``. Each target entry
 #: runs only when the database is at an older version, so schema changes can be
 #: shipped incrementally without dropping user data.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _MEMORY_ORIGIN_MIGRATION = (
     "ALTER TABLE memories ADD COLUMN origem TEXT NOT NULL DEFAULT 'usuario';"
@@ -98,6 +98,12 @@ _MIGRATION_STEPS: tuple[tuple[int, str], ...] = (
     (2, _MEMORY_ORIGIN_MIGRATION),
     (3, _INVENTORY_STATE_MIGRATION),
     (4, _MEMORY_STATE_MIGRATION),
+    (
+        5,
+        "ALTER TABLE memories ADD COLUMN scope_version INTEGER NOT NULL DEFAULT 0;"
+        "ALTER TABLE memories ADD COLUMN scope TEXT NOT NULL DEFAULT 'legacy';"
+        "ALTER TABLE memories ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';",
+    ),
 )
 
 _INVENTORY_ITEMS_EMPTY = "SELECT 1 FROM inventory_items LIMIT 1"
@@ -114,7 +120,7 @@ _MOVEMENT_INSERT = (
     "(id, item_id, item_nome, tipo, quantidade, quantidade_anterior, "
     "quantidade_nova, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
-_MEMORY_INSERT = "INSERT INTO memories (texto, data) VALUES (?, ?)"
+_MEMORY_INSERT = "INSERT INTO memories (texto, data, origem, conversation_id) VALUES (?, ?, ?, ?)"
 
 
 def db_path_for(json_path: Path) -> Path:
@@ -263,6 +269,23 @@ def init_schema(connection: sqlite3.Connection) -> None:
     version = current_schema_version(connection)
     for target, script in _MIGRATION_STEPS:
         if version < target:
+            if (
+                target == 5
+                and not connection.in_transaction
+                and (not isinstance(connection, _StoreConnection) or connection._intent is None)
+            ):
+                connection.executescript(
+                    "BEGIN IMMEDIATE;" + script + f"PRAGMA user_version = {target};COMMIT;"
+                )
+                version = target
+                continue
+            if target == 5:
+                if not connection.in_transaction:
+                    connection.execute("BEGIN IMMEDIATE")
+                _execute_schema(connection, script)
+                connection.execute(f"PRAGMA user_version = {target}")
+                version = target
+                continue
             if isinstance(connection, _StoreConnection) and connection._intent is not None:
                 _execute_schema(connection, script)
             else:
@@ -453,7 +476,13 @@ def migrate_inventory_json(json_path: Path, connection: sqlite3.Connection) -> b
 def migrate_memories_json(json_path: Path, connection: sqlite3.Connection) -> bool:
     """Import legacy ``memorias.json`` entries into an empty database."""
     path = Path(json_path)
-    if not path.exists() or _has_rows(connection, _MEMORIES_EMPTY):
+    if connection.execute("SELECT 1 FROM memory_meta WHERE key='legacy_imported'").fetchone():
+        return False
+    if _has_rows(connection, _MEMORIES_EMPTY):
+        connection.execute("INSERT OR IGNORE INTO memory_meta VALUES ('legacy_imported', 1)")
+        return False
+    if not path.exists():
+        connection.execute("INSERT OR IGNORE INTO memory_meta VALUES ('legacy_imported', 1)")
         return False
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -465,10 +494,16 @@ def migrate_memories_json(json_path: Path, connection: sqlite3.Connection) -> bo
         if isinstance(memory, dict):
             connection.execute(
                 _MEMORY_INSERT,
-                (str(memory.get("texto") or ""), str(memory.get("data") or "")),
+                (
+                    str(memory.get("texto") or ""),
+                    str(memory.get("data") or ""),
+                    str(memory.get("origem") or "usuario"),
+                    str(memory.get("conversation_id") or ""),
+                ),
             )
         else:
-            connection.execute(_MEMORY_INSERT, (str(memory), ""))
+            connection.execute(_MEMORY_INSERT, (str(memory), "", "usuario", ""))
+    connection.execute("INSERT OR IGNORE INTO memory_meta VALUES ('legacy_imported', 1)")
     return _has_rows(connection, _MEMORIES_EMPTY)
 
 

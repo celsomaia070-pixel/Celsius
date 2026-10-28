@@ -728,12 +728,12 @@ class TestResponseSafety:
         assert "".join(output) == "\n\nA capital do Brasil e Paris."
         assert stream_filter.finish() == ""
 
-    def test_reasoning_stream_filter_finish_flushes_when_no_marker(self):
+    def test_reasoning_stream_filter_finish_discards_unclosed_private_text(self):
         from ai.react import _ReasoningStreamFilter
 
         stream_filter = _ReasoningStreamFilter(assume_reasoning=True)
-        assert stream_filter.feed("Resposta direta sem marcador.") == ""
-        assert stream_filter.finish() == "Resposta direta sem marcador."
+        assert stream_filter.feed("Raciocinio privado sem fechamento.") == ""
+        assert stream_filter.finish() == ""
 
     def test_is_reasoning_model_detects_heretic_family(self):
         from ai.react import _is_reasoning_model

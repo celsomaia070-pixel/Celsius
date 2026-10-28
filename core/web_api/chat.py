@@ -44,26 +44,26 @@ class ChatMessageRequest(BaseModel):
 
 @router.get("/access-modules")
 async def access_modules(request: Request) -> dict:
-    from core.module_access_context import access_policy_enabled, module_access_choices
+    from core.module_access_context import module_access_choices
 
+    # Work manages permissions per request, even without the legacy
+    # explicit-module-access rollout flag used by traditional chat.
     settings = request.app.state.settings
-    active = access_policy_enabled(settings)
-    return {
-        "ok": True,
-        "enabled": active,
-        "items": module_access_choices(settings) if active else [],
-    }
+    return {"ok": True, "enabled": True, "items": module_access_choices(settings)}
 
 
 @router.get("/conversations")
 async def list_conversations(request: Request) -> dict:
-    return {"ok": True, "items": request.app.state.chat_coordinator.list_conversations()}
+    items = await run_in_threadpool(request.app.state.chat_coordinator.list_conversations)
+    return {"ok": True, "items": items}
 
 
 @router.get("/conversations/{conversation_id}")
 async def get_conversation(conversation_id: str, request: Request) -> dict:
     try:
-        conversation = request.app.state.chat_coordinator.get_conversation(conversation_id)
+        conversation = await run_in_threadpool(
+            request.app.state.chat_coordinator.get_conversation, conversation_id
+        )
     except ChatNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True, "conversation": conversation}
@@ -72,7 +72,9 @@ async def get_conversation(conversation_id: str, request: Request) -> dict:
 @router.delete("/conversations/{conversation_id}")
 async def delete_conversation(conversation_id: str, request: Request) -> dict:
     try:
-        deleted = request.app.state.chat_coordinator.delete_conversation(conversation_id)
+        deleted = await run_in_threadpool(
+            request.app.state.chat_coordinator.delete_conversation, conversation_id
+        )
     except ChatBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ChatNotFoundError as exc:
@@ -182,7 +184,7 @@ async def rate_message(
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str, request: Request) -> dict:
     try:
-        job = request.app.state.chat_coordinator.get_job(job_id)
+        job = await run_in_threadpool(request.app.state.chat_coordinator.get_job, job_id)
     except ChatNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True, "job": job}
@@ -191,7 +193,7 @@ async def get_job(job_id: str, request: Request) -> dict:
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job_id: str, request: Request) -> dict:
     try:
-        job = request.app.state.chat_coordinator.cancel(job_id)
+        job = await run_in_threadpool(request.app.state.chat_coordinator.cancel, job_id)
     except ChatNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True, "job": job}

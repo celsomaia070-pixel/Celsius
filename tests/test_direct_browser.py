@@ -125,6 +125,35 @@ def test_browser_refusal_is_reported_as_task_failure(browser_chat, monkeypatch):
     assert failed["steps"][0]["status"] == "failed"
 
 
+def test_explicit_account_grant_preserves_single_approved_effect(browser_chat, monkeypatch):
+    import webbrowser
+
+    from core.resource_access import bind_principal, personal_scope, principal_for_user
+    from core.users import UserService
+
+    coordinator, store = browser_chat
+    users = UserService(coordinator.settings.data_dir)
+    users.register("owner@synthetic.test", "synthetic-password")
+    member = users.register(
+        "member@synthetic.test",
+        "synthetic-password",
+        module_permissions={"knowledge": ["read", "execute"]},
+    )
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    with bind_principal(principal_for_user(member), users.get_user):
+        initial = send(coordinator, "TAREFA: Abra o YouTube em Tim Maia")
+        task = store.list(personal_scope(initial["conversation_id"]))[0]
+        assert task["status"] == "waiting_confirmation" and not opened
+        command = "AUTORIZAR " + task["steps"][0]["approval_code"]
+        approved = send(coordinator, command, initial["conversation_id"])
+        assert opened == ["https://www.youtube.com/results?search_query=Tim+Maia"], approved[
+            "response"
+        ]
+        send(coordinator, command, initial["conversation_id"])
+        assert len(opened) == 1
+
+
 def test_non_task_browser_request_does_not_use_legacy_homepage_shortcut(browser_chat, monkeypatch):
     import webbrowser
 

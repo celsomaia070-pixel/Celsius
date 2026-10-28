@@ -16,6 +16,7 @@ from core.modules import (
     suggest_modules_for_company,
 )
 from core.tts import available_tts_profiles, normalize_tts_provider, tts_profile_info
+from core.web_api.auth_users import require_admin
 
 router = APIRouter(tags=["settings"])
 
@@ -239,7 +240,7 @@ async def get_settings_endpoint(request: Request) -> dict[str, Any]:
         enabled=bool(getattr(mobile, "enabled", False)),
         host=getattr(mobile, "host", "0.0.0.0") or "0.0.0.0",  # nosec B104
         port=int(getattr(mobile, "port", 8787) or 8787),
-        pairing_token=getattr(mobile, "pairing_token", "") or "",
+        pairing_token="",
         allow_lan=bool(getattr(mobile, "allow_lan", False)),
         voice_commands_enabled=bool(getattr(mobile, "voice_commands_enabled", True)),
         use_https=bool(getattr(mobile, "use_https", True)),
@@ -318,6 +319,9 @@ async def put_settings_endpoint(
     """Persist settings payload. Matches the ConfiguracoesDialog field layout."""
     settings = request.app.state.settings
 
+    if payload.mobile.pairing_token:
+        raise HTTPException(status_code=422, detail="Use a rotação administrativa do token mobile.")
+
     # --- Customer ---
     customer_data = payload.customer.model_dump()
     settings.customer.apply_storage(customer_data, preserve_explicit=True)
@@ -334,6 +338,7 @@ async def put_settings_endpoint(
 
     # --- Mobile ---
     mobile_data = payload.mobile.model_dump()
+    mobile_data.pop("pairing_token", None)
     settings.mobile.apply_storage(mobile_data, preserve_explicit=True)
 
     # --- Notifications ---
@@ -418,14 +423,29 @@ async def post_modules_suggest(
 @router.post("/mobile/token/regenerate", tags=["settings"])
 async def post_mobile_token_regenerate(
     request: Request,
-    user: Any = Depends(_get_current_user),
+    user: Any = Depends(require_admin),
 ) -> dict[str, Any]:
     """Regenerate the mobile pairing token and persist settings."""
     settings = request.app.state.settings
-    new_token = rotate_mobile_token(settings=settings, current=settings.mobile.pairing_token)
-    settings.mobile.pairing_token = new_token
-    settings.save_local_preferences()
-    return {"ok": True, "pairing_token": new_token}
+    previous = settings.mobile.pairing_token, settings.mobile.pairing_token_issued_at
+    new_token = rotate_mobile_token(settings=settings, force=True)
+    try:
+        settings.save_local_preferences()
+    except Exception:
+        settings.mobile.pairing_token, settings.mobile.pairing_token_issued_at = previous
+        raise
+    request.app.state.access_token = new_token
+    from starlette.concurrency import run_in_threadpool
+
+    await run_in_threadpool(request.app.state.browser_sessions.revoke_all)
+    servers = getattr(request.app.state, "mobile_servers", {})
+    for server in servers.copy().values():
+        await run_in_threadpool(server.revoke_credentials, new_token)
+    if not servers:
+        server = getattr(request.app.state, "mobile_server", None)
+        if server is not None:
+            await run_in_threadpool(server.revoke_credentials, new_token)
+    return {"ok": True, "pairing_required": True}
 
 
 # ──────────────────────────────────────────────
@@ -436,7 +456,7 @@ async def post_mobile_token_regenerate(
 @router.post("/mobile/restart", tags=["settings"])
 async def post_mobile_restart(
     request: Request,
-    user: Any = Depends(_get_current_user),
+    user: Any = Depends(require_admin),
 ) -> dict[str, Any]:
     """Restart the local mobile access server (mirrors desktop gear 'Reiniciar acesso')."""
     ensure_mobile_access = request.app.state.ensure_mobile_access
@@ -445,12 +465,19 @@ async def post_mobile_restart(
 
     from core.mobile_access import get_lan_ip
 
-    pairing_code = request.app.state.browser_sessions.issue_pairing_code()
+    pairing_code = getattr(
+        server, "pairing_code", ""
+    ) or request.app.state.browser_sessions.issue_pairing_code(
+        owner_id=user.id, auth_version=user.auth_version
+    )
     query = urlencode({"pair": pairing_code})
     lan_ip = get_lan_ip()
     https = bool(server.use_https)
     authority = lan_ip if https else "127.0.0.1"
-    url = f"{'https' if https else 'http'}://{authority}:{server.port}/?{query}"
+    url = (
+        getattr(server, "url", "")
+        or f"{'https' if https else 'http'}://{authority}:{server.port}/?{query}"
+    )
 
     return {
         "ok": True,

@@ -7,11 +7,12 @@
     <meta name="theme-color" content="#f4f7f6">
     <title>Celsius Project AI</title>
     <link rel="icon" href="/app/assets/brand.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/app/assets/app.css?v=20261017.approvals-below-1">
-    <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261015.composer-3">
+    <link rel="stylesheet" href="/app/assets/app.css?v=20261018.jarvis-background-2">
+    <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261018.welcome-centered-1">
     <link rel="stylesheet" href="/app/assets/appearance.css?v=20261015.1">
     <link rel="stylesheet" href="/app/assets/composer.css?v=20261015.1">
     <link rel="stylesheet" href="/app/assets/response-actions.css?v=20261015.2">
+    <link rel="stylesheet" href="/app/assets/jarvis-orb.css?v=20261018.theme-adaptive-1">
   </head>
   <body data-theme="light">
     <!-- LOGIN SCREEN -->
@@ -208,11 +209,6 @@
           </div>
         </header>
 
-        <div class="jarvis-visual" id="jarvis-visual" data-state="idle" role="status" aria-live="polite" title="Arraste para mover. Clique duas vezes para voltar ao canto." hidden>
-          <canvas id="jarvis-canvas" width="220" height="220" aria-label="Jarvis, visualizador de atividade do Celsius"></canvas>
-          <span id="jarvis-status">Jarvis ativo</span>
-        </div>
-
         <aside class="agenda-alert" id="agenda-alert" role="alertdialog" aria-live="assertive" aria-labelledby="agenda-alert-title" hidden>
           <div class="agenda-alert-signal" aria-hidden="true"></div>
           <div class="agenda-alert-copy">
@@ -223,6 +219,10 @@
         </aside>
 
         <section class="chat-stage" id="chat-stage" aria-label="Conversa com o Celsius">
+          <div class="jarvis-visual" id="jarvis-visual" data-state="idle" aria-hidden="true" hidden>
+            <canvas id="jarvis-sky-canvas" width="800" height="500" aria-hidden="true"></canvas>
+            <canvas id="jarvis-canvas" width="640" height="640"></canvas>
+          </div>
           <div class="messages" id="messages" aria-live="polite">
             <div class="empty-state" id="empty-state">
               <svg class="home-waves" viewBox="0 0 1100 370" preserveAspectRatio="none" aria-hidden="true">
@@ -230,13 +230,6 @@
                 <path class="home-wave-mid" d="M0 290 C160 140 290 390 420 246 S530 195 660 285 S875 145 965 195 S1050 240 1100 248 L1100 370 L0 370Z"/>
                 <path class="home-wave-front" d="M0 326 C170 220 270 275 380 322 S590 386 735 278 S895 225 1100 303 L1100 370 L0 370Z"/>
               </svg>
-              <button type="button" class="home-jarvis-orb" id="home-jarvis-orb" title="Abrir visualizador Jarvis" aria-label="Ativar visualizador Jarvis">
-                <span class="home-orbit home-orbit-outer"></span>
-                <span class="home-orbit home-orbit-inner"></span>
-                <span class="home-orb-core"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M24 63c18-36 31-36 49 0 11 22 19 22 27 0"/></svg></span>
-              </button>
-              <strong class="home-identity">Celsius</strong>
-              <p class="home-identity-subtitle">Sua inteligência local</p>
               <h2>Como posso ajudar hoje?</h2>
               <p id="empty-subtitle">Fale ou digite um comando. Eu entendo e executo localmente no seu computador.</p>
             </div>
@@ -367,10 +360,18 @@
                 <option>Processando</option>
                 <option>Indexado</option>
                 <option>Revisar</option>
+                <option>Interrompido</option>
                 <option>Arquivado</option>
               </select>
             </label>
           </div>
+          <nav class="relationships-pagination documents-pagination" id="documents-pagination" aria-label="Páginas dos documentos" hidden>
+            <span id="documents-page-label" role="status" aria-live="polite"></span>
+            <div>
+              <button class="secondary-command" id="documents-previous" type="button" aria-controls="documents-list" disabled>Anterior</button>
+              <button class="secondary-command" id="documents-next" type="button" aria-controls="documents-list" disabled>Próxima</button>
+            </div>
+          </nav>
           <div class="documents-table-wrap">
             <table class="documents-table">
               <thead>
@@ -753,6 +754,26 @@
 
         <footer class="composer-band" id="composer-band">
           <div class="composer-wrap">
+            <div class="jarvis-controls" id="jarvis-controls" aria-label="Controles do Jarvis" hidden>
+              <span id="jarvis-status" role="status" aria-live="polite">Pronto para conversar</span>
+              <span id="jarvis-hint" class="visually-hidden">Toque no microfone para falar</span>
+              <button type="button" id="jarvis-sound" aria-label="Reagir ao som ambiente, sem enviar mensagens" aria-pressed="false" title="Reagir ao som ambiente (microfone)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 6v12M12 3v18M16 6v12M20 10v4"/></svg>
+              </button>
+              <button type="button" id="jarvis-speaker" aria-label="Ativar respostas por voz" aria-pressed="false" title="Respostas por voz">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-5 4H3v6h3l5 4V5ZM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg>
+              </button>
+              <button type="button" id="jarvis-microphone" aria-describedby="jarvis-hint" aria-label="Falar com o Jarvis" aria-pressed="false" title="Falar com o Jarvis">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>
+              </button>
+              <button type="button" id="jarvis-interrupt" aria-label="Interromper fala ou resposta" title="Interromper" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3"/></svg>
+              </button>
+              <button type="button" id="jarvis-close" aria-label="Desativar Jarvis" title="Desativar Jarvis">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+
             <div class="attachment-list" id="attachment-list" aria-live="polite"></div>
             <div class="composer-options" id="celsius-composer-options">
               <label class="model-control" title="Escolher o modelo usado nesta conversa">
@@ -771,7 +792,7 @@
                     <span>Voz</span>
                   </span>
                 </label>
-                <label class="mode-toggle" title="Mostrar o Jarvis durante o processamento e a fala">
+                <label class="mode-toggle" title="Ativar o Orb no fundo da conversa">
                   <input id="jarvis-toggle" type="checkbox">
                   <span class="mode-toggle-face">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l2-6 4 12 2-6h7"/></svg>
@@ -915,6 +936,15 @@
           <button class="secondary-command" id="profile-password-save" type="submit">Alterar senha</button>
         </div>
       </form>
+      <section class="profile-password" aria-labelledby="profile-devices-title">
+        <div class="profile-password-heading">
+          <strong id="profile-devices-title">Seus dispositivos</strong>
+          <span>Revogar um dispositivo encerra apenas o acesso dele.</span>
+        </div>
+        <button class="secondary-command" id="profile-devices-refresh" type="button">Atualizar dispositivos</button>
+        <p id="profile-devices-status" role="status"></p>
+        <div id="profile-devices-list"></div>
+      </section>
     </dialog>
 
     <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
@@ -1071,8 +1101,8 @@
             <input type="number" id="settings-mobile-port" value="8787" min="1">
           </div>
           <div class="settings-field">
-            <label>Token celular</label>
-            <input type="text" id="settings-mobile-token">
+            <label>Pareamento pelo QR Code administrativo</label>
+            <input type="text" id="settings-mobile-token" disabled placeholder="Token protegido">
           </div>
         </div>
 
@@ -1570,9 +1600,12 @@
     </dialog>
     <div class="toast-region" id="toast-region" aria-live="assertive"></div>
     <script src="/app/assets/appearance.js?v=20261015.1" defer></script>
-    <script src="/app/assets/app.js?v=20261017.approvals-below-1" defer></script>
-    <script src="/app/assets/response-actions.js?v=20261015.3" defer></script>
-    <script src="/app/assets/celsius-home.js?v=20261017.approvals-below-1" defer></script>
+    <script src="/app/assets/jarvis-orb.js?v=20261018.theme-adaptive-1" defer></script>
+    <script src="/app/assets/home-waves.js?v=20261018.1" defer></script>
+    <script src="/app/assets/voice-turn.js?v=20261018.2" defer></script>
+    <script src="/app/assets/app.js?v=20261027.document-completion-1" defer></script>
+    <script src="/app/assets/response-actions.js?v=20261018.jarvis-barge-meteors-1" defer></script>
+    <script src="/app/assets/celsius-home.js?v=20261018.welcome-dynamic-1" defer></script>
   </body>
 </html>
 

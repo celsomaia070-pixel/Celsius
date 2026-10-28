@@ -16,6 +16,7 @@ from core.circuit_breaker import (
     CircuitBreakerOpenError,
     get_circuit_breaker,
 )
+from core.local_analytics import csv_totals, customer_totals, last_pdf_page, quote_totals
 from core.metrics import MetricNames, get_metrics
 from core.operation_control import OperationTimeoutError, check_control
 from core.settings import get_settings
@@ -53,11 +54,13 @@ class Ferramenta:
 
         @wraps(funcao)
         def checked(*args, **kwargs):
+            from core.attachment_context import resolve_attachment_arguments
             from core.module_tool_access import enforce_tool_access
 
             arguments = call_signature.bind(*args, **kwargs).arguments
-            enforce_tool_access(nome, dict(arguments), settings=get_settings())
-            return funcao(*args, **kwargs)
+            resolved = resolve_attachment_arguments(nome, dict(arguments))
+            enforce_tool_access(nome, resolved, settings=get_settings())
+            return funcao(**resolved)
 
         self.funcao = checked
 
@@ -98,9 +101,11 @@ def _is_relative_to(path: Path, root: Path) -> bool:
 
 def _validate_path(path: str) -> Path:
     """Validate path exists and stays inside an authorized file root."""
+    from core.attachment_context import resolve_attachment_name
     from core.file_security import validate_agent_path
     from core.module_access_context import current_access
 
+    path = resolve_attachment_name(path)
     checked = validate_agent_path(path, settings=get_settings())
     decision = current_access()
     if decision is not None and str(checked) in decision.grant.attached_paths:
@@ -1809,6 +1814,37 @@ REGISTRO_FERRAMENTAS = [
         funcao=_tool_listar_arquivos,
     ),
     Ferramenta(
+        nome="consultar_totais_clientes",
+        descricao="Conta TODOS os clientes e ativos na base autorizada, sem limite de página.",
+        schema={"type": "object", "properties": {}},
+        funcao=customer_totals,
+    ),
+    Ferramenta(
+        nome="consultar_totais_orcamentos",
+        descricao="Soma em reais TODOS os orçamentos autorizados, com precisão decimal e sem paginação.",
+        schema={"type": "object", "properties": {}},
+        funcao=quote_totals,
+    ),
+    Ferramenta(
+        nome="analisar_csv",
+        descricao="Conta todas as linhas e soma colunas numéricas exatas do CSV autorizado, sem filtros. Não equivale a contar IDs distintos. Não envia linhas ao modelo.",
+        schema={
+            "type": "object",
+            "properties": {
+                "caminho": {"type": "string"},
+                "colunas": {"type": "array", "items": {"type": "string"}},
+                "pergunta": {"type": "string"},
+            },
+        },
+        funcao=csv_totals,
+    ),
+    Ferramenta(
+        nome="ler_ultima_pagina_pdf",
+        descricao="Lê a última página física de um PDF autorizado e informa o alcance real da leitura.",
+        schema={"type": "object", "properties": {"caminho": {"type": "string"}}},
+        funcao=last_pdf_page,
+    ),
+    Ferramenta(
         nome="ler_arquivo",
         descricao="Le arquivo de texto ou documento. Para PDF longo/digitalizado use paginas=8 e inicio=1 para ler por partes com OCR local; continue de next_page, extraindo e sintetizando as evidencias por lote, sem afirmar leitura total antes de atingir a ultima pagina. Para buscar assunto especifico em PDF pesquisavel use termo_busca. Se a leitura for parcial ou houver paginas sem texto, informe o limite. Texto comum: inicio e linhas.",
         schema={
@@ -2561,7 +2597,7 @@ def executar_ferramenta(
     nome: str,
     argumentos: dict,
     *,
-    require_approval: bool = False,
+    require_approval: bool = True,
     approval_scope: str = "",
     force_approval: bool = False,
     defer_post_control: bool = False,
@@ -2572,6 +2608,10 @@ def executar_ferramenta(
     Jev guard. The deterministic part of the guard lives in ``core.tool_policy``
     and is evaluated here, so a tool can never slip through because the decision
     server happened to be down.
+
+    Only trusted consumers of an already validated, one-time approval may
+    explicitly disable the approval prompt. Mode, identity and source checks
+    always run, including for those consumers.
     """
     metrics = get_metrics()
     ferramenta = obter_ferramenta(nome)
@@ -2583,9 +2623,14 @@ def executar_ferramenta(
     from core.module_tool_access import enforce_tool_access, is_authorized_local_consultation
 
     try:
+        from core.attachment_context import resolve_attachment_arguments
+
+        argumentos = resolve_attachment_arguments(nome, argumentos)
         enforce_tool_access(nome, argumentos, settings=get_settings())
     except PermissionError as exc:
         return ToolResult.failure(nome, ToolErrorCode.PERMISSION, str(exc))
+    except (ValueError, TypeError) as exc:
+        return ToolResult.failure(nome, ToolErrorCode.VALIDATION, str(exc))
 
     extra_approval = force_approval and not is_authorized_local_consultation(nome, argumentos)
     if require_approval and (extra_approval or assess_tool(nome, argumentos).requires_confirmation):

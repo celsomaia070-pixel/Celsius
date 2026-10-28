@@ -81,7 +81,18 @@ def plan_turn(
         return TurnPlan(intent, sources, "quick")
     if intent.kind == "control":
         return TurnPlan(intent, sources, "control")
-    if has_attachment or (access is not None and access.denial):
+    if access is not None and access.denial:
+        return TurnPlan(intent, sources)
+    from core.local_analytics import analytics_action
+
+    analytics = analytics_action(text, has_attachment=has_attachment)
+    if analytics is not None:
+        tool, args, source = analytics
+        if has_attachment or source in sources or allow_unscoped_reads:
+            intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+            path = "attachment_read" if has_attachment else "read"
+            return TurnPlan(intent, sources, path, tool, tuple(args.items()), source)
+    if has_attachment:
         return TurnPlan(intent, sources)
     student_report = student_report_arguments(text)
     if student_report is not None and (sources or allow_unscoped_reads):
@@ -132,7 +143,7 @@ def resolve_turn_mode(
         return get_mode(requested).id
     if plan.intent.kind in {"conversation", "general"} and not plan.intent.explicit_task:
         return "assistente" if work_mode else get_mode(requested).id
-    if plan.path in {"read", "student_report"}:
+    if plan.path in {"read", "student_report", "attachment_read"}:
         from core.settings import get_settings
 
         # Uma fonte exata tem precedência sobre pistas como «hoje», que sugerem web.

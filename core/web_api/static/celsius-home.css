@@ -181,13 +181,15 @@ body.celsius-home .chat-stage { background:transparent; }
 body.celsius-home .messages { padding:0; overflow-x:hidden; }
 body.celsius-home .empty-state {
   position:relative; width:100%; height:100%; min-height:0;
-  display:flex; justify-content:flex-start; align-items:center;
-  padding: clamp(55px, 6vh, 75px) 22px 2px;
+  display:flex; flex-direction:column; justify-content:center; align-items:center;
+  margin:0 auto; padding:0 clamp(20px, 5vw, 64px);
+  text-align:center; gap:12px;
   isolation:isolate; color:var(--c-ink);
 }
 .home-waves {
-  position:absolute; z-index:-1; top:45px; left:0;
-  width:100%; height: min(330px, 75%); pointer-events:none;
+  position:absolute; z-index:-1; top:50%; left:0;
+  transform:translateY(-50%);
+  width:100%; height:min(330px, 75%); pointer-events:none;
   filter:blur(.4px); opacity:.77;
   -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 26%,#000 58%,transparent 100%);
   mask-image:linear-gradient(to bottom,transparent 0%,#000 26%,#000 58%,transparent 100%);
@@ -196,33 +198,16 @@ body.celsius-home .empty-state {
 .home-wave-back { fill:var(--c-wave-back); }
 .home-wave-mid { fill:var(--c-wave-mid); }
 .home-wave-front { fill:var(--c-wave-front); }
-.home-jarvis-orb {
-  position:relative; z-index:1; display:grid; flex:0 0 auto;
-  width:134px; height:134px; place-items:center; cursor:pointer;
-  border:0; background:transparent; margin:0 0 12px;
-}
-.home-orbit { position:absolute; border:1px solid var(--c-stroke); border-radius:50%; pointer-events:none; }
-.home-orbit-outer { inset:-18px; opacity:.52; }
-.home-orbit-inner { inset:-2px; background:var(--c-wave-back); opacity:.63; }
-.home-orb-core {
-  z-index:1; width:118px; height:118px;
-  border-radius:50%; display:grid; place-items:center;
-  background:var(--c-orb);
-  box-shadow:0 14px 34px var(--c-orb-shadow), inset 2px 4px 12px rgba(255,255,255,.22);
-  transition:transform .25s ease, box-shadow .25s ease;
-}
-.home-jarvis-orb:hover .home-orb-core { transform:scale(1.045); box-shadow:0 20px 43px var(--c-orb-shadow); }
-.home-jarvis-orb svg { color:white; width:74px; height:74px; stroke-width:5; }
-.home-identity { font-size:39px; line-height:1.18; letter-spacing:-1.55px; color:var(--c-ink); }
-body.celsius-home .home-identity-subtitle {
-  margin:3px 0 0; font-size:19px; color:var(--c-secondary); line-height:1.4;
-}
 body.celsius-home .empty-state h2 {
-  margin:38px 0 9px; font-size:31px; line-height:1.18;
-  font-weight:750; letter-spacing:-.95px; color:var(--c-ink);
+  width:100%; max-width:740px; margin:0;
+  font-size:clamp(25px, 3vw, 36px); line-height:1.2;
+  font-weight:730; letter-spacing:-.9px; color:var(--c-ink);
+  text-wrap:balance;
 }
 body.celsius-home .empty-state #empty-subtitle {
-  font-size:14px; max-width:90%; line-height:1.45; color:var(--c-secondary);
+  width:100%; max-width:620px; margin:0;
+  font-size:15px; line-height:1.55; color:var(--c-secondary);
+  text-wrap:pretty;
 }
 body.celsius-design .composer-band {
   z-index:2; position:relative; border-top:0; background:transparent;
@@ -334,13 +319,8 @@ body.celsius-home .home-shortcut-grid {
 }
 @media (max-height: 810px) and (min-width: 821px) {
   .app-shell:not([hidden]) { margin:0; height:100dvh; }
-  body.celsius-home .empty-state { padding-top:5px; }
-  .home-jarvis-orb { width:95px; height:95px; margin-bottom:3px; }
-  .home-orb-core { width:83px; height:83px; }
-  .home-jarvis-orb svg { width:56px; height:56px; }
-  .home-identity { font-size:28px; }
-  body.celsius-home .home-identity-subtitle { font-size:14px; }
-  body.celsius-home .empty-state h2 { margin-top:12px; font-size:24px; }
+  body.celsius-home .empty-state { padding-block:8px; }
+  body.celsius-home .empty-state h2 { font-size:26px; }
   body.celsius-design .composer { min-height:122px; }
   body.celsius-home .home-shortcut-grid { margin-top:13px; gap:9px; }
   .home-shortcut { min-height:70px; padding:9px; }
@@ -355,14 +335,9 @@ body.celsius-home .home-shortcut-grid {
   .sidebar { padding:22px 16px; }
   .topbar { padding-inline:14px; }
   body.celsius-home .main-area { height:100dvh; }
-  body.celsius-home .empty-state { padding:15px 15px 0; }
-  .home-jarvis-orb { width:110px; height:110px; margin-bottom:0; }
-  .home-orb-core { height:95px; width:95px; }
-  .home-jarvis-orb svg { width:64px; height:64px; }
-  .home-identity { font-size:32px; }
-  body.celsius-home .home-identity-subtitle { font-size:15px; }
-  body.celsius-home .empty-state h2 { font-size:23px; margin-top:18px; }
-  body.celsius-home .empty-state #empty-subtitle { font-size:12px; }
+  body.celsius-home .empty-state { padding:12px 22px; }
+  body.celsius-home .empty-state h2 { font-size:clamp(23px, 4.7vw, 30px); }
+  body.celsius-home .empty-state #empty-subtitle { font-size:13px; }
   body.celsius-design .composer-band { padding:0 14px 12px; }
   body.celsius-home .home-shortcut-grid { grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:12px; gap:9px; max-height:31dvh; overflow-y:auto; }
   .home-shortcut { min-height:72px; padding:8px 10px; }
@@ -380,13 +355,8 @@ body.celsius-home .home-shortcut-grid {
 @media (max-width: 470px) {
   .privacy-state { min-width:0; width:auto; font-size:10px; padding-inline:9px; }
   .topbar #settings-btn { display:none; }
-  .home-jarvis-orb { width:75px; height:75px; }
-  .home-orb-core { width:66px; height:66px; }
-  .home-jarvis-orb svg { width:49px; height:49px; }
-  .home-identity { font-size:25px; }
-  body.celsius-home .home-identity-subtitle { font-size:12px; }
-  body.celsius-home .empty-state h2 { font-size:20px; margin-top:9px; }
-  body.celsius-home .empty-state #empty-subtitle { font-size:11px; }
+  body.celsius-home .empty-state h2 { font-size:22px; }
+  body.celsius-home .empty-state #empty-subtitle { font-size:12px; }
   body.celsius-home .home-shortcut-grid { max-height:29dvh; gap:6px; }
   .home-shortcut { gap:5px; padding:7px; }
   .home-tile-icon { flex:0 0 30px; height:30px; border-radius:9px; }
@@ -397,7 +367,7 @@ body.celsius-home .home-shortcut-grid {
   body.celsius-design .home-search-chip { left:89px; min-width:117px; font-size:9px; gap:4px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .home-shortcut, .home-orb-core { transition:none; }
+  .home-shortcut { transition:none; }
 }
 
 .home-window-controls { display:flex; gap:8px; align-items:center; }
@@ -408,7 +378,6 @@ body.celsius-home .home-shortcut-grid {
   line-height:1; user-select:none;
 }
 .sidebar-status-row .theme-switch { order:-1; }
-body.celsius-home .jarvis-visual:not([hidden]) { z-index:13; }
 @media (max-width: 1230px) {
   .home-window-controls { gap:5px; }
   .home-window-controls span { height:33px; width:33px; }

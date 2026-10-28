@@ -1,5 +1,7 @@
 """Regressoes da rota de resumo simples: nunca autoriza modulos da empresa."""
 
+import pytest
+
 from ai.engine import _simple_attached_summary
 from core.message_intent import classify_intent
 
@@ -38,3 +40,30 @@ def test_pdf_summary_does_not_intercept_enterprise_actions():
 def test_summary_needs_attachment_and_does_not_intercept_workers():
     assert not _route("Resuma o PDF anexado", document=False)
     assert not _route("Resuma o PDF anexado", workers=True)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Analise o PDF anexado em detalhes.",
+        "Faça uma análise do documento anexado.",
+        "Produza uma análise longa do PDF anexado, com 60 tópicos numerados e exemplos para cada tópico. Desenvolva detalhadamente cada tópico.",
+    ],
+)
+def test_read_only_attached_analysis_does_not_require_agent_catalog(question):
+    assert _route(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Analise meu estoque.",
+        "Analise o PDF e consulte meu estoque.",
+        "Analise o documento e compare com o cadastro de clientes.",
+        "Analise o arquivo e salve um relatório.",
+        "Analise o PDF e execute o código.",
+        "TAREFA: Analise o PDF anexado.",
+    ],
+)
+def test_attached_analysis_preserves_operational_route(question):
+    assert not _route(question)

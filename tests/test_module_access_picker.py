@@ -170,12 +170,13 @@ def test_feature_revocation_cannot_be_bypassed_by_a_prefix(picker, monkeypatch):
     assert "Sem permissão" in job["response"] and not picker.seen
 
 
-def test_rollout_off_catalog_remains_empty_and_legacy_chat_works(picker):
+def test_work_catalog_remains_available_when_legacy_rollout_is_off(picker):
+    expected = picker.client.get("/chat/access-modules").json()
     picker.settings.agent.explicit_module_access = False
     assert picker.client.get("/chat/access-modules").json() == {
         "ok": True,
-        "enabled": False,
-        "items": [],
+        "enabled": True,
+        "items": expected["items"],
     }
     response = picker.client.post("/chat/messages", json={"message": "quem é voce?"})
     assert response.status_code == 202

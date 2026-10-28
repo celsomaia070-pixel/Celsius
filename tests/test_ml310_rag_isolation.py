@@ -271,6 +271,7 @@ def test_role_change_between_ranking_and_delivery_prevents_release(service, monk
             is_active=True,
             role=SimpleNamespace(value="user"),
             module_permissions={"knowledge": ["read", "write"] if status["enabled"] else []},
+            module_permissions_version=1,
         )
 
     with bind_principal(principal, resolver=resolver), bind_module_access(allow("A", True)):

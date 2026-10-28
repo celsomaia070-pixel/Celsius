@@ -75,6 +75,21 @@ def general(tmp_path, monkeypatch):
     return engine, response, settings, state, calls, closed
 
 
+def test_full_document_summary_cannot_complete_from_partial_preview(general):
+    _, response, _, _, _, _ = general
+    metrics = TurnMetrics()
+    document = "PDF: 120 paginas\nPaginas amostradas: 1, 60, 120\nTrechos fictícios."
+    with bind_metrics(metrics):
+        result = response.answer_general(
+            {
+                "pergunta": "Resuma o PDF completo",
+                "_read_only_document_excerpt": document,
+            }
+        )
+    assert metrics.response_state == "incomplete"
+    assert "resumo integral solicitado não foi concluído" in result
+
+
 def test_detailed_answer_reserves_output_and_reports_numeric_budget(general):
     engine, _, _, state, calls, _ = general
     state.update(context=4096, counter=lambda messages: 1100)

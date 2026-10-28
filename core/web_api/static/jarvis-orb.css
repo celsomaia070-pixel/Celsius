@@ -1,0 +1,52 @@
+/* O desenho pertence ao fundo: nunca captura cliques ou seleção de texto. */
+#chat-stage.jarvis-active { isolation: isolate; }
+#chat-stage #jarvis-visual {
+  position: absolute; inset: 0; z-index: 0;
+  display: grid; place-items: center;
+  width: 100%; height: 100%; padding: 0;
+  border: 0; border-radius: 0; background: transparent;
+  box-shadow: none; filter: none; pointer-events: none;
+  overflow: hidden; opacity: .50;
+}
+#chat-stage #jarvis-canvas {
+  display: block; width: min(94%, 850px); height: auto;
+  max-height: 100%; aspect-ratio: 1; object-fit: contain;
+  pointer-events: none;
+}
+#chat-stage.jarvis-active > .messages {
+  position: relative; z-index: 1; background: transparent;
+}
+/* No tema claro, particulas escuras e menos opacas permanecem atras da leitura.
+   O modo escuro mantem o brilho original; as preferencias de aparencia
+   aplicam data-theme inclusive quando a paleta usa cores personalizadas. */
+body[data-theme="light"] #chat-stage #jarvis-visual { opacity: .49; }
+body[data-theme="dark"] #chat-stage #jarvis-visual { opacity: .8; }
+body.celsius-home[data-theme="light"] #chat-stage #jarvis-visual { opacity: .37; }
+body.celsius-home[data-theme="dark"] #chat-stage #jarvis-visual { opacity: .68; }
+#jarvis-controls {
+  display: flex; align-items: center; justify-content: center;
+  flex-wrap: wrap; gap: 6px; margin: 0 0 8px;
+  color: var(--muted); font-size: 11px;
+}
+#jarvis-controls #jarvis-status { margin-right: 5px; }
+#jarvis-controls button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); cursor: pointer;
+}
+#jarvis-controls button:hover { background: var(--surface-soft); color: var(--ink); }
+#jarvis-controls button[aria-pressed="true"] { color: var(--primary); background: var(--primary-soft); }
+#jarvis-controls button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#jarvis-controls button:disabled { opacity: .4; cursor: default; }
+#jarvis-controls svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+#jarvis-controls[hidden], #chat-stage #jarvis-visual[hidden] { display: none !important; }
+@media (max-width: 560px) {
+  #jarvis-controls button { width: 40px; height: 40px; }
+}
+
+/* Campo de meteoros sob a esfera e sob as mensagens, sem capturar eventos. */
+#chat-stage #jarvis-sky-canvas {
+  position:absolute; inset:0; width:100%; height:100%; z-index:0;
+  pointer-events:none;
+}
+#chat-stage #jarvis-canvas { position:relative; z-index:1; }

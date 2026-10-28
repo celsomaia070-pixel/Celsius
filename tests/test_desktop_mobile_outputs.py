@@ -52,7 +52,7 @@ def test_worker_captures_principal_and_emits_outputs_before_completion(
 ):
     import workers.ai_worker as native
 
-    alice = Principal("alice", "user")
+    alice = Principal("alice", "user", (("knowledge", ("read", "write")),))
     with bind_principal(alice):
         delivery = DesktopMobileOutputs(native_settings)
         worker = native.AIWorker(

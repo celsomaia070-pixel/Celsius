@@ -36,6 +36,7 @@ from ai.tools import (
 )
 from core.agent_modes import READ_CORE, READ_INVENTORY, filter_tools, get_mode
 from core.decisions import evaluate_tool_call, get_decision_client
+from core.model_releases import reasoning_stream_enabled
 from core.model_router import apply_model_tool_policy, get_multi_model_manager
 from core.module_access_context import (
     classify_access_intent as classify_intent,
@@ -852,6 +853,24 @@ def _executed_tool_names(messages: list[dict[str, Any]]) -> set[str]:
     return names
 
 
+def _attachment_only_question(question: str, prompt: dict) -> bool:
+    normalized = _normalized_text(question)
+    if not prompt.get("documento"):
+        return False
+    if re.search(
+        r"\b(?:exclu\w*|delet\w*|salv\w*|cadastr\w*|atualiz\w*|preench\w*|gerar|criar)\b",
+        normalized,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:apenas|somente|exclusivamente)\s+(?:(?:o|a|os|as)\s+)?(?:anexo|pdf|documento|arquivo)"
+            r"|\b(?:leia|resuma|extraia|analise)\b.*\b(?:pdf|documento|arquivo)\s+anexado\b",
+            normalized,
+        )
+    )
+
+
 def _try_direct_stock_list(question: str) -> str | None:
     """Answer stock listing/browsing queries directly with real data.
 
@@ -891,7 +910,9 @@ def _try_direct_stock_list(question: str) -> str | None:
         "materiais",
         "estoques",
     )
-    if not any(action in normalized for action in list_actions):
+    if not any(
+        re.search(rf"(?<!\w){re.escape(action)}(?!\w)", normalized) for action in list_actions
+    ):
         return None
     if not any(keyword in normalized for keyword in list_keywords):
         return None
@@ -1392,17 +1413,18 @@ class _ReasoningStreamFilter:
 
     def finish(self) -> str:
         if self._state == "undecided":
-            visible = self._buffer
+            candidate = self._buffer.lstrip().lower()
+            visible = (
+                ""
+                if candidate and any(tag.startswith(candidate) for tag in REASONING_OPEN_TAGS)
+                else self._buffer
+            )
             self._buffer = ""
             self._state = "visible"
             return visible
         if self._state == "hidden" and self._buffer.strip():
-            # Reasoning model that never emitted its closing marker: flush the
-            # buffer instead of dropping the answer entirely.
-            visible = self._buffer.strip()
             self._buffer = ""
-            self._state = "visible"
-            return visible
+            return ""
         self._buffer = ""
         return ""
 
@@ -1977,6 +1999,29 @@ def loop_react(
         youtube_open_arguments,
     )
 
+    if (
+        not texto_doc
+        and not attached_files
+        and not prompt_dict.get("anexos")
+        and not task_session
+        and not prompt_dict.get("disable_tools")
+        and all(
+            direct_tool_allowed(tool, prompt_dict.get("agent_mode"), prompt_dict.get("work_agents"))
+            for tool in ("entrada_estoque", "saida_estoque")
+        )
+    ):
+        # A known movement needs the catalog and human approval, not semantic tool retrieval.
+        with phase("module_read"):
+            movement_reply = _try_direct_stock_movement(pergunta, approval_scope=approval_scope)
+        if movement_reply:
+            check_control(should_cancel, prompt_dict.get("deadline"))
+            if fn_status:
+                fn_status("Preparando movimentacao do estoque...")
+            step = PassoReact("resposta", movement_reply)
+            if fn_passo:
+                fn_passo(step)
+            return movement_reply, [step]
+
     capabilities_format = capabilities_report_format(pergunta)
     if (
         capabilities_format
@@ -2243,6 +2288,9 @@ def loop_react(
         prompt_dict.get("documento") or prompt_dict.get("documentos_anexados")
     )
     required_local = _required_local_tools(pergunta)
+    attachment_only = _attachment_only_question(pergunta, prompt_dict)
+    if attachment_only:
+        required_local = {}
     if has_inline_document:
         # O conteúdo já fornecido dispensa nova leitura da base de documentos,
         # mas mantém as exigências de outros domínios (estoque, prazos etc.).
@@ -2296,7 +2344,9 @@ def loop_react(
 
     check_control(should_cancel, prompt_dict.get("deadline"))
     with phase("tool_selection"):
-        ferramentas_relevantes = _filtrar_ferramentas(pergunta, has_document=bool(texto_doc))
+        ferramentas_relevantes = (
+            [] if attachment_only else _filtrar_ferramentas(pergunta, has_document=bool(texto_doc))
+        )
     check_control(should_cancel, prompt_dict.get("deadline"))
     if prompt_dict.get("disable_tools"):
         ferramentas_relevantes = []
@@ -2622,7 +2672,7 @@ def loop_react(
         if fn_status:
             fn_status("Localizando os documentos na biblioteca autorizada...")
         check_control(should_cancel, prompt_dict.get("deadline"))
-        call = {
+        call: dict[str, Any] = {
             "id": "initial_document_catalog",
             "type": "function",
             "function": {"name": "listar_documentos_rag", "arguments": {}},
@@ -2862,20 +2912,6 @@ def loop_react(
                 "Confira os campos pendentes e a ultima ferramenta."
             )
 
-    direct_stock_movement = (
-        _try_direct_stock_movement(pergunta, approval_scope=approval_scope)
-        if not texto_doc and not task_session
-        else None
-    )
-    if direct_stock_movement:
-        if fn_status:
-            fn_status("Preparando movimentacao do estoque...")
-        step = PassoReact("resposta", direct_stock_movement)
-        passos.append(step)
-        if fn_passo:
-            fn_passo(step)
-        return direct_stock_movement, passos
-
     if chart_request and not task_session:
         if fn_status:
             fn_status("Gerando visualizacao local...")
@@ -3068,6 +3104,8 @@ def loop_react(
         if metrics:
             metrics.response_budget = context_info
         if output_tokens < min(128, requested_output):
+            if metrics is not None:
+                metrics.response_state = "incomplete"
             reason = "Contexto insuficiente para concluir; divida os documentos ou reduza o escopo."
             if task_session:
                 task_session.pause(reason, "failed")
@@ -3122,6 +3160,8 @@ def loop_react(
                 )
             except Exception as e:
                 span.set_attribute("error", str(e))
+                if metrics is not None:
+                    metrics.response_state = "error"
                 if task_session:
                     task_session.pause(f"Falha ao consultar o modelo local: {e}")
                 return f"Erro ao conectar com o LLM: {e}", passos
@@ -3138,7 +3178,11 @@ def loop_react(
                 and getattr(llama, "supports_brief_template", lambda: False)() is True
             )
             reasoning_filter = _ReasoningStreamFilter(
-                _is_reasoning_model(model_id) and not brief_template
+                reasoning_stream_enabled(
+                    model_id,
+                    kwargs.get("allow_reasoning"),
+                    legacy_default=_is_reasoning_model(model_id) and not brief_template,
+                )
             )
 
             cancelado_stream = False
@@ -3272,7 +3316,21 @@ def loop_react(
                     _saida_da_tarefa() if task_session else conteudo_acumulado
                 ), passos
 
+            if (
+                reasoning_filter._state == "hidden"
+                and not tool_calls_buffer
+                and finish_reason != "length"
+            ):
+                if metrics is not None:
+                    metrics.response_state = "no_visible_answer"
+                reason = "O modelo encerrou sem produzir uma resposta pública. Tente novamente."
+                if task_session:
+                    task_session.pause(reason, "failed")
+                return reason, passos
+
             if finish_reason == "length":
+                if metrics is not None:
+                    metrics.response_state = "incomplete"
                 reason = "O modelo atingiu o limite de tokens. A resposta está incompleta; o progresso foi preservado."
                 if task_session:
                     mensagens.append({"role": "assistant", "content": conteudo_acumulado})
@@ -3621,6 +3679,8 @@ def loop_react(
                         # the reason as a footer, so a paused task never looks
                         # like a task that produced nothing.
                         motivo = task_session.task.get("error") or "A tarefa nao foi concluida."
+                        if metrics is not None:
+                            metrics.response_state = "incomplete"
                         return f"{resposta_final}\n\n{motivo}".strip(), passos
 
                 # ── Conditional reflection ──────────────────────────────
@@ -3812,6 +3872,9 @@ def loop_react(
 
             gc.collect()
 
+    metrics = current_metrics()
+    if metrics is not None:
+        metrics.response_state = "incomplete"
     if task_session:
         # The turn budget is spent but the trajectory is not lost: hand the
         # accumulated prose to the session, which raises so the caller reports
@@ -3846,6 +3909,9 @@ def _resultado_e_erro(resultado: Any) -> bool:
 def _resposta_de_loop(
     aviso: str, passos: list[PassoReact], task_session: Any, saida_acumulada: list[str]
 ) -> tuple[str, list[PassoReact]]:
+    metrics = current_metrics()
+    if metrics is not None:
+        metrics.response_state = "incomplete"
     if task_session:
         task_session.output = _limpar_resposta("\n\n".join(s for s in saida_acumulada if s.strip()))
         task_session.pause(

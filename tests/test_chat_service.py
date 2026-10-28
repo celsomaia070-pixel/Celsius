@@ -91,7 +91,7 @@ def test_coordinator_deadline_uses_its_own_configuration(chat_settings, tmp_path
     "outcome,status,incomplete",
     [
         ("complete", "completed", False),
-        ("incomplete", "completed", True),
+        ("incomplete", "failed", True),
         ("error", "failed", True),
         ("no_visible_answer", "failed", True),
     ],

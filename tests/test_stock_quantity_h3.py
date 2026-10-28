@@ -172,7 +172,7 @@ def test_web_chat_uses_local_read_lane_with_only_requested_balance(tmp_path, mon
         conversation_manager=ConversationManager(tmp_path / "conversations"),
         ensure_model_ready=lambda *_: pytest.fail("A quantity read cannot load GGUF"),
     )
-    account = Principal(id="owner-h3", role="admin")
+    account = Principal(id="owner-h3", role="admin", permissions=(("inventory", ("read",)),))
     try:
         with bind_principal(account):
             message = coordinator.submit(

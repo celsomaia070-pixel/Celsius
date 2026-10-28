@@ -150,6 +150,21 @@ class ModuleAccessDecision:
                     "Para consultar as informações de cada aluno e gerar um relatório novo, envie: "
                     f"ACESSE DOCUMENTOS: {self.request.command}"
                 )
+            if len(self.required_modules) == 1 and self.request.command:
+                # Offer a complete, user-originated command without implicitly
+                # granting access. The user must choose to send it again.
+                command = strip_task_prefix(self.request.command).strip()
+                if command and len(command) <= 320:
+                    task_prefix = (
+                        "TAREFA: "
+                        if self.request.command.lstrip().upper().startswith("TAREFA:")
+                        else ""
+                    )
+                    return (
+                        f"Sem permissão para acessar {names} neste pedido. "
+                        "Para autorizar somente esta consulta, envie: "
+                        f"{task_prefix}acesse {names} e {command}"
+                    )
             return (
                 f"Sem permissão para acessar {names}. Para liberar neste pedido, "
                 f"diga ou escreva: acesse {names} e ..."

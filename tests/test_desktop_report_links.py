@@ -87,6 +87,7 @@ def test_worker_revalidates_permissions_after_submission(report, qapp):
             is_active=True,
             role=SimpleNamespace(value="user"),
             module_permissions={"reports": []},
+            module_permissions_version=1,
         )
     )
     with bind_principal(Principal(id="reader"), resolver):

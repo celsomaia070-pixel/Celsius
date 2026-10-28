@@ -16,15 +16,16 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from llama_cpp import Llama
-from llama_cpp.llama_chat_format import Llava15ChatHandler, Qwen25VLChatHandler
+from llama_cpp.llama_chat_format import Llava15ChatHandler, MTMDChatHandler, Qwen25VLChatHandler
 
 from core.config import get_model_by_id
 from core.file_validation import validate_image_content
 from core.inference_guard import LockedIterator
 from core.metrics import MetricNames, get_metrics
+from core.model_releases import get_release, safe_batch
 from core.network_security import validate_public_http_url
 from core.operation_control import (
     OperationCancelled,
@@ -185,12 +186,73 @@ class Llava15ChatHandlerWithPIL(_PILImageLoaderMixin, Llava15ChatHandler):
         return "llava-1-5"
 
 
+class _ImageBudgetBinding:
+    def __init__(self, binding, tokens):
+        self.binding, self.tokens = binding, tokens
+
+    def __getattr__(self, name):
+        return getattr(self.binding, name)
+
+    def mtmd_context_params_default(self):
+        params = self.binding.mtmd_context_params_default()
+        params.image_min_tokens = self.tokens
+        params.image_max_tokens = self.tokens
+        return params
+
+
+class MetadataMTMDChatHandler(_PILImageLoaderMixin, MTMDChatHandler):
+    """Use the GGUF template and per-instance vision settings, without global patches."""
+
+    _mtmd_cpp: Any
+
+    def __init__(self, *, release, **kwargs):
+        super().__init__(**kwargs)
+        self.release = release
+        if release.image_tokens:
+            self._mtmd_cpp = _ImageBudgetBinding(self._mtmd_cpp, release.image_tokens)
+
+    def __call__(self, **kwargs):
+        from core.model_messages import normalize_model_messages, template_requires_argument_mapping
+
+        native = kwargs["llama"]
+        # Gemma uses non-causal image chunks: exceeding the native microbatch aborts C++.
+        microbatch = _native_context_diagnostics(native).get("effective_microbatch", 512)
+        if native.n_batch > min(self.release.max_batch, microbatch):
+            raise ValueError("Lote visual acima do perfil validado; recarregue o modelo.")
+        template = native.metadata.get("tokenizer.chat_template", "")
+        messages = normalize_model_messages(
+            kwargs["messages"],
+            tool_arguments_as_mapping=(
+                self.release.tool_protocol == "gemma4"
+                or template_requires_argument_mapping(template)
+            ),
+        )
+        if self.release.image_first:
+            messages = [
+                dict(
+                    message,
+                    content=sorted(
+                        message["content"],
+                        key=lambda part: (
+                            0 if isinstance(part, dict) and part.get("type") == "image_url" else 1
+                        ),
+                    ),
+                )
+                if isinstance(message.get("content"), list)
+                else message
+                for message in messages
+            ]
+        kwargs["messages"] = messages
+        kwargs.setdefault("enable_thinking", False)
+        return super().__call__(**kwargs)
+
+
 class LlamaManager:
     """Manages embedded Llama model using llama-cpp-python with Vulkan support."""
 
     def __init__(self) -> None:
         self._llm: Llama | None = None
-        self._chat_handler: Llava15ChatHandler | None = None
+        self._chat_handler: Callable[..., Any] | None = None
         self._started = False
         self._current_model_id: str | None = None
         self._on_model_changed: Callable[[str], None] | None = None
@@ -220,6 +282,7 @@ class LlamaManager:
 
     def configuration_matches(self, *, model_id=None, **kwargs) -> bool:
         request = {key: kwargs.get(key, value) for key, value in _LOAD_DEFAULTS.items()}
+        request["n_batch"] = safe_batch(model_id or get_settings().llm_model, request["n_batch"])
         return bool(
             self._started
             and self._llm is not None
@@ -336,6 +399,8 @@ class LlamaManager:
             phase_name="model_wait",
         )
         original_native = self._llm
+        previous_model = self._current_model_id
+        previous_request = dict(self._load_request) if self._load_request else None
         self._loading = True
         try:
             check_control(should_cancel, deadline)
@@ -370,6 +435,12 @@ class LlamaManager:
                 # A constructor can succeed and a later diagnostic can fail.
                 # Do not leave that uncommitted native context resident.
                 self._stop_unlocked()
+            if previous_model and previous_request and not self._started:
+                try:
+                    self._start_unlocked(model_id=previous_model, **previous_request)
+                    logger.warning("Modelo anterior restaurado após falha de atualização.")
+                except Exception:
+                    logger.exception("Não foi possível restaurar o modelo anterior.")
             self._last_load_error_type = type(exc).__name__
             raise
         finally:
@@ -390,6 +461,8 @@ class LlamaManager:
         verbose: bool = False,
     ) -> bool:
         """Initialize Llama model with GPU acceleration via Vulkan."""
+        model_id = model_id or get_settings().llm_model
+        n_batch = safe_batch(model_id, n_batch)
         # If same model already loaded, skip
         request = {
             "n_gpu_layers": n_gpu_layers,
@@ -419,6 +492,16 @@ class LlamaManager:
         logger.info("Verificando integridade do modelo %s", model_id)
         verify_registered_model(model_id, model_path)
 
+        mmproj_path = self._get_mmproj_path(model_id)
+        model_obj = get_model_by_id(model_id)
+        release = get_release(model_id)
+        if release and mmproj_path is None:
+            raise FileNotFoundError("Projetor visual ausente; instale o modelo completo.")
+        if mmproj_path:
+            from core.model_downloader import verify_registered_mmproj
+
+            verify_registered_mmproj(model_id, mmproj_path)
+
         # Arquivo ausente/corrompido não deve descartar um modelo saudável já carregado.
         if self._started and self._llm is not None:
             self._stop_unlocked()
@@ -431,15 +514,14 @@ class LlamaManager:
             n_threads = max(1, (os.cpu_count() or 4) // 2)
 
         # Vision support (mmproj)
-        mmproj_path = self._get_mmproj_path(model_id)
-        model_obj = get_model_by_id(model_id)
         chat_format = model_obj.chat_format if model_obj else None
 
         if mmproj_path:
-            from core.model_downloader import verify_registered_mmproj
-
-            verify_registered_mmproj(model_id, mmproj_path)
-            if model_obj and "qwen" in model_obj.name.lower() and "vl" in model_obj.name.lower():
+            if release:
+                self._chat_handler = MetadataMTMDChatHandler(
+                    release=release, clip_model_path=str(mmproj_path), verbose=verbose
+                )
+            elif model_obj and "qwen" in model_obj.name.lower() and "vl" in model_obj.name.lower():
                 self._chat_handler = Qwen25VLChatHandlerWithPIL(
                     clip_model_path=str(mmproj_path),
                     verbose=verbose,
@@ -609,6 +691,9 @@ class LlamaManager:
         self._prompt_formatter = None
         self._prompt_formatter_key = None
         if self._llm is not None:
+            close = getattr(self._llm, "close", None)
+            if callable(close):
+                close()
             del self._llm
             self._llm = None
         if self._chat_handler is not None:
@@ -640,6 +725,8 @@ class LlamaManager:
         native = self._llm
         metadata = getattr(native, "metadata", {})
         template = metadata.get("tokenizer.chat_template", "") if isinstance(metadata, dict) else ""
+        if isinstance(self._chat_handler, MetadataMTMDChatHandler):
+            return isinstance(template, str) and "enable_thinking" in template
         return bool(
             isinstance(template, str)
             and "enable_thinking" in template
@@ -661,6 +748,7 @@ class LlamaManager:
         """Create chat completion (OpenAI-compatible API)."""
         should_cancel = kwargs.pop("should_cancel", None)
         deadline = kwargs.pop("deadline", None)
+        explicit_reasoning = "allow_reasoning" in kwargs
         allow_reasoning = kwargs.pop("allow_reasoning", True)
         from core.model_messages import normalize_model_messages
 
@@ -693,6 +781,9 @@ class LlamaManager:
         try:
             if not self._llm:
                 raise RuntimeError("Model not initialized. Call start() first.")
+            release = get_release(self._current_model_id)
+            if release:
+                call_kwargs["enable_thinking"] = bool(explicit_reasoning and allow_reasoning)
             from core.model_messages import template_requires_argument_mapping
 
             metadata = getattr(self._llm, "metadata", {})
@@ -721,11 +812,25 @@ class LlamaManager:
                     handler = getattr(self._llm, "_chat_handlers", {}).get("chat_template.default")
                 # This llama-cpp version forwards template options at its handler boundary.
                 # Invoke that boundary under the same lock; never mutate the native handler.
-                result = (
-                    handler(llama=self._llm, enable_thinking=False, **call_kwargs)
-                    if handler is not None
-                    else self._llm.create_chat_completion(**call_kwargs)
-                )
+                if release:
+                    result = cast(Callable[..., Any], self._chat_handler)(
+                        llama=self._llm, **call_kwargs
+                    )
+                elif handler is not None:
+                    result = handler(llama=self._llm, enable_thinking=False, **call_kwargs)
+                else:
+                    result = self._llm.create_chat_completion(**call_kwargs)
+                if release and tools:
+                    from core.model_tool_protocols import adapt_tool_response
+
+                    result = adapt_tool_response(
+                        result,
+                        tools,
+                        stream=stream,
+                        protocol=release.tool_protocol,
+                        should_cancel=should_cancel,
+                        deadline=deadline,
+                    )
             if stream:
                 guarded = LockedIterator(
                     result,
