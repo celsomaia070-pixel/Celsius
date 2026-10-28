@@ -4773,7 +4773,12 @@ registram `code_version=b539bed`, `worktree_dirty=true`, o hash do avaliador e a
 limitações. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
 `.tmp/ml-v4/flow-answer-cost-adversarial.json` e
 `.tmp/ml-v4/flow-answer-cost-budget.json`. O checkpoint local `9236d83` contém a
-instrumentação; CI e aceite de uso local continuam pendentes.
+instrumentação. O CI hospedado foi acionado no PR #16 para `b539bed` (execução
+`40636051134`), mas todos os jobs falharam antes dos passos por pagamento
+recente com falha ou limite de gastos do Actions, não por erro de código; as
+execuções `40635888632` e `40635832678` tiveram o mesmo bloqueio. Os commits
+locais `9236d83` e `144f771` não foram enviados, e o aceite de uso local
+continua pendente.
 
 ### Prioridade — respostas cortadas (15/10/2026)
 

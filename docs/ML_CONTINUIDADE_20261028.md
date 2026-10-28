@@ -1,19 +1,19 @@
 # Continuidade ML — 28/10/2026
 
 Este documento registra o ponto de retomada após a regressão isolada do ML.0 e
-o início do inventário V0. Ele não é um aceite do plano ML nem autoriza commit,
-publicação ou uso empresarial. Nenhum `git add`, commit, reset ou limpeza foi
-executado.
+o início do inventário V0. Ele não é um aceite do plano ML nem autoriza
+publicação ou uso empresarial. O histórico local contém os checkpoints abaixo;
+o envio ao remoto depende de autorização.
 
 ## Estado atual
 
-- HEAD: `be12d0b9f11a943007980094ba975d1a91dd516b`
-- Branch: `agent/consolida-web-seguranca`
-- Árvore de trabalho: suja, com alterações preexistentes preservadas.
-- Checkpoint seletivo publicado: df2f2c3; 318 caminhos triados em
-  28/10/2026; artefatos locais/gerados fora.
-- ML.0: suíte isolada final concluída; CI hospedado, testes reais, homologação
-  física e VRAM continuam pendentes.
+- Código: `9236d83`; documentação: `144f771` e o registro de CI abaixo.
+- Branch: `agent/consolida-web-seguranca`.
+- Árvore rastreada limpa; arquivos não rastreados preexistentes preservados.
+- Checkpoint seletivo publicado: `df2f2c3`; docs `b539bed`; commits locais
+  `9236d83` e `144f771` ainda não enviados ao remoto.
+- ML.0: suíte isolada final concluída; CI hospedado bloqueado por faturamento do
+  GitHub; testes reais, homologação física e VRAM continuam pendentes.
 - V0: inventário atualizado e classificado; checkpoint seletivo de 28/10/2026
   criado; revisão humana independente ainda pendente.
 - V1: corpus preliminar validado estruturalmente, sem revisão independente;
@@ -26,7 +26,8 @@ executado.
   a recuperação; entailment semântico/NLI e revisão independente continuam
   pendentes.
 - V4: em andamento; custo por etapa no canal CLI medido e checkpoint local
-  `9236d83`, com CI e decisão de uso local ainda pendentes.
+  `9236d83`; CI tentado e bloqueado por faturamento do GitHub, com decisão de
+  uso local ainda pendente.
 
 ## ML.0 — resultado final
 
@@ -174,8 +175,20 @@ do avaliador
 e limitações. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
 `.tmp/ml-v4/flow-answer-cost-adversarial.json` e
 `.tmp/ml-v4/flow-answer-cost-budget.json`. O checkpoint local `9236d83` contém a
-instrumentação; o registro de CI hospedado e o aceite de uso local continuam
-pendentes.
+instrumentação.
+
+O CI hospedado foi acionado no PR #16 para `b539bed` (execução
+`40636051134`), mas todos os jobs falharam antes dos passos: a anotação do GitHub
+informa pagamento recente com falha ou limite de gastos do Actions, não erro de
+código. As execuções `40635888632` e `40635832678` tiveram o mesmo bloqueio. Os
+commits locais `9236d83` e `144f771` não foram enviados; portanto a matriz
+3.11/3.12/3.14 ainda não cobre este checkpoint. O registro fica como evidência
+de indisponibilidade externa, não como aprovação de CI.
+
+Proposta inicial para decisão humana, ainda não aprovada: canal `cli_offline`,
+cenário V1 de reembolso, `max_answer_ms=2000` e `max_verification_ms=100`;
+qualquer excesso ou falha de verificação mantém o caso fora do aceite. Não é SLA
+e não cobre chat, GPU ou outros canais. O aceite de uso local continua pendente.
 
 ## Inventário V0 atualizado
 
@@ -292,7 +305,8 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
 
 - A suíte final partiu de uma árvore suja, não de um commit limpo; o snapshot é
   anterior à atualização documental, que não é lida pelos testes selecionados.
-- CI hospedado na matriz 3.11/3.12/3.14 não foi executado.
+- CI hospedado na matriz 3.11/3.12/3.14 foi tentado, mas está bloqueado por
+  faturamento do GitHub; nenhum job chegou a executar passos.
 - Testes reais de modelo, homologação física/WhatsApp, VRAM efetiva e aceites
   globais E1–E9 continuam abertos.
 - O incidente nativo Qt continua aberto.
@@ -327,8 +341,9 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
    chat até os gates.
 4. **V4:** o custo por etapa no canal CLI, o orçamento opcional e os metadados
    de reprodutibilidade estão no checkpoint local `9236d83`; definir
-   limites/canais, registrar o CI e só então discutir uso local limitado. CI
-   hospedado e homologação empresarial seguem necessários.
+   limites/canais, resolver o bloqueio de faturamento e executar o CI, e só então
+   discutir uso local limitado. CI hospedado e homologação empresarial seguem
+   necessários.
 
 ## Arquivos de referência
 

@@ -244,5 +244,6 @@ se houver modelo NLI local autorizado, medir entailment — a auditoria atual é
 literal, não NLI. A alteração/ausência pós-recuperação foi exercitada em
 `cal-02` e o custo por etapa foi medido no canal CLI; definir limites/canais,
 registrar o CI e manter o fallback e os componentes experimentais fora do chat
-até os gates de V2–V4. O CI hospedado e a homologação empresarial seguem
-pendentes.
+até os gates de V2–V4. O CI hospedado foi tentado no PR #16 e está bloqueado por
+faturamento do GitHub; os commits locais `9236d83` e `144f771` ainda não foram
+enviados. A homologação empresarial segue pendente.
