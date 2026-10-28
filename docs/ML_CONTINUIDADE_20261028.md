@@ -135,10 +135,10 @@ Os resultados parciais não devem ser somados à suíte final.
   o caso alterado é respondível; o split de teste permaneceu em 1,0. Recibos em
   `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
   `.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`.
-- Os testes dirigidos de RAG, corpus, evidência, fluxo, V2, V3 e isolamento
-  passaram **159 testes**; o ajuste de orçamento adicionou 1 teste e o arquivo
-  do fluxo passou **22**. O benchmark ML.3.10 ficou fora do recorte por falta de
-  `psutil` no ambiente. Ruff check/format e mypy passaram nos arquivos alterados.
+- Com `.venv\Scripts\python.exe`, a suíte ampliada de 12 arquivos de RAG, corpus,
+  evidência, fluxo, V2, V3 e isolamento passou **167 testes**, e o arquivo do
+  fluxo passou **22**. O benchmark ML.3.10 passou. Ruff check/format e mypy
+  passaram nos arquivos alterados.
 
 ## V4 — custo por etapa (em andamento)
 
@@ -330,8 +330,8 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
   não entailment semântico. A revogação real antes da resposta e as corridas de
   alteração/exclusão após a recuperação foram exercitadas; revisão humana
   independente e entailment continuam pendentes.
-- O benchmark ML.3.10 não executou neste ambiente por falta de `psutil`; não
-  confundir com falha do código.
+- O benchmark ML.3.10 passou no `.venv`; o Python do sistema não tinha
+  `psutil`, então as execuções com ele não cobrem esse benchmark.
 
 ## Próximos passos
 

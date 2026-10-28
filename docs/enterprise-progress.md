@@ -4746,11 +4746,12 @@ para `cal-02` antes da verificação. Em ambas, o caso virou abstenção
 716,90 ms/26,22 ms (alteração) e 671,35 ms/27,89 ms (exclusão). A recall de
 calibração caiu para 0,5 porque o caso é respondível; o split de teste ficou em
 1,0. Recibos em `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
-`.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`. Os testes dirigidos de
-RAG, corpus, evidência, fluxo, V2, V3 e isolamento passaram **159 testes**; o
-ajuste de orçamento adicionou 1 teste e o arquivo do fluxo passou **22**. Ruff
-check/format e mypy passaram nos arquivos alterados. Os corpora continuam
-`draft`, sem revisão independente, e `quality_gate_approved=false`.
+`.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`. Com
+`.venv\Scripts\python.exe`, a suíte ampliada de 12 arquivos de RAG, corpus,
+evidência, fluxo, V2, V3 e isolamento passou **167 testes**, e o arquivo do fluxo
+passou **22**; o benchmark ML.3.10 passou. Ruff check/format e mypy passaram nos
+arquivos alterados. Os corpora continuam `draft`, sem revisão independente, e
+`quality_gate_approved=false`.
 
 ### V4 — custo por etapa no canal CLI (28/10/2026)
 

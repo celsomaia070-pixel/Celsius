@@ -86,8 +86,8 @@ No V1, `false_answers=0` resultou da recusa de todas as perguntas e **não
 aprovou qualidade**. O primeiro ensaio não gerou resposta nem avaliou citações.
 
 Os testes dirigidos de decomposição, fluxo, evidência e isolamento passaram; o
-benchmark ML.3.10 não executou neste ambiente por falta de `psutil`. Os
-resultados reais e o XML estão em `.tmp/ml-v1/`. Reprodução:
+benchmark ML.3.10 passou com `.venv`. Os resultados reais e o XML estão em
+`.tmp/ml-v1/`. Reprodução:
 
 ```powershell
 .venv\Scripts\python.exe -m scripts.evaluate_document_flow_draft --run --output .tmp/ml-v1/nova-execucao.json
@@ -212,11 +212,11 @@ calibração caiu para 0,5 porque o caso é respondível; o split de teste ficou
 1,0. Recibos em `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
 `.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`.
 
-Os testes dirigidos de RAG, corpus, evidência, fluxo, V2, V3 e isolamento
-passaram **159 testes**; o ajuste de orçamento adicionou 1 teste e o arquivo do
-fluxo passou **22**. O benchmark ML.3.10 ficou fora por falta de `psutil`.
-Ruff check/format e mypy passaram nos arquivos alterados. O corpus continua
-`draft`, sem revisão humana independente, e `quality_gate_approved=false`.
+Com `.venv\Scripts\python.exe`, a suíte ampliada de 12 arquivos de RAG, corpus,
+evidência, fluxo, V2, V3 e isolamento passou **167 testes**, e o arquivo do fluxo
+passou **22**; o benchmark ML.3.10 passou. Ruff check/format e mypy passaram nos
+arquivos alterados. O corpus continua `draft`, sem revisão humana independente,
+e `quality_gate_approved=false`.
 
 O custo V4 foi medido no canal `cli_offline`, em CPU: no V1, carga do encoder de
 2.422,84 ms, indexação de 13.423,63 ms (1.677,95 ms/documento), recuperação
