@@ -213,7 +213,8 @@ calibração caiu para 0,5 porque o caso é respondível; o split de teste ficou
 `.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`.
 
 Os testes dirigidos de RAG, corpus, evidência, fluxo, V2, V3 e isolamento
-passaram **159 testes**; o benchmark ML.3.10 ficou fora por falta de `psutil`.
+passaram **159 testes**; o ajuste de orçamento adicionou 1 teste e o arquivo do
+fluxo passou **22**. O benchmark ML.3.10 ficou fora por falta de `psutil`.
 Ruff check/format e mypy passaram nos arquivos alterados. O corpus continua
 `draft`, sem revisão humana independente, e `quality_gate_approved=false`.
 
@@ -223,14 +224,20 @@ mediana de 907,40 ms, predição de 0,26 ms, verificação respondida de 35,79 m
 resposta completa de 925,79 ms; no adversarial, 2.404,86 ms, 13.126,41 ms
 (2.187,74 ms/documento), 931,28 ms, 0,20 ms, 39,96 ms e 931,53 ms. A recuperação
 inclui a codificação da consulta; não há VRAM (CPU) e a RAM registrada é a livre
-do gate, não o pico do processo. Sem limites aprovados ou percentis com 8–9
-casos. O CLI aceita `--max-answer-ms` e `--max-verification-ms`; um ensaio
-exploratório do V1 com 2.000/100 ms ficou `within_budget=true`, sem valor de
-aceite. Os recibos foram gerados antes do checkpoint local `9236d83` e
+do gate, não o pico do processo. Em 28/10/2026 foram aprovados limites para
+`cli_offline`/V1: resposta completa ≤ 2.000 ms e verificação ≤ 100 ms; `run()` e
+o CLI usam esses valores por padrão. O recibo
+`.tmp/ml-v4/flow-answer-cost-budget-approved.json` (8 casos,
+`code_version=5aef6b5`, `worktree_dirty=false`) ficou `within_budget=true`, com
+resposta mediana de 916,77 ms e máximo de 1.702,92 ms. Não é SLA e não cobre
+chat, GPU ou outros canais.
+
+Os recibos anteriores foram gerados antes do checkpoint local `9236d83` e
 registram `code_version=b539bed`, `worktree_dirty=true` e o hash do avaliador.
 Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
-`.tmp/ml-v4/flow-answer-cost-adversarial.json` e
-`.tmp/ml-v4/flow-answer-cost-budget.json`.
+`.tmp/ml-v4/flow-answer-cost-adversarial.json`,
+`.tmp/ml-v4/flow-answer-cost-budget.json` e
+`.tmp/ml-v4/flow-answer-cost-budget-approved.json`.
 
 ## Próximo trabalho
 
@@ -242,8 +249,9 @@ Revisar os rótulos e preparar corpus independente; revisar a decomposição de
 perguntas contra falsos cortes; obter revisão humana da fidelidade semântica e,
 se houver modelo NLI local autorizado, medir entailment — a auditoria atual é
 literal, não NLI. A alteração/ausência pós-recuperação foi exercitada em
-`cal-02` e o custo por etapa foi medido no canal CLI; definir limites/canais,
-registrar o CI e manter o fallback e os componentes experimentais fora do chat
-até os gates de V2–V4. O CI hospedado foi tentado no PR #16 e está bloqueado por
-faturamento do GitHub; os commits locais `9236d83` e `144f771` ainda não foram
-enviados. A homologação empresarial segue pendente.
+`cal-02` e o custo por etapa foi medido no canal CLI; os limites de
+`cli_offline`/V1 foram aprovados em 2.000/100 ms. Registrar o CI e manter o
+fallback e os componentes experimentais fora do chat até os gates de V2–V4. O CI
+hospedado foi tentado no PR #16 e está bloqueado por faturamento do GitHub; os
+commits locais a partir de `9236d83` ainda não foram enviados. A homologação
+empresarial segue pendente.

@@ -4747,8 +4747,9 @@ para `cal-02` antes da verificação. Em ambas, o caso virou abstenção
 calibração caiu para 0,5 porque o caso é respondível; o split de teste ficou em
 1,0. Recibos em `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
 `.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`. Os testes dirigidos de
-RAG, corpus, evidência, fluxo, V2, V3 e isolamento passaram **159 testes**.
-Ruff check/format e mypy passaram nos arquivos alterados. Os corpora continuam
+RAG, corpus, evidência, fluxo, V2, V3 e isolamento passaram **159 testes**; o
+ajuste de orçamento adicionou 1 teste e o arquivo do fluxo passou **22**. Ruff
+check/format e mypy passaram nos arquivos alterados. Os corpora continuam
 `draft`, sem revisão independente, e `quality_gate_approved=false`.
 
 ### V4 — custo por etapa no canal CLI (28/10/2026)
@@ -4762,22 +4763,28 @@ recuperação mediana, 907,40 ms; a predição, 0,26 ms; a verificação respond
 A recuperação inclui a codificação da consulta e a indexação inclui a dos
 documentos. Ambos mantiveram recall 1,0, 0 fonte estrangeira, 0 falha de citação
 e 0 falha de verificação. Não há VRAM (CPU); a RAM registrada é a livre do gate,
-não o pico do processo. Com 8–9 casos não foram calculados percentis e nenhum
-limite por canal foi aprovado.
+não o pico do processo. Com 8–9 casos não foram calculados percentis. Em
+28/10/2026 foram aprovados limites apenas para `cli_offline`/V1: resposta
+completa ≤ 2.000 ms e verificação ≤ 100 ms; `run()` e o CLI usam esses valores
+por padrão.
 
-O CLI aceita `--max-answer-ms` e `--max-verification-ms`; sem limites aprovados,
-o padrão fica `configured=false`. Um ensaio exploratório do V1 com 2.000/100 ms
-ficou `within_budget=true` (máximo 1.726,33 ms e verificação 36,11 ms), sem valor
-de aceite. Os recibos foram gerados antes do checkpoint local `9236d83` e
-registram `code_version=b539bed`, `worktree_dirty=true`, o hash do avaliador e as
-limitações. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
-`.tmp/ml-v4/flow-answer-cost-adversarial.json` e
-`.tmp/ml-v4/flow-answer-cost-budget.json`. O checkpoint local `9236d83` contém a
-instrumentação. O CI hospedado foi acionado no PR #16 para `b539bed` (execução
+O recibo `.tmp/ml-v4/flow-answer-cost-budget-approved.json` (8 casos,
+`code_version=5aef6b5`, `worktree_dirty=false`) ficou `within_budget=true`, com
+resposta mediana de 916,77 ms e máximo de 1.702,92 ms. Não é SLA e não cobre
+chat, GPU ou outros canais. Os recibos anteriores foram gerados antes do
+checkpoint local `9236d83` e registram `code_version=b539bed`,
+`worktree_dirty=true`, o hash do avaliador e as limitações. Recibos em
+`.tmp/ml-v4/flow-answer-cost.json`,
+`.tmp/ml-v4/flow-answer-cost-adversarial.json`,
+`.tmp/ml-v4/flow-answer-cost-budget.json` e
+`.tmp/ml-v4/flow-answer-cost-budget-approved.json`. O checkpoint local `9236d83`
+contém a instrumentação inicial; `5aef6b5` aplica o orçamento aprovado.
+
+O CI hospedado foi acionado no PR #16 para `b539bed` (execução
 `40636051134`), mas todos os jobs falharam antes dos passos por pagamento
 recente com falha ou limite de gastos do Actions, não por erro de código; as
 execuções `40635888632` e `40635832678` tiveram o mesmo bloqueio. Os commits
-locais `9236d83` e `144f771` não foram enviados, e o aceite de uso local
+locais a partir de `9236d83` não foram enviados, e o aceite de uso local
 continua pendente.
 
 ### Prioridade — respostas cortadas (15/10/2026)

@@ -7,11 +7,11 @@ o envio ao remoto depende de autorização.
 
 ## Estado atual
 
-- Código: `9236d83`; documentação: `144f771` e o registro de CI abaixo.
+- Código: `5aef6b5`; documentação: `144f771`, `2bdc141` e este registro.
 - Branch: `agent/consolida-web-seguranca`.
 - Árvore rastreada limpa; arquivos não rastreados preexistentes preservados.
-- Checkpoint seletivo publicado: `df2f2c3`; docs `b539bed`; commits locais
-  `9236d83` e `144f771` ainda não enviados ao remoto.
+- Checkpoint seletivo publicado: `df2f2c3`; docs `b539bed`; commits locais a
+  partir de `9236d83` ainda não enviados ao remoto.
 - ML.0: suíte isolada final concluída; CI hospedado bloqueado por faturamento do
   GitHub; testes reais, homologação física e VRAM continuam pendentes.
 - V0: inventário atualizado e classificado; checkpoint seletivo de 28/10/2026
@@ -25,9 +25,10 @@ o envio ao remoto depende de autorização.
   revogação real antes da resposta e corridas reais de alteração/exclusão após
   a recuperação; entailment semântico/NLI e revisão independente continuam
   pendentes.
-- V4: em andamento; custo por etapa no canal CLI medido e checkpoint local
-  `9236d83`; CI tentado e bloqueado por faturamento do GitHub, com decisão de
-  uso local ainda pendente.
+- V4: em andamento; custo por etapa no canal CLI medido, orçamento aprovado
+  para `cli_offline`/V1 em 2.000/100 ms e checkpoints locais
+  `9236d83`/`5aef6b5`; CI tentado e bloqueado por faturamento do GitHub, com
+  decisão de uso local pendente.
 
 ## ML.0 — resultado final
 
@@ -135,7 +136,8 @@ Os resultados parciais não devem ser somados à suíte final.
   `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
   `.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`.
 - Os testes dirigidos de RAG, corpus, evidência, fluxo, V2, V3 e isolamento
-  passaram **159 testes**; 1 benchmark ML.3.10 ficou fora do recorte por falta de
+  passaram **159 testes**; o ajuste de orçamento adicionou 1 teste e o arquivo
+  do fluxo passou **22**. O benchmark ML.3.10 ficou fora do recorte por falta de
   `psutil` no ambiente. Ruff check/format e mypy passaram nos arquivos alterados.
 
 ## V4 — custo por etapa (em andamento)
@@ -163,32 +165,38 @@ versão `all_cases` inclui zero nos casos de abstenção.
 Os dois recortes mantiveram recall 1,0 nos splits, 0 fonte estrangeira, 0 falha
 de citação e 0 falha de verificação. Não há VRAM porque o encoder roda em CPU;
 a RAM registrada é a memória livre do gate, não o pico do processo. Com 8 e 9
-casos, não foram calculados percentis, e nenhum limite por canal foi aprovado.
+casos, não foram calculados percentis. Em 28/10/2026 foram aprovados limites
+apenas para `cli_offline`/V1: resposta completa ≤ 2.000 ms e verificação
+≤ 100 ms; `run()` e o CLI usam esses valores por padrão (`configured=true`).
 
-O CLI agora aceita `--max-answer-ms` e `--max-verification-ms`; sem limites
-aprovados, o padrão fica `configured=false`. Um ensaio exploratório do V1 com
-2.000 ms/100 ms ficou `within_budget=true` (máximo 1.726,33 ms e verificação
-36,11 ms), sem valor de aceite. Os recibos foram gerados antes do checkpoint
-local `9236d83` e registram `code_version=b539bed`, `worktree_dirty=true`, o hash
-do avaliador
-`718936142daa0b9593bf72a72251250fb1dd719a67abc074d55ba9f033050b60`, configuração
-e limitações. Recibos em `.tmp/ml-v4/flow-answer-cost.json`,
-`.tmp/ml-v4/flow-answer-cost-adversarial.json` e
-`.tmp/ml-v4/flow-answer-cost-budget.json`. O checkpoint local `9236d83` contém a
-instrumentação.
+O recibo com o orçamento aprovado,
+`.tmp/ml-v4/flow-answer-cost-budget-approved.json`, tem 8 casos,
+`code_version=5aef6b5`, `worktree_dirty=false` e
+`evaluator_sha256=6e20124563431440bf93640d37d6c41e2035085c0521694ad46dd2520fd9265f`;
+ficou `within_budget=true`: encoder 2.110,82 ms, indexação 12.690,02 ms
+(1.586,25 ms/documento), recuperação 886,81 ms, predição 0,23 ms, verificação
+34,31 ms, resposta 916,77 ms e máximo 1.702,92 ms. Não é SLA e não cobre chat,
+GPU ou outros canais; o mesmo teto aplicado a outros recortes é verificação
+operacional, não aceite.
+
+Os recibos anteriores foram gerados antes do checkpoint local `9236d83` e
+registram `code_version=b539bed`, `worktree_dirty=true` e o hash do avaliador
+`718936142daa0b9593bf72a72251250fb1dd719a67abc074d55ba9f033050b60`. Recibos em
+`.tmp/ml-v4/flow-answer-cost.json`,
+`.tmp/ml-v4/flow-answer-cost-adversarial.json`,
+`.tmp/ml-v4/flow-answer-cost-budget.json` e
+`.tmp/ml-v4/flow-answer-cost-budget-approved.json`. O checkpoint local
+`9236d83` contém a instrumentação inicial; `5aef6b5` aplica o orçamento
+aprovado.
 
 O CI hospedado foi acionado no PR #16 para `b539bed` (execução
 `40636051134`), mas todos os jobs falharam antes dos passos: a anotação do GitHub
 informa pagamento recente com falha ou limite de gastos do Actions, não erro de
 código. As execuções `40635888632` e `40635832678` tiveram o mesmo bloqueio. Os
-commits locais `9236d83` e `144f771` não foram enviados; portanto a matriz
+commits locais a partir de `9236d83` não foram enviados; portanto a matriz
 3.11/3.12/3.14 ainda não cobre este checkpoint. O registro fica como evidência
-de indisponibilidade externa, não como aprovação de CI.
-
-Proposta inicial para decisão humana, ainda não aprovada: canal `cli_offline`,
-cenário V1 de reembolso, `max_answer_ms=2000` e `max_verification_ms=100`;
-qualquer excesso ou falha de verificação mantém o caso fora do aceite. Não é SLA
-e não cobre chat, GPU ou outros canais. O aceite de uso local continua pendente.
+de indisponibilidade externa, não como aprovação de CI. O aceite de uso local
+continua pendente.
 
 ## Inventário V0 atualizado
 
@@ -339,11 +347,11 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
    obter revisão humana independente e, se houver modelo NLI local autorizado,
    medir entailment. Manter o fallback e os componentes experimentais fora do
    chat até os gates.
-4. **V4:** o custo por etapa no canal CLI, o orçamento opcional e os metadados
-   de reprodutibilidade estão no checkpoint local `9236d83`; definir
-   limites/canais, resolver o bloqueio de faturamento e executar o CI, e só então
-   discutir uso local limitado. CI hospedado e homologação empresarial seguem
-   necessários.
+4. **V4:** o custo por etapa no canal CLI, o orçamento aprovado de 2.000/100 ms
+   para `cli_offline`/V1 e os metadados de reprodutibilidade estão nos
+   checkpoints locais `9236d83`/`5aef6b5`; resolver o bloqueio de faturamento e
+   executar o CI, e só então discutir uso local limitado. CI hospedado e
+   homologação empresarial seguem necessários.
 
 ## Arquivos de referência
 
@@ -371,6 +379,7 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
 - `.tmp/ml-v4/flow-answer-cost.json`
 - `.tmp/ml-v4/flow-answer-cost-adversarial.json`
 - `.tmp/ml-v4/flow-answer-cost-budget.json`
+- `.tmp/ml-v4/flow-answer-cost-budget-approved.json`
 - `.tmp/ml-v0-document-flow-20261028/inventory-private.json`
 - `.tmp/ml-v0-document-flow-20261028/dependency-map.json`
 - `.tmp/ml329/validation-20261028.json`
