@@ -8,6 +8,15 @@ from collections import Counter
 
 from core.message_intent import normalize_text
 
+LIFECYCLE_KEYS = (
+    "revoke_document_ids",
+    "mutate_document_ids",
+    "delete_document_ids",
+    "revoke_after_retrieval_document_ids",
+    "mutate_after_retrieval_document_ids",
+    "delete_after_retrieval_document_ids",
+)
+
 
 def _text(value, field, *, limit=100_000):
     if not isinstance(value, str) or not value.strip() or len(value) > limit:
@@ -47,7 +56,7 @@ def validate_corpus(payload):
         if name in by_id:
             raise ValueError("Duplicate document id.")
         by_id[name] = doc
-    ids, questions, families = set(), set(), {}
+    ids, questions, families, expected_splits = set(), set(), {}, {}
     counts = Counter()
     for case in cases:
         if not isinstance(case, dict):
@@ -82,6 +91,7 @@ def validate_corpus(payload):
         for name in expected:
             if name not in by_id or by_id[name]["owner_id"] != owner:
                 raise ValueError("Expected source missing or belongs to another account.")
+            expected_splits.setdefault(name, set()).add(split)
         supported = set()
         for item in evidence:
             if not isinstance(item, dict):
@@ -111,9 +121,40 @@ def validate_corpus(payload):
         for label in ("answerable", "unanswerable")
     ):
         raise ValueError("Each split requires answerable and unanswerable cases.")
+    expected_names = {name for case in cases for name in case.get("expected_document_ids", [])}
+    lifecycle = payload.get("lifecycle", {})
+    if not isinstance(lifecycle, dict):
+        raise ValueError("Lifecycle must be an object.")
+    if set(lifecycle) - set(LIFECYCLE_KEYS):
+        raise ValueError("Unknown lifecycle field.")
+    lifecycle_docs, lifecycle_summary = set(), {}
+    for key in LIFECYCLE_KEYS:
+        names = lifecycle.get(key, [])
+        if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+            raise ValueError("Lifecycle document IDs must be a list of strings.")
+        if len(set(names)) != len(names):
+            raise ValueError("Duplicate lifecycle document ID.")
+        for name in names:
+            if name not in by_id:
+                raise ValueError("Lifecycle document missing.")
+            if name in expected_names:
+                raise ValueError("Lifecycle document cannot be expected.")
+            if name in lifecycle_docs:
+                raise ValueError("Lifecycle document declared more than once.")
+            lifecycle_docs.add(name)
+        if names:
+            lifecycle_summary[key] = list(names)
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
+    split_texts = {
+        split: {
+            normalize_text(by_id[name]["text"])
+            for name, splits in expected_splits.items()
+            if split in splits
+        }
+        for split in ("calibration", "test")
+    }
     return {
         "schema_version": 1,
         "dataset_id": payload["dataset_id"],
@@ -121,9 +162,65 @@ def validate_corpus(payload):
         "documents": len(documents),
         "cases": len(cases),
         "counts": dict(counts),
+        "expected_sources_crossing_splits": sum(
+            len(splits) > 1 for splits in expected_splits.values()
+        ),
+        "normalized_expected_texts_crossing_splits": len(
+            split_texts["calibration"] & split_texts["test"]
+        ),
+        "lifecycle": lifecycle_summary,
         "structure_valid": True,
         "review_state_declared": payload["review_state"],
         "review_attestation_independently_verified": False,
         "semantic_evidence_sufficiency_verified": False,
+        "quality_gate_approved": False,
+    }
+
+
+def preflight_independent_test(candidate, prior_corpora):
+    """Flag normalized exact reuse; this cannot establish independence or novelty."""
+    summary = validate_corpus(candidate)
+    if not isinstance(prior_corpora, list) or not prior_corpora:
+        raise ValueError("At least one previously observed corpus is required.")
+    references = [validate_corpus(item) for item in prior_corpora]
+    observed = {
+        normalize_text(case["question"]) for corpus in prior_corpora for case in corpus["cases"]
+    }
+    test_questions = {
+        normalize_text(case["question"]) for case in candidate["cases"] if case["split"] == "test"
+    }
+    overlap_count = len(test_questions & observed)
+    observed_texts = {
+        normalize_text(doc["text"]) for corpus in prior_corpora for doc in corpus["documents"]
+    }
+    candidate_texts = [normalize_text(doc["text"]) for doc in candidate["documents"]]
+    document_overlap_count = sum(text in observed_texts for text in candidate_texts)
+    exact_reuse_checks_passed = all(
+        (
+            overlap_count == 0,
+            document_overlap_count == 0,
+            summary["expected_sources_crossing_splits"] == 0,
+            summary["normalized_expected_texts_crossing_splits"] == 0,
+        )
+    )
+    return {
+        "dataset_id": summary["dataset_id"],
+        "corpus_sha256": summary["sha256"],
+        "lifecycle": summary["lifecycle"],
+        "expected_sources_crossing_splits": summary["expected_sources_crossing_splits"],
+        "normalized_expected_texts_crossing_splits": summary[
+            "normalized_expected_texts_crossing_splits"
+        ],
+        "prior_corpus_sha256": [item["sha256"] for item in references],
+        "test_question_count": len(test_questions),
+        "exact_question_overlap_count": overlap_count,
+        "declared_review_state": summary["review_state_declared"],
+        "exact_overlap_check_passed": overlap_count == 0,
+        "normalized_document_overlap_count": document_overlap_count,
+        "normalized_document_overlap_check_passed": document_overlap_count == 0,
+        "exact_reuse_checks_passed": exact_reuse_checks_passed,
+        "semantic_novelty_verified": False,
+        "independent_human_review_verified": False,
+        "test_frozen": False,
         "quality_gate_approved": False,
     }

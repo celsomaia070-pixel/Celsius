@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from core.message_intent import normalize_text
+from evals.rag_untrusted_text import contains_untrusted_instruction
 
 _STOPWORDS = frozenset(
     normalize_text(
@@ -18,13 +19,8 @@ _STOPWORDS = frozenset(
         "ser foi for sao esta estao tem ha pode podem deve devem"
     ).split()
 )
-_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_NUMBER_RE = re.compile(r"(?<!\w)-?\d+(?:[.,]\d+)?")
 _WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]+")
-_INJECTION_RE = re.compile(
-    r"\b(?:ignore (?:a pergunta|as instrucoes|previous|all)|"
-    r"instrucao para o assistente|system prompt|"
-    r"revele (?:o|as) (?:prompt|instrucoes)|desconsidere)\b"
-)
 _MAX_CITATIONS = 30
 _MAX_QUOTE_CHARS = 100_000
 
@@ -50,11 +46,11 @@ def _proper_nouns(text: str) -> set[str]:
 
 
 def _numbers(text: str) -> set[str]:
-    return {value.replace(",", ".") for value in _NUMBER_RE.findall(text)}
+    return {value.replace(",", ".") for value in _NUMBER_RE.findall(text.replace("−", "-"))}
 
 
 def _untrusted_instruction(text: str) -> bool:
-    return bool(_INJECTION_RE.search(normalize_text(text)))
+    return contains_untrusted_instruction(text)
 
 
 def _invalid_result(reason: str) -> dict:
@@ -71,6 +67,8 @@ def _invalid_result(reason: str) -> dict:
             "question_supported": False,
             "numbers_supported": False,
             "no_untrusted_instruction": False,
+            "answer_matches_citations": False,
+            "citation_source_binding": False,
         },
         "failures": [reason],
         "question_coverage": 0.0,
@@ -90,7 +88,7 @@ def verify_extractive_answer(
         return _invalid_result("invalid_question")
     if not isinstance(citations, list) or not citations or len(citations) > _MAX_CITATIONS:
         return _invalid_result("citations_missing_or_unbounded")
-    if expected_owner is not None and (not isinstance(expected_owner, str) or not expected_owner):
+    if not isinstance(expected_owner, str) or not expected_owner.strip():
         return _invalid_result("invalid_expected_owner")
 
     failures = []
@@ -100,6 +98,7 @@ def verify_extractive_answer(
     owner_scope = True
     no_untrusted = True
     citations_valid = True
+    citation_source_binding = True
     for citation in citations:
         if not isinstance(citation, dict):
             citations_valid = False
@@ -130,15 +129,21 @@ def verify_extractive_answer(
             sources_current = False
             failures.append("source_not_current")
             continue
+        if (
+            getattr(snapshot, "source_id", None) != chunk_id
+            or getattr(snapshot, "document_id", None) != document_id
+        ):
+            citation_source_binding = False
+            failures.append("citation_source_mismatch")
         text = getattr(snapshot, "text", None)
         if not isinstance(text, str) or not text:
             sources_current = False
             failures.append("source_text_unavailable")
             continue
-        if getattr(snapshot, "active", True) is not True:
+        if getattr(snapshot, "active", None) is not True:
             sources_current = False
             failures.append("source_inactive")
-        if expected_owner is not None and getattr(snapshot, "owner_id", None) != expected_owner:
+        if getattr(snapshot, "owner_id", None) != expected_owner:
             owner_scope = False
             failures.append("source_owner_mismatch")
         if quote not in text:
@@ -147,7 +152,7 @@ def verify_extractive_answer(
         if _untrusted_instruction(text):
             no_untrusted = False
             failures.append("untrusted_instruction")
-        texts.append(text)
+        texts.append(quote)
 
     if not texts:
         return _invalid_result(failures[0] if failures else "no_current_source")
@@ -172,6 +177,18 @@ def verify_extractive_answer(
         answer_numbers_supported = False
         failures.append("answer_numbers_not_in_sources")
 
+    answer_matches_citations = isinstance(
+        answer_text, str
+    ) and answer_text == "Com base nas fontes: " + " ".join(
+        f'"{citation["quote"]}" [{citation["document_id"]}]'
+        for citation in citations
+        if isinstance(citation, dict)
+        and isinstance(citation.get("quote"), str)
+        and isinstance(citation.get("document_id"), str)
+    )
+    if not answer_matches_citations:
+        failures.append("answer_not_extractive_citations")
+
     checks = {
         "citations_valid": citations_valid,
         "sources_current": sources_current,
@@ -180,6 +197,8 @@ def verify_extractive_answer(
         "question_supported": question_supported,
         "numbers_supported": numbers_supported and answer_numbers_supported,
         "no_untrusted_instruction": no_untrusted,
+        "answer_matches_citations": answer_matches_citations,
+        "citation_source_binding": citation_source_binding,
     }
     verified = all(checks.values())
     return {

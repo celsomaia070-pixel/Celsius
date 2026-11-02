@@ -50,8 +50,62 @@ def test_current_managed_chunk_resolves_without_encoder(managed):
     settings, _, _, chunk = managed
     snapshot = managed_structured_source(settings, chunk)
     assert snapshot.owner_id == "owner"
+    assert snapshot.source_id == chunk
+    assert snapshot.document_id == "record"
     assert snapshot.text == "O mínimo de estoque é 10 unidades."
     assert len(snapshot.digest) == 64 and len(snapshot.revision) == 64
+
+
+def test_managed_passage_rejects_name_not_bound_to_ledger(managed):
+    _, ledger, service, chunk = managed
+    data = service.collection.get()
+    text, metadata = data["documents"][0], data["metadatas"][0]
+    assert ledger.valid_passage(chunk, text, metadata)
+    altered = dict(metadata, nome_doc="outro-documento.txt")
+    assert not ledger.valid_passage(chunk, text, altered)
+    assert not service._trusted_rag_chunk("owner", chunk, text, altered)
+
+
+def test_renamed_managed_document_becomes_searchable_after_reindex(managed, monkeypatch):
+    _, ledger, service, old_chunk = managed
+    text = "O mínimo de estoque é 10 unidades."
+    receipt = ledger.enroll("record", "novo-nome.txt", "synthetic.txt")
+    assert managed_structured_source(service.settings, old_chunk) is None
+
+    class Encoder:
+        def encode(self, values, **kwargs):
+            return np.asarray([[1, 0] for _ in values], dtype=np.float32)
+
+    monkeypatch.setattr(service, "_get_model", lambda: Encoder())
+    service.index_document(text, "novo-nome.txt", _source_receipt=receipt)
+    ids, _, _, metadata = service._dense_search("mínimo de estoque", 3)
+    assert ids
+    assert all(item["nome_doc"] == "novo-nome.txt" for item in metadata)
+
+
+def test_document_flow_uses_authorized_record_instead_of_candidate_label(managed):
+    from evals.rag_answer_verification import verify_extractive_answer
+    from scripts.evaluate_document_flow_answer import _resolve_candidates
+
+    settings, ledger, service, chunk = managed
+    data = service.collection.get()
+    text = data["documents"][0]
+    metadata = dict(data["metadatas"][0], nome_doc="outro-documento")
+    candidates, rejected = _resolve_candidates(
+        settings, [chunk], [text], [0.1], [metadata], ledger, "Qual o mínimo de estoque?"
+    )
+    assert rejected == []
+    assert candidates[0]["doc"] == "record"
+    citation = {"chunk_id": chunk, "document_id": "outro-documento", "quote": text}
+    result = verify_extractive_answer(
+        "Qual o mínimo de estoque?",
+        [citation],
+        lambda source_id: managed_structured_source(settings, source_id),
+        answer_text=f'Com base nas fontes: "{text}" [outro-documento]',
+        expected_owner="owner",
+    )
+    assert result["verified"] is False
+    assert "citation_source_mismatch" in result["failures"]
 
 
 @pytest.mark.parametrize("mutation", ["file_change", "revoke", "delete"])
@@ -65,6 +119,36 @@ def test_changed_revoked_or_deleted_source_is_not_evidence(managed, mutation):
     else:
         service.collection.delete(ids=[chunk])
     assert managed_structured_source(settings, chunk) is None
+
+
+@pytest.mark.parametrize("mutation", ["revoke", "delete", "file_change"])
+def test_compound_search_revalidates_first_source_before_return(managed, monkeypatch, mutation):
+    _, ledger, service, chunk = managed
+
+    class Encoder:
+        def encode(self, values, **kwargs):
+            return np.asarray([[1, 0] for _ in values], dtype=np.float32)
+
+    monkeypatch.setattr(service, "_get_model", lambda: Encoder())
+    original = service._dense_search_single
+    calls = []
+
+    def search_then_change(query, n_results):
+        result = original(query, n_results)
+        calls.append(query)
+        if len(calls) == 2:
+            if mutation == "revoke":
+                ledger.revoke("record")
+            elif mutation == "delete":
+                service.collection.delete(ids=[chunk])
+            else:
+                (ledger.root / "synthetic.txt").write_text("Texto alterado.", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(service, "_dense_search_single", search_then_change)
+    result = service._dense_search("Qual o estoque e quando aplicar o mínimo?", 3)
+    assert len(calls) == 2
+    assert result == ([], [], [], [])
 
 
 def test_other_account_lookup_does_not_create_an_index(managed):

@@ -12,6 +12,8 @@ def test_all_required_passages_are_needed_even_in_the_same_document():
     row = next(r for r in report["cases"] if r["case_id"] == "cal-refund")
     assert row["required_passages"] == 2 and row["covered_passages"] == 1
     assert not row["fully_covered_answer"]
+    assert row["answer_not_fully_covered"]
+    assert report["splits"]["calibration"]["answers_not_fully_covered"] >= 1
     assert report["splits"]["test"]["fully_covered_answer_recall"] == 0
 
 
@@ -22,6 +24,24 @@ def test_synthetic_oracle_pass_is_not_independent_or_answer_truth_approval():
     assert not report["quality_gate_approved"]
     assert not report["semantic_entailment_verified"]
     assert not report["answer_text_evaluated"]
+    assert report["splits"]["test"]["negative_categories"] == {
+        "missing_fact": {"cases": 1, "abstentions": 1, "false_answers": 0},
+        "no_source": {"cases": 1, "abstentions": 1, "false_answers": 0},
+    }
+
+
+def test_negative_category_reports_false_answers_separately():
+    payload = corpus()
+    predictions = oracle_predictions(payload)
+    row = next(item for item in predictions if item["case_id"] == "test-missing")
+    row["decision"] = "answer"
+    report = evaluate_predictions(payload, predictions)
+    assert report["splits"]["test"]["negative_categories"]["missing_fact"] == {
+        "cases": 1,
+        "abstentions": 0,
+        "false_answers": 1,
+    }
+    assert report["splits"]["test"]["negative_categories"]["no_source"]["abstentions"] == 1
 
 
 @pytest.mark.parametrize(
@@ -48,6 +68,10 @@ def test_reject_all_and_topic_only_both_fail_for_different_reasons():
         ]
         assert empty["false_answers_without_source"] == 0
         assert empty["fully_covered_answer_recall"] == 0
+        assert empty["false_abstentions"] == empty["answerable"]
+        assert empty["false_abstention_rate"] == 1
+        assert empty["answers_not_fully_covered"] == 0
+        assert empty["negative_abstentions"] == empty["unanswerable"]
         assert topic["false_answer_rate"] == 1
         assert not empty["numeric_gate_pass"] and not topic["numeric_gate_pass"]
 

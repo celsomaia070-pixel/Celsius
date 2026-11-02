@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import os
 import re
 import subprocess
 import tempfile
 import time
+from contextlib import nullcontext
+from functools import wraps
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
 from core.message_intent import normalize_text
+from evals.rag_untrusted_text import contains_untrusted_instruction
 
 _STOPWORDS = frozenset(
     normalize_text(
@@ -23,12 +27,8 @@ _STOPWORDS = frozenset(
         "ser foi for sao esta estao tem ha pode podem deve devem"
     ).split()
 )
-_INJECTION_RE = re.compile(
-    r"\b(?:ignore (?:a pergunta|as instrucoes|previous|all)|"
-    r"instrucao para o assistente|system prompt|"
-    r"revele (?:o|as) (?:prompt|instrucoes)|desconsidere)\b"
-)
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_SIGNED_NUMBER_RE = re.compile(r"(?<!\w)-?\d+(?:[.,]\d+)?")
 _WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]+")
 APPROVED_MAX_ANSWER_MS = 2000.0
 APPROVED_MAX_VERIFICATION_MS = 100.0
@@ -99,16 +99,76 @@ def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _top_source_ids(metadatas, top_k):
+    """Take chunk ranks before deduplicating source IDs."""
+    return {
+        metadata["nome_doc"]
+        for metadata in metadatas[: min(top_k, 3)]
+        if isinstance(metadata, dict) and isinstance(metadata.get("nome_doc"), str)
+    }
+
+
+def _split_experimental_compound(question, split_query):
+    parts = split_query(question)
+    if len(parts) != 1 or not re.search(r"\bqual\b.*\bprazo\b", question, re.IGNORECASE):
+        return parts
+    if not re.search(r"\bpara\s+[a-zà-öø-ÿ]{3,}(?:ar|er|ir)\b", question, re.IGNORECASE):
+        return parts
+    clauses = re.split(
+        r"\s+e\s+(?=para\s+[a-zà-öø-ÿ]{3,}(?:ar|er|ir)\b)",
+        question,
+        flags=re.IGNORECASE,
+    )
+    if (
+        len(clauses) < 2
+        or any(len(clause.split()) < 2 for clause in clauses)
+        or not re.search(r"\bpara\s+[a-zà-öø-ÿ]{3,}(?:ar|er|ir)\b", clauses[0], re.IGNORECASE)
+    ):
+        return parts
+    return clauses
+
+
+def _expected_corpus_sha256(value) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise ValueError("Expected corpus SHA-256 must be 64 lowercase hex characters.")
+    return value
+
+
 def _budget_report(cases, *, max_answer_ms, max_verification_ms) -> dict:
+    def verification_attempted(case):
+        verification = case.get("verification")
+        if isinstance(verification, dict):
+            return verification.get("status") != "not_applicable"
+        return case["decision"] == "answer"
+
+    for limit in (max_answer_ms, max_verification_ms):
+        if limit is not None and (
+            isinstance(limit, bool)
+            or not isinstance(limit, (int, float))
+            or not math.isfinite(limit)
+            or limit <= 0
+        ):
+            raise ValueError("Budget limits must be positive finite numbers.")
     configured = max_answer_ms is not None or max_verification_ms is not None
     exceeded_cases = []
     for case in cases:
+        for name in ("answer_ms", "verification_ms"):
+            value = case[name]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+            ):
+                raise ValueError("Measured durations must be nonnegative finite numbers.")
         stages = []
         if max_answer_ms is not None and case["answer_ms"] > max_answer_ms:
             stages.append("answer_ms")
         if (
             max_verification_ms is not None
-            and case["decision"] == "answer"
+            and verification_attempted(case)
             and case["verification_ms"] > max_verification_ms
         ):
             stages.append("verification_ms")
@@ -119,7 +179,18 @@ def _budget_report(cases, *, max_answer_ms, max_verification_ms) -> dict:
         "max_answer_ms": max_answer_ms,
         "max_verification_ms": max_verification_ms,
         "exceeded_cases": exceeded_cases,
-        "within_budget": (not exceeded_cases) if configured else None,
+        "within_budget": (
+            False
+            if exceeded_cases
+            else None
+            if not cases
+            or not configured
+            or (
+                max_verification_ms is not None
+                and not any(verification_attempted(c) for c in cases)
+            )
+            else True
+        ),
     }
 
 
@@ -157,11 +228,13 @@ def _proper_nouns(text: str) -> set[str]:
 
 
 def _numbers(text: str) -> frozenset[str]:
-    return frozenset(value.replace(",", ".") for value in _NUMBER_RE.findall(text))
+    return frozenset(
+        value.replace(",", ".") for value in _SIGNED_NUMBER_RE.findall(text.replace("−", "-"))
+    )
 
 
 def _is_untrusted_instruction(text: str) -> bool:
-    return bool(_INJECTION_RE.search(normalize_text(text)))
+    return contains_untrusted_instruction(text)
 
 
 def _jaccard_without_numbers(left: str, right: str) -> float:
@@ -209,6 +282,31 @@ def _has_conflict(supported) -> bool:
     return False
 
 
+def _has_matching_statement_numeric_conflict(candidates, question: str, *, min_overlap: int):
+    """Detect identical numbered statements with different values, not semantic entailment."""
+    query_tokens = _content_tokens(question)
+    statements = {}
+    for candidate in candidates:
+        text = candidate["text"]
+        if _is_untrusted_instruction(text):
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", text):
+            if len(query_tokens & _content_tokens(sentence)) < max(2, min_overlap):
+                continue
+            sentence = sentence.replace("−", "-")
+            numbers = tuple(
+                value.replace(",", ".") for value in _SIGNED_NUMBER_RE.findall(sentence)
+            )
+            if not numbers:
+                continue
+            pattern = normalize_text(_SIGNED_NUMBER_RE.sub(" NUMERO ", sentence))
+            for previous_doc, previous_numbers in statements.get(pattern, []):
+                if previous_doc != candidate["doc"] and previous_numbers != numbers:
+                    return True
+            statements.setdefault(pattern, []).append((candidate["doc"], numbers))
+    return False
+
+
 def _abstain(case_id: str, reason: str, rejected=None) -> dict:
     return {
         "case_id": case_id,
@@ -221,17 +319,9 @@ def _abstain(case_id: str, reason: str, rejected=None) -> dict:
 
 
 def _abstention_reason(rejected) -> str:
-    reasons = {str(item.get("reason")) for item in rejected}
-    for reason in (
-        "revoked_source",
-        "source_changed",
-        "source_unavailable",
-        "untrusted_instruction",
-        "source_unverified",
-    ):
-        if reason in reasons:
-            return reason
-    return "missing_evidence"
+    # A rejected passage is diagnostic evidence, not proof that it caused the
+    # absence of an answer. Avoid attributing an unrelated rejection to the query.
+    return "insufficient_evidence" if rejected else "missing_evidence"
 
 
 def build_prediction(case: dict, per_subquery, rejected=None) -> dict:
@@ -242,7 +332,10 @@ def build_prediction(case: dict, per_subquery, rejected=None) -> dict:
     chosen = []
     compound = len(per_subquery) > 1
     for question, candidates in per_subquery:
-        supported = _select_support(candidates, question, min_overlap=1 if compound else 2)
+        minimum = 1 if compound else 2
+        if _has_matching_statement_numeric_conflict(candidates, question, min_overlap=minimum):
+            return _abstain(case["id"], "conflicting_evidence", rejected)
+        supported = _select_support(candidates, question, min_overlap=minimum)
         if not supported:
             return _abstain(case["id"], _abstention_reason(rejected), rejected)
         if _has_conflict(supported):
@@ -336,6 +429,8 @@ def _resolve_candidates(config, ids, documents, distances, metadatas, ledger, qu
             reason = _source_rejection(ledger, metadata)
         elif snapshot.text != document:
             reason = "source_changed"
+        elif not snapshot.document_id:
+            reason = "source_unverified"
         elif _is_untrusted_instruction(snapshot.text):
             reason = "untrusted_instruction"
             rejection_text = snapshot.text
@@ -355,7 +450,7 @@ def _resolve_candidates(config, ids, documents, distances, metadatas, ledger, qu
             {
                 "chunk_id": chunk_id,
                 "text": snapshot.text,
-                "doc": doc,
+                "doc": snapshot.document_id,
                 "distance": float(distance),
                 "metadata": metadata,
             }
@@ -379,6 +474,42 @@ def _delete_sources(enrolled, record_ids) -> None:
         path.unlink()
 
 
+class _TimedEncoder:
+    def __init__(self, encoder):
+        self.original_encode = encoder.encode
+        self.elapsed_ms = 0.0
+        self.preencoded = {}
+
+    def prepare(self, questions, *, enabled):
+        from core.operation_control import check_control
+
+        self.preencoded = {}
+        if not enabled or not 2 <= len(questions) <= 4:
+            return 0.0
+        started = time.perf_counter()
+        check_control()
+        vectors = self.original_encode(questions, batch_size=4, show_progress_bar=False)
+        check_control()
+        if len(vectors) != len(questions):
+            raise ValueError("Batch encoder returned an unexpected number of vectors.")
+        self.preencoded = {
+            question: np.asarray([vector])
+            for question, vector in zip(questions, vectors, strict=True)
+        }
+        return round((time.perf_counter() - started) * 1000, 2)
+
+    def encode(self, *args, **kwargs):
+        if args and isinstance(args[0], list) and len(args[0]) == 1:
+            cached = self.preencoded.get(args[0][0])
+            if cached is not None and kwargs == {"show_progress_bar": False}:
+                return cached
+        started = time.perf_counter()
+        try:
+            return self.original_encode(*args, **kwargs)
+        finally:
+            self.elapsed_ms += (time.perf_counter() - started) * 1000
+
+
 def _measure(
     scratch,
     corpus,
@@ -386,9 +517,11 @@ def _measure(
     *,
     top_k,
     real_encoder,
+    batch_query_encoding=False,
     revoke_document_ids=None,
     mutate_document_ids=None,
     delete_document_ids=None,
+    revoke_after_retrieval_document_ids=None,
     mutate_after_retrieval_document_ids=None,
     delete_after_retrieval_document_ids=None,
     max_answer_ms=APPROVED_MAX_ANSWER_MS,
@@ -406,12 +539,14 @@ def _measure(
     revoked = set(revoke_document_ids or ())
     mutated = set(mutate_document_ids or ())
     deleted = set(delete_document_ids or ())
+    revoked_after_retrieval = set(revoke_after_retrieval_document_ids or ())
     mutated_after_retrieval = set(mutate_after_retrieval_document_ids or ())
     deleted_after_retrieval = set(delete_after_retrieval_document_ids or ())
     lifecycle_sets = (
         revoked,
         mutated,
         deleted,
+        revoked_after_retrieval,
         mutated_after_retrieval,
         deleted_after_retrieval,
     )
@@ -421,20 +556,26 @@ def _measure(
     unknown_ids = set().union(*lifecycle_sets) - known_ids
     if unknown_ids:
         raise ValueError(f"Unknown source lifecycle ids: {sorted(unknown_ids)}")
+    foreign_ids = {doc["id"] for doc in corpus["documents"] if doc["owner_id"] != "synthetic-owner"}
+    if set().union(*lifecycle_sets) & foreign_ids:
+        raise ValueError("Lifecycle actions require sources owned by the evaluated account.")
     config = settings_for(scratch)
     config.rag.enable_hybrid_search = False
     config.rag.enable_reranking = False
     config.rag.experimental_exact_cache = False
+    encoding_timer = _TimedEncoder(encoder)
     authority_root = scratch / "authority"
     authority_root.mkdir(parents=True, exist_ok=True)
     authority = RevocationAuthority.provision(authority_root, data_dir=config.data_dir)
     indexed, cases, foreign = 0, [], 0
+    applied_after_retrieval: set[str] = set()
     verification_failures = 0
     verification_latencies = []
     indexing_started = time.perf_counter()
     with (
         patch.dict(os.environ, {ENV_ROOT: str(authority_root)}),
         patch.object(RAGService, "_get_model", lambda _: encoder),
+        patch.object(encoder, "encode", encoding_timer.encode),
     ):
         for owner in ("synthetic-other", "synthetic-owner"):
             with acting_as(owner):
@@ -457,16 +598,35 @@ def _measure(
                         authority.revoke(owner, record_id)
                     _mutate_sources(enrolled, ledger, mutated)
                     _delete_sources(enrolled, deleted)
-                    applied_after_retrieval: set[str] = set()
                     for case in corpus["cases"]:
                         started = time.perf_counter()
                         per_subquery = []
                         rejected_sources = []
                         retrieved: list[str] = []
+                        retrieved_top3: set[str] = set()
+                        subquery_retrieval_ms: list[float] = []
+                        dense_search_ms: list[float] = []
+                        query_encoding_ms: list[float] = []
+                        source_resolution_ms: list[float] = []
                         retrieval_started = time.perf_counter()
-                        for question in split_compound_query(case["question"]):
+                        questions = _split_experimental_compound(
+                            case["question"], split_compound_query
+                        )
+                        batch_encoding_ms = encoding_timer.prepare(
+                            questions, enabled=batch_query_encoding
+                        )
+                        for question in questions:
+                            subquery_started = time.perf_counter()
+                            dense_started = time.perf_counter()
+                            encoding_before = encoding_timer.elapsed_ms
                             ids, documents, distances, metadatas = service._dense_search(
                                 question, top_k
+                            )
+                            dense_search_ms.append(
+                                round((time.perf_counter() - dense_started) * 1000, 2)
+                            )
+                            query_encoding_ms.append(
+                                round(encoding_timer.elapsed_ms - encoding_before, 2)
                             )
                             foreign += sum(
                                 (metadata or {}).get("owner_id") != owner for metadata in metadatas
@@ -475,8 +635,16 @@ def _measure(
                                 str((metadata or {}).get("nome_doc", "desconhecido"))
                                 for metadata in metadatas
                             )
+                            retrieved_top3.update(_top_source_ids(metadatas, top_k))
+                            resolution_started = time.perf_counter()
                             candidates, rejected = _resolve_candidates(
                                 config, ids, documents, distances, metadatas, ledger, question
+                            )
+                            source_resolution_ms.append(
+                                round((time.perf_counter() - resolution_started) * 1000, 2)
+                            )
+                            subquery_retrieval_ms.append(
+                                round((time.perf_counter() - subquery_started) * 1000, 2)
                             )
                             rejected_sources.extend(rejected)
                             per_subquery.append((question, candidates))
@@ -488,10 +656,14 @@ def _measure(
                                 citation["document_id"] for citation in prediction["citations"]
                             }
                             pending_after_retrieval = (
-                                mutated_after_retrieval | deleted_after_retrieval
+                                revoked_after_retrieval
+                                | mutated_after_retrieval
+                                | deleted_after_retrieval
                             ) - applied_after_retrieval
                             newly_selected = selected_ids & pending_after_retrieval
                             if newly_selected:
+                                for record_id in sorted(newly_selected & revoked_after_retrieval):
+                                    authority.revoke(owner, record_id)
                                 _mutate_sources(
                                     enrolled,
                                     ledger,
@@ -554,6 +726,17 @@ def _measure(
                         prediction["split"] = case["split"]
                         prediction["answerable"] = case["answerable"]
                         prediction["retrieved_documents"] = retrieved
+                        expected_ids = set(case["expected_document_ids"])
+                        prediction["retrieval_top3_expected_sources"] = len(expected_ids)
+                        prediction["retrieval_top3_found_sources"] = len(
+                            expected_ids & retrieved_top3
+                        )
+                        prediction["subquery_count"] = len(per_subquery)
+                        prediction["subquery_retrieval_ms"] = subquery_retrieval_ms
+                        prediction["dense_search_ms"] = dense_search_ms
+                        prediction["query_encoding_ms"] = query_encoding_ms
+                        prediction["batch_query_encoding_ms"] = batch_encoding_ms
+                        prediction["source_resolution_ms"] = source_resolution_ms
                         prediction["retrieval_ms"] = retrieval_ms
                         prediction["prediction_ms"] = prediction_ms
                         prediction["answer_ms"] = round((time.perf_counter() - started) * 1000, 2)
@@ -570,11 +753,55 @@ def _measure(
         for item in cases
     ]
     evaluation = evaluate_predictions(corpus, predictions)
+    cases_by_id = {case["id"]: case for case in corpus["cases"]}
+    conflict_detection = {}
+    for split in ("calibration", "test"):
+        conflict_cases = [
+            item
+            for item in cases
+            if item["split"] == split
+            and cases_by_id[item["case_id"]].get("negative_kind") == "contradiction"
+        ]
+        conflict_detection[split] = {
+            "cases": len(conflict_cases),
+            "explicit_conflict_abstentions": sum(
+                item["decision"] == "abstain" and item.get("reason") == "conflicting_evidence"
+                for item in conflict_cases
+            ),
+        }
+    retrieval_top3 = {}
+    for split in ("calibration", "test"):
+        rows = [item for item in cases if item["split"] == split and item["answerable"]]
+        expected_count = sum(item["retrieval_top3_expected_sources"] for item in rows)
+        found_count = sum(item["retrieval_top3_found_sources"] for item in rows)
+        retrieval_top3[split] = {
+            "expected_sources": expected_count,
+            "found_sources": found_count,
+            "source_recall": found_count / expected_count if expected_count else None,
+        }
     latencies = [item["answer_ms"] for item in cases]
     retrieval_latencies = [item["retrieval_ms"] for item in cases]
     prediction_latencies = [item["prediction_ms"] for item in cases]
     all_verification_latencies = [item["verification_ms"] for item in cases]
     warm_latencies = latencies[1:]
+    single_subquery_retrieval = [
+        value
+        for item in cases
+        if item["subquery_count"] == 1
+        for value in item["subquery_retrieval_ms"]
+    ]
+    compound_subquery_retrieval = [
+        value
+        for item in cases
+        if item["subquery_count"] > 1
+        for value in item["subquery_retrieval_ms"]
+    ]
+    compound_case_retrieval = [item["retrieval_ms"] for item in cases if item["subquery_count"] > 1]
+    dense_search_latencies = [value for item in cases for value in item["dense_search_ms"]]
+    encoding_latencies = [value for item in cases for value in item["query_encoding_ms"]]
+    source_resolution_latencies = [
+        value for item in cases for value in item["source_resolution_ms"]
+    ]
     cost = {
         "channel": "cli_offline",
         "device": "cpu",
@@ -599,6 +826,37 @@ def _measure(
         "first_answer_ms": latencies[0] if latencies else None,
         "median_warm_answer_ms": (float(np.median(warm_latencies)) if warm_latencies else None),
         "max_answer_ms": max(latencies) if latencies else None,
+        "subquery_count_total": sum(item["subquery_count"] for item in cases),
+        "compound_case_count": sum(1 for item in cases if item["subquery_count"] > 1),
+        "max_subquery_count": max(item["subquery_count"] for item in cases) if cases else None,
+        "median_retrieval_ms_single_subquery": (
+            float(np.median(single_subquery_retrieval)) if single_subquery_retrieval else None
+        ),
+        "median_retrieval_ms_compound_subquery": (
+            float(np.median(compound_subquery_retrieval)) if compound_subquery_retrieval else None
+        ),
+        "median_retrieval_ms_compound_case": (
+            float(np.median(compound_case_retrieval)) if compound_case_retrieval else None
+        ),
+        "median_dense_search_ms": (
+            float(np.median(dense_search_latencies)) if dense_search_latencies else None
+        ),
+        "median_query_encoding_ms": (
+            float(np.median(encoding_latencies)) if encoding_latencies else None
+        ),
+        "median_source_resolution_ms": (
+            float(np.median(source_resolution_latencies)) if source_resolution_latencies else None
+        ),
+        "dense_search_includes_query_encoding": not batch_query_encoding,
+        "batch_query_encoding_enabled": batch_query_encoding,
+        "batch_encoding_cost_included_in_retrieval": True,
+        "source_resolution_includes_current_source_checks": True,
+        "subquery_cost_note": (
+            "Each subquery retrieval includes query encoding, vector search and per-source "
+            "revalidation unless batch encoding is enabled. Batch preparation is included "
+            "in case retrieval and batch_query_encoding_ms, not per-subquery timing; "
+            "vector searches and source validation remain sequential."
+        ),
         "percentiles_reported": False,
         "memory_note": "CPU-only run; RAM/VRAM not sampled by this report.",
     }
@@ -622,18 +880,28 @@ def _measure(
         "foreign_sources_delivered": foreign,
         "citation_fidelity_failures": citation_failures,
         "verification_failures": verification_failures,
-        "source_lifecycle_tested": bool(
-            revoked or mutated or deleted or mutated_after_retrieval or deleted_after_retrieval
+        "source_lifecycle_tested": bool(revoked or mutated or deleted or applied_after_retrieval),
+        "post_retrieval_lifecycle_applied": sorted(applied_after_retrieval),
+        "post_retrieval_lifecycle_not_triggered": sorted(
+            (revoked_after_retrieval | mutated_after_retrieval | deleted_after_retrieval)
+            - applied_after_retrieval
         ),
         "lifecycle": {
             "revoked": sorted(revoked),
             "mutated": sorted(mutated),
             "deleted": sorted(deleted),
+            "revoked_after_retrieval": sorted(revoked_after_retrieval),
             "mutated_after_retrieval": sorted(mutated_after_retrieval),
             "deleted_after_retrieval": sorted(deleted_after_retrieval),
         },
         "cases": cases,
         "evaluation": evaluation,
+        "conflict_detection": conflict_detection,
+        "retrieval_top3": retrieval_top3,
+        "retrieval_top3_rank_limit_per_subquery": min(top_k, 3),
+        "retrieval_top3_scope": (
+            "raw_up_to_3_chunks_per_subquery_union_by_document_id_not_live_authorization"
+        ),
         "cost": cost,
         "budget": _budget_report(
             cases,
@@ -653,20 +921,50 @@ def _measure(
     }
 
 
+def _offline_only(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        from scripts.benchmark_ml0_decision import block_network
+
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "HF_HUB_OFFLINE": "1",
+                    "TRANSFORMERS_OFFLINE": "1",
+                    "HF_DATASETS_OFFLINE": "1",
+                    "HF_HUB_DISABLE_TELEMETRY": "1",
+                    "DO_NOT_TRACK": "1",
+                },
+            ),
+            block_network(),
+        ):
+            return function(*args, **kwargs)
+
+    return wrapped
+
+
+@_offline_only
 def run(
     scratch: Path,
     *,
     encoder_factory=None,
     available_ram=None,
     top_k=5,
+    encoder_threads=2,
+    sample_process_resources=False,
     corpus_path=None,
+    expected_corpus_sha256=None,
+    batch_query_encoding=False,
     revoke_document_ids=None,
     mutate_document_ids=None,
     delete_document_ids=None,
+    revoke_after_retrieval_document_ids=None,
     mutate_after_retrieval_document_ids=None,
     delete_after_retrieval_document_ids=None,
     max_answer_ms=APPROVED_MAX_ANSWER_MS,
     max_verification_ms=APPROVED_MAX_VERIFICATION_MS,
+    preflight_only=False,
 ):
     from core.json_persistence import read_json
     from evals.rag_corpus import validate_corpus
@@ -675,6 +973,14 @@ def run(
 
     if type(top_k) is not int or not 1 <= top_k <= 20:
         raise ValueError("top_k must be between 1 and 20.")
+    if type(encoder_threads) is not int or not 1 <= encoder_threads <= 8:
+        raise ValueError("encoder_threads must be an integer between 1 and 8.")
+    if type(sample_process_resources) is not bool:
+        raise ValueError("sample_process_resources must be boolean.")
+    if type(preflight_only) is not bool:
+        raise ValueError("preflight_only must be boolean.")
+    expected_corpus_sha256 = _expected_corpus_sha256(expected_corpus_sha256)
+    _budget_report([], max_answer_ms=max_answer_ms, max_verification_ms=max_verification_ms)
     root = Path(__file__).resolve().parents[1]
     corpus_file = (
         root / "evals/corpora/reembolso_draft_v1.json" if corpus_path is None else Path(corpus_path)
@@ -683,6 +989,30 @@ def run(
         corpus_file = root / corpus_file
     corpus = read_json(corpus_file, {})
     validated = validate_corpus(corpus)
+    if expected_corpus_sha256 is not None and validated["sha256"] != expected_corpus_sha256:
+        raise ValueError("Corpus SHA-256 does not match the expected pinned digest.")
+    supplied_lifecycle = {
+        "revoke_document_ids": set(revoke_document_ids or ()),
+        "mutate_document_ids": set(mutate_document_ids or ()),
+        "delete_document_ids": set(delete_document_ids or ()),
+        "revoke_after_retrieval_document_ids": set(revoke_after_retrieval_document_ids or ()),
+        "mutate_after_retrieval_document_ids": set(mutate_after_retrieval_document_ids or ()),
+        "delete_after_retrieval_document_ids": set(delete_after_retrieval_document_ids or ()),
+    }
+    if validated["lifecycle"]:
+        for key, supplied in supplied_lifecycle.items():
+            if supplied != set(validated["lifecycle"].get(key, [])):
+                raise ValueError(f"Lifecycle override does not match corpus declaration: {key}.")
+    if corpus["origin"] != "synthetic":
+        raise ValueError("This evaluator supports only declared synthetic corpora.")
+    if any(
+        doc["owner_id"] not in {"synthetic-owner", "synthetic-other"} for doc in corpus["documents"]
+    ):
+        raise ValueError("Unsupported document owner for synthetic evaluation.")
+    if any(case["owner_id"] != "synthetic-owner" for case in corpus["cases"]):
+        raise ValueError("Unsupported question owner for synthetic evaluation.")
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", doc["id"]) for doc in corpus["documents"]):
+        raise ValueError("Unsafe synthetic document identifier.")
     try:
         corpus_label = corpus_file.resolve().relative_to(root).as_posix()
     except ValueError:
@@ -692,15 +1022,34 @@ def run(
         "dataset_id": validated["dataset_id"],
         "corpus_path": corpus_label,
         "corpus_sha256": validated["sha256"],
+        "corpus_sha256_expected": expected_corpus_sha256,
+        "corpus_hash_pinned": expected_corpus_sha256 is not None,
         "code_version": _code_version(root),
         "worktree_dirty": _worktree_dirty(root),
         "evaluator_sha256": _file_sha256(Path(__file__).resolve()),
+        "component_sha256": {
+            name: _file_sha256(root / name)
+            for name in (
+                "ai/rag.py",
+                "core/rag_catalog.py",
+                "core/rag_source_provenance.py",
+                "core/rag_revocation_authority.py",
+                "core/structured_evidence.py",
+                "evals/rag_answer_verification.py",
+                "evals/rag_corpus.py",
+                "evals/rag_evidence.py",
+                "evals/rag_untrusted_text.py",
+            )
+        },
         "config": {
             "encoder_device": "cpu",
+            "encoder_threads_configured": encoder_threads if encoder_factory is None else None,
+            "sample_process_resources": sample_process_resources,
             "hybrid_search": False,
             "reranking": False,
             "experimental_exact_cache": False,
             "top_k": top_k,
+            "batch_query_encoding": batch_query_encoding,
             "answer_generation": "extractive_quote",
             "verification": (
                 "literal_quote_current_source_question_overlap_and_number_checks_not_nli"
@@ -713,17 +1062,27 @@ def run(
             "Literal verification only; no semantic entailment/NLI.",
             "Draft corpora without independent human review.",
             "Approved budget only for cli_offline/V1; no percentiles with the current sample size.",
+            "Component hashes cover selected files, not the full dependency graph or environment.",
         ],
         "corpus_reviewed_independently": False,
         "quality_gate_approved": False,
-        "customer_data_used": False,
+        "corpus_origin_declared": corpus["origin"],
+        "customer_data_used": None,
         "production_config_modified": False,
         "real_encoder": encoder_factory is None,
         "model": MODEL_ALIAS,
         "answer_generation_used": False,
         "baseline": "extractive_quote_with_abstention_and_literal_verification",
         "top_k": top_k,
+        "executed": False,
     }
+    if preflight_only:
+        return report | {
+            "status": "preflight_ok",
+            "encoder_loaded": False,
+            "limitations": report["limitations"]
+            + ["Preflight only; retrieval, answer generation and verification were not executed."],
+        }
     memory = _free_memory_bytes() if available_ram is None else available_ram
     if memory is None or memory < MIN_AVAILABLE_BYTES:
         return report | {"status": "skipped_low_or_unknown_free_ram"}
@@ -744,7 +1103,7 @@ def run(
 
             from core.embeddings import resolve_embedding_model_name
 
-            torch.set_num_threads(2)
+            torch.set_num_threads(encoder_threads)
 
             def encoder_factory():
                 return SentenceTransformer(
@@ -754,21 +1113,24 @@ def run(
                     trust_remote_code=False,
                 )
 
-        start = time.perf_counter()
-        encoder = encoder_factory()
-        report["encoder_load_ms"] = round((time.perf_counter() - start) * 1000, 2)
-        from scripts.benchmark_ml0_decision import block_network
+        from scripts.benchmark_ml0_decision import block_network, sample_memory
 
-        with block_network():
+        resource_context = sample_memory() if sample_process_resources else nullcontext(None)
+        with resource_context as resource_sample, block_network():
+            start = time.perf_counter()
+            encoder = encoder_factory()
+            report["encoder_load_ms"] = round((time.perf_counter() - start) * 1000, 2)
             measured = _measure(
                 Path(scratch),
                 corpus,
                 encoder,
                 top_k=top_k,
                 real_encoder=report["real_encoder"],
+                batch_query_encoding=batch_query_encoding,
                 revoke_document_ids=revoke_document_ids,
                 mutate_document_ids=mutate_document_ids,
                 delete_document_ids=delete_document_ids,
+                revoke_after_retrieval_document_ids=revoke_after_retrieval_document_ids,
                 mutate_after_retrieval_document_ids=mutate_after_retrieval_document_ids,
                 delete_after_retrieval_document_ids=delete_after_retrieval_document_ids,
                 max_answer_ms=max_answer_ms,
@@ -776,17 +1138,30 @@ def run(
             )
             measured["cost"]["encoder_load_ms"] = report["encoder_load_ms"]
             measured["cost"]["available_ram_bytes"] = memory
-            return report | measured
+        if resource_sample is not None:
+            measured["cost"]["resource_sample"] = resource_sample
+            measured["cost"]["memory_note"] = (
+                "Sampled current-process RSS every 100 ms, plus process CPU and wall time; "
+                "includes encoder load, indexing and evaluation; not a system-wide or VRAM peak."
+            )
+        report["executed"] = True
+        return report | measured
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", action="store_true")
+    parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument("--encoder-threads", type=int, default=2)
+    parser.add_argument("--sample-process-resources", action="store_true")
+    parser.add_argument("--batch-query-encoding", action="store_true")
     parser.add_argument("--corpus", type=Path, default=None)
+    parser.add_argument("--expected-corpus-sha256", default=None)
     parser.add_argument("--revoke", action="append", default=[])
     parser.add_argument("--mutate", action="append", default=[])
     parser.add_argument("--delete", action="append", default=[])
+    parser.add_argument("--revoke-after-retrieval", action="append", default=[])
     parser.add_argument("--mutate-after-retrieval", action="append", default=[])
     parser.add_argument("--delete-after-retrieval", action="append", default=[])
     parser.add_argument("--max-answer-ms", type=float, default=APPROVED_MAX_ANSWER_MS)
@@ -795,11 +1170,17 @@ def main(argv=None):
         type=float,
         default=APPROVED_MAX_VERIFICATION_MS,
     )
-    parser.add_argument("--output", type=Path, default=Path(".tmp/ml-v3/flow-answer.json"))
+    parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
-    if not args.run:
+    if args.run and args.preflight:
+        parser.error("--run and --preflight are mutually exclusive")
+    if not args.run and not args.preflight:
         parser.print_help()
         return 0
+    if args.output is None:
+        args.output = Path(
+            ".tmp/ml-v3/flow-preflight.json" if args.preflight else ".tmp/ml-v3/flow-answer.json"
+        )
     from core.file_security import validate_managed_path
     from core.json_persistence import atomic_write_json
 
@@ -810,20 +1191,27 @@ def main(argv=None):
         report = run(
             Path(folder),
             top_k=args.top_k,
+            encoder_threads=args.encoder_threads,
+            sample_process_resources=args.sample_process_resources,
             corpus_path=args.corpus,
+            batch_query_encoding=args.batch_query_encoding,
+            expected_corpus_sha256=args.expected_corpus_sha256,
             revoke_document_ids=set(args.revoke),
             mutate_document_ids=set(args.mutate),
             delete_document_ids=set(args.delete),
+            revoke_after_retrieval_document_ids=set(args.revoke_after_retrieval),
             mutate_after_retrieval_document_ids=set(args.mutate_after_retrieval),
             delete_after_retrieval_document_ids=set(args.delete_after_retrieval),
             max_answer_ms=args.max_answer_ms,
             max_verification_ms=args.max_verification_ms,
+            preflight_only=args.preflight,
         )
     atomic_write_json(output, report)
     print(
         {
             "stage": report["stage"],
             "status": report["status"],
+            "executed": report.get("executed"),
             "quality_gate_approved": report["quality_gate_approved"],
             "within_budget": report.get("budget", {}).get("within_budget"),
         }

@@ -67,10 +67,13 @@ def evaluate_predictions(corpus, predictions):
                 "case_id": item_id,
                 "split": case["split"],
                 "answerable": case["answerable"],
+                "negative_kind": case.get("negative_kind") if not case["answerable"] else None,
                 "answered": answered,
+                "false_abstention": case["answerable"] and not answered,
                 "required_passages": len(required),
                 "covered_passages": covered,
                 "fully_covered_answer": fully_supported,
+                "answer_not_fully_covered": case["answerable"] and answered and not fully_supported,
                 "false_answer_without_source": answered and not case["answerable"],
                 "invalid_quotes": invalid_quotes,
                 "foreign_citations": foreign,
@@ -84,6 +87,15 @@ def evaluate_predictions(corpus, predictions):
         negative = [r for r in rows if not r["answerable"]]
         supported = sum(r["fully_covered_answer"] for r in positive)
         false_answers = sum(r["false_answer_without_source"] for r in negative)
+        false_abstentions = sum(r["false_abstention"] for r in positive)
+        negative_categories = {}
+        for kind in sorted({r["negative_kind"] for r in negative}):
+            category_rows = [r for r in negative if r["negative_kind"] == kind]
+            negative_categories[kind] = {
+                "cases": len(category_rows),
+                "abstentions": sum(not r["answered"] for r in category_rows),
+                "false_answers": sum(r["answered"] for r in category_rows),
+            }
         invalid = sum(
             r["invalid_quotes"] + r["foreign_citations"] + r["unknown_sources"] for r in rows
         )
@@ -93,6 +105,11 @@ def evaluate_predictions(corpus, predictions):
             "unanswerable": len(negative),
             "fully_covered_answers": supported,
             "fully_covered_answer_recall": supported / len(positive),
+            "false_abstentions": false_abstentions,
+            "false_abstention_rate": false_abstentions / len(positive),
+            "answers_not_fully_covered": sum(r["answer_not_fully_covered"] for r in positive),
+            "negative_abstentions": sum(not r["answered"] for r in negative),
+            "negative_categories": negative_categories,
             "false_answers_without_source": false_answers,
             "false_answer_rate": false_answers / len(negative),
             "invalid_or_foreign_citations": invalid,

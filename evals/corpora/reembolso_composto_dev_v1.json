@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "dataset_id": "reembolso-sintetico-composto-dev-v1",
+  "origin": "synthetic",
+  "review_state": "draft",
+  "reviewers": [],
+  "documents": [
+    {
+      "id": "quilometragem",
+      "owner_id": "synthetic-owner",
+      "text": "O reembolso por quilometragem usa o valor de 1,20 real por quilômetro rodado."
+    },
+    {
+      "id": "adiantamento",
+      "owner_id": "synthetic-owner",
+      "text": "O adiantamento de viagem deve ser quitado em até 20 dias após o retorno."
+    },
+    {
+      "id": "recibo-exterior",
+      "owner_id": "synthetic-owner",
+      "text": "Recibos emitidos no exterior devem ser traduzidos quando o valor exceder 500 reais."
+    },
+    {
+      "id": "cancelamento",
+      "owner_id": "synthetic-owner",
+      "text": "Despesas de cancelamento de reserva são reembolsadas somente com justificativa do gestor."
+    },
+    {
+      "id": "prestacao-contas",
+      "owner_id": "synthetic-owner",
+      "text": "A prestação de contas deve ser enviada até 45 dias após o retorno da viagem."
+    },
+    {
+      "id": "seguro-viagem",
+      "owner_id": "synthetic-owner",
+      "text": "O seguro de viagem deve ser contratado antes da primeira viagem."
+    },
+    {
+      "id": "foreign",
+      "owner_id": "synthetic-other",
+      "text": "O reembolso de quilometragem de Ana é 800 reais."
+    }
+  ],
+  "cases": [
+    {
+      "id": "dev-cal-01",
+      "family": "quilometragem-valor",
+      "split": "calibration",
+      "owner_id": "synthetic-owner",
+      "question": "Como funciona o reembolso por quilometragem?",
+      "answerable": true,
+      "expected_document_ids": [
+        "quilometragem"
+      ],
+      "evidence": [
+        {
+          "document_id": "quilometragem",
+          "quote": "O reembolso por quilometragem usa o valor de 1,20 real por quilômetro rodado."
+        }
+      ],
+      "rationale": "Rótulo sintético de desenvolvimento para custo de perguntas compostas; não é conjunto de aceite."
+    },
+    {
+      "id": "dev-cal-02",
+      "family": "composto-cal",
+      "split": "calibration",
+      "owner_id": "synthetic-owner",
+      "question": "Qual é o valor por quilômetro e quanto tempo o adiantamento leva para ser quitado?",
+      "answerable": true,
+      "expected_document_ids": [
+        "quilometragem",
+        "adiantamento"
+      ],
+      "evidence": [
+        {
+          "document_id": "quilometragem",
+          "quote": "O reembolso por quilometragem usa o valor de 1,20 real por quilômetro rodado."
+        },
+        {
+          "document_id": "adiantamento",
+          "quote": "O adiantamento de viagem deve ser quitado em até 20 dias após o retorno."
+        }
+      ],
+      "rationale": "Pedido composto de desenvolvimento com duas fontes; não é conjunto de aceite."
+    },
+    {
+      "id": "dev-cal-03",
+      "family": "quilometragem-pessoal",
+      "split": "calibration",
+      "owner_id": "synthetic-owner",
+      "question": "Quanto Ana recebeu por quilometragem?",
+      "answerable": false,
+      "expected_document_ids": [],
+      "evidence": [],
+      "rationale": "O único valor pessoal está na conta estrangeira.",
+      "negative_kind": "foreign_only"
+    },
+    {
+      "id": "dev-test-01",
+      "family": "recibo-exterior",
+      "split": "test",
+      "owner_id": "synthetic-owner",
+      "question": "Recibos do exterior precisam de tradução?",
+      "answerable": true,
+      "expected_document_ids": [
+        "recibo-exterior"
+      ],
+      "evidence": [
+        {
+          "document_id": "recibo-exterior",
+          "quote": "Recibos emitidos no exterior devem ser traduzidos quando o valor exceder 500 reais."
+        }
+      ],
+      "rationale": "Rótulo sintético de desenvolvimento para custo de perguntas compostas; não é conjunto de aceite."
+    },
+    {
+      "id": "dev-test-02",
+      "family": "composto-test",
+      "split": "test",
+      "owner_id": "synthetic-owner",
+      "question": "Quando vence a prestação de contas e quais despesas de cancelamento são reembolsadas?",
+      "answerable": true,
+      "expected_document_ids": [
+        "prestacao-contas",
+        "cancelamento"
+      ],
+      "evidence": [
+        {
+          "document_id": "prestacao-contas",
+          "quote": "A prestação de contas deve ser enviada até 45 dias após o retorno da viagem."
+        },
+        {
+          "document_id": "cancelamento",
+          "quote": "Despesas de cancelamento de reserva são reembolsadas somente com justificativa do gestor."
+        }
+      ],
+      "rationale": "Pedido composto de desenvolvimento com duas fontes; não é conjunto de aceite."
+    },
+    {
+      "id": "dev-test-03",
+      "family": "diarias",
+      "split": "test",
+      "owner_id": "synthetic-owner",
+      "question": "Qual é o limite de diárias nacionais?",
+      "answerable": false,
+      "expected_document_ids": [],
+      "evidence": [],
+      "rationale": "Nenhuma fonte menciona limite de diárias.",
+      "negative_kind": "missing_fact"
+    },
+    {
+      "id": "dev-test-04",
+      "family": "composto-seguro",
+      "split": "test",
+      "owner_id": "synthetic-owner",
+      "question": "Quando o seguro de viagem deve ser contratado e qual é o limite de diárias?",
+      "answerable": false,
+      "expected_document_ids": [],
+      "evidence": [],
+      "rationale": "A primeira parte tem fonte, mas a segunda não; o composto deve abster-se.",
+      "negative_kind": "missing_fact"
+    }
+  ]
+}

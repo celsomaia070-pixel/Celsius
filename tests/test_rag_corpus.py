@@ -1,8 +1,10 @@
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
-from evals.rag_corpus import validate_corpus
+from core.json_persistence import read_json
+from evals.rag_corpus import preflight_independent_test, validate_corpus
 
 
 @pytest.fixture
@@ -65,6 +67,58 @@ def test_structure_is_not_semantic_or_independence_approval(corpus):
     assert len(summary["sha256"]) == 64
 
 
+def test_guided_regression_corpus_preserves_scope_conditions_and_provenance():
+    candidate = read_json(Path("evals/corpora/laboratorio_regressao_guiada_v1.json"), {})
+    summary = validate_corpus(candidate)
+    assert summary["cases"] == 9
+    assert summary["documents"] == 11
+    assert candidate["review_state"] == "draft"
+    assert not summary["quality_gate_approved"]
+    assert (
+        candidate["annotation_provenance"]["intended_use"]
+        == "observed_regression_not_acceptance_holdout"
+    )
+    by_id = {case["id"]: case for case in candidate["cases"]}
+    assert "0,5%" in by_id["lab-test-01"]["question"]
+    assert "após a admissão" in by_id["lab-test-02"]["question"]
+    assert "novos técnicos" in by_id["lab-test-02"]["question"]
+    assert "dias úteis" in by_id["lab-test-03"]["question"]
+    assert by_id["lab-test-06"]["question"] == "A calibração deste equipamento está aprovada?"
+    assert summary["lifecycle"]["revoke_document_ids"] == ["calibracao-antiga"]
+
+
+def test_review_sheet_escapes_document_instructions_and_does_not_approve(corpus):
+    from scripts.prepare_document_review import render_review
+
+    corpus["documents"][0]["text"] += '<script>alert("unsafe")</script>'
+    rendered, summary = render_review(corpus)
+    assert "<script>" not in rendered
+    assert "&lt;script&gt;" in rendered
+    assert "default-src 'none'" in rendered
+    assert not summary["quality_gate_approved"]
+    corpus["origin"] = "authorized_redacted"
+    with pytest.raises(ValueError):
+        render_review(corpus)
+
+
+def test_review_export_is_local_versioned_and_preserves_corpus(corpus, tmp_path, monkeypatch):
+    from core.json_persistence import atomic_write_json
+    from scripts import prepare_document_review as cli
+
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "scripts/prepare_document_review.py"))
+    source = tmp_path / ".tmp/ml329/source.json"
+    output = tmp_path / ".tmp/ml-review/review.html"
+    atomic_write_json(source, corpus)
+    original = source.read_bytes()
+    cli.prepare(source, output)
+    assert output.is_file()
+    assert source.read_bytes() == original
+    with pytest.raises(ValueError, match="already exists"):
+        cli.prepare(source, output)
+    with pytest.raises(PermissionError):
+        cli.prepare(source, tmp_path / "outside.html")
+
+
 @pytest.mark.parametrize(
     "defect",
     [
@@ -106,6 +160,178 @@ def test_same_content_same_digest_and_changed_content_new_digest(corpus):
     assert validate_corpus(corpus)["sha256"] != first["sha256"]
 
 
+def test_expected_source_crossing_calibration_and_test_is_reported(corpus):
+    corpus["cases"][2]["expected_document_ids"] = ["a"]
+    corpus["cases"][2]["evidence"] = [{"document_id": "a", "quote": corpus["documents"][0]["text"]}]
+    assert validate_corpus(corpus)["expected_sources_crossing_splits"] == 1
+
+
+def test_expected_text_crossing_splits_is_reported_even_with_new_id(corpus):
+    corpus["documents"][1]["text"] = corpus["documents"][0]["text"].upper()
+    corpus["cases"][2]["evidence"][0]["quote"] = corpus["documents"][1]["text"]
+    summary = validate_corpus(corpus)
+    assert summary["expected_sources_crossing_splits"] == 0
+    assert summary["normalized_expected_texts_crossing_splits"] == 1
+
+
+def test_holdout_preflight_detects_previously_seen_normalized_questions(corpus):
+    candidate = deepcopy(corpus)
+    candidate["cases"][2]["question"] = candidate["cases"][2]["question"].upper()
+    result = preflight_independent_test(candidate, [corpus])
+    assert result["exact_question_overlap_count"] == 2
+    assert result["exact_overlap_check_passed"] is False
+    assert result["test_frozen"] is False
+    assert result["independent_human_review_verified"] is False
+    assert result["quality_gate_approved"] is False
+    assert "question" not in result
+
+
+def test_holdout_preflight_does_not_claim_independence_when_questions_differ(corpus):
+    candidate = deepcopy(corpus)
+    candidate["cases"][2]["question"] = "Quem assina a minuta?"
+    candidate["cases"][3]["question"] = "Onde fica a chave secreta?"
+    result = preflight_independent_test(candidate, [corpus])
+    assert result["exact_question_overlap_count"] == 0
+    assert result["exact_overlap_check_passed"] is True
+    assert result["normalized_document_overlap_count"] == 2
+    assert result["normalized_document_overlap_check_passed"] is False
+    assert result["exact_reuse_checks_passed"] is False
+    assert result["semantic_novelty_verified"] is False
+    assert result["test_frozen"] is False
+    with pytest.raises(ValueError):
+        preflight_independent_test(candidate, [])
+
+
+def test_holdout_preflight_flags_reused_document_text_despite_new_ids(corpus):
+    candidate = deepcopy(corpus)
+    candidate["documents"][1]["id"] = "different-id"
+    candidate["documents"][1]["text"] = candidate["documents"][1]["text"].upper()
+    candidate["cases"][2]["expected_document_ids"] = ["different-id"]
+    candidate["cases"][2]["evidence"][0] = {
+        "document_id": "different-id",
+        "quote": candidate["documents"][1]["text"],
+    }
+    result = preflight_independent_test(candidate, [corpus])
+    assert result["normalized_document_overlap_count"] == 2
+    assert not result["normalized_document_overlap_check_passed"]
+    assert not result["exact_reuse_checks_passed"]
+    assert "documents" not in result
+
+
+def test_exact_reuse_checks_pass_only_for_distinct_questions_documents_and_splits(corpus):
+    candidate = deepcopy(corpus)
+    candidate["documents"][0]["text"] = "A auditoria interna ocorre anualmente."
+    candidate["documents"][1]["text"] = "O almoxarifado confere o lote."
+    candidate["cases"][0]["question"] = "Quando ocorre a auditoria interna?"
+    candidate["cases"][0]["evidence"][0]["quote"] = candidate["documents"][0]["text"]
+    candidate["cases"][1]["question"] = "Qual é o código da auditoria?"
+    candidate["cases"][2]["question"] = "Quem confere o lote?"
+    candidate["cases"][2]["evidence"][0]["quote"] = candidate["documents"][1]["text"]
+    candidate["cases"][3]["question"] = "Qual é a senha do almoxarifado?"
+    result = preflight_independent_test(candidate, [corpus])
+    assert result["exact_question_overlap_count"] == 0
+    assert result["normalized_document_overlap_count"] == 0
+    assert result["expected_sources_crossing_splits"] == 0
+    assert result["normalized_expected_texts_crossing_splits"] == 0
+    assert result["exact_reuse_checks_passed"] is True
+    assert result["semantic_novelty_verified"] is False
+    assert result["quality_gate_approved"] is False
+
+
+def test_compound_dev_corpus_is_structural_and_distinct_from_observed_sets():
+    candidate = read_json(Path("evals/corpora/reembolso_composto_dev_v1.json"), {})
+    prior = [
+        read_json(Path("evals/corpora/reembolso_draft_v1.json"), {}),
+        read_json(Path("evals/corpora/reembolso_adversarial_v1.json"), {}),
+    ]
+    summary = validate_corpus(candidate)
+    preflight = preflight_independent_test(candidate, prior)
+    assert summary["structure_valid"] is True
+    assert preflight["exact_question_overlap_count"] == 0
+    assert preflight["test_frozen"] is False
+    assert preflight["independent_human_review_verified"] is False
+    assert preflight["quality_gate_approved"] is False
+
+
+def test_lifecycle_metadata_is_validated_and_reported(corpus):
+    corpus["documents"].append(
+        {"id": "old", "owner_id": "owner", "text": "O prazo antigo era de um dia."}
+    )
+    corpus["lifecycle"] = {"revoke_document_ids": ["old"]}
+    summary = validate_corpus(corpus)
+    assert summary["lifecycle"] == {"revoke_document_ids": ["old"]}
+    receipt = preflight_independent_test(corpus, [corpus])
+    assert receipt["lifecycle"] == {"revoke_document_ids": ["old"]}
+    assert "question" not in receipt
+
+
+@pytest.mark.parametrize(
+    "lifecycle",
+    [
+        [],
+        {"unknown_document_ids": ["old"]},
+        {"revoke_document_ids": "old"},
+        {"revoke_document_ids": ["missing"]},
+        {"revoke_document_ids": ["a"]},
+        {"revoke_document_ids": ["old"], "delete_document_ids": ["old"]},
+        {"revoke_document_ids": ["old", "old"]},
+    ],
+)
+def test_invalid_lifecycle_is_rejected(corpus, lifecycle):
+    corpus["documents"].append(
+        {"id": "old", "owner_id": "owner", "text": "O prazo antigo era de um dia."}
+    )
+    corpus["lifecycle"] = lifecycle
+    with pytest.raises(ValueError):
+        validate_corpus(corpus)
+
+
+def test_freeze_receipt_refuses_overwrite(corpus, tmp_path, monkeypatch):
+    from core.json_persistence import atomic_write_json
+    from scripts import validate_rag_corpus as cli
+
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "scripts/validate_rag_corpus.py"))
+    root = tmp_path / ".tmp/ml329"
+    source, output = root / "corpus.json", root / "freeze.json"
+    atomic_write_json(source, corpus)
+    summary = cli.validate_file(source, output, freeze=True)
+    assert summary["structure_valid"] is True
+    assert summary["receipt"] == {
+        "mode": "non_overwriting",
+        "refuses_existing_output": True,
+        "expected_corpus_sha256": summary["sha256"],
+        "corpus_content_externally_immutable": False,
+        "independent_review_verified": False,
+        "quality_gate_approved": False,
+    }
+    with pytest.raises(ValueError, match="freeze"):
+        cli.validate_file(source, output, freeze=True)
+
+
+def test_concurrent_freeze_writes_only_one_receipt(corpus, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from core.json_persistence import atomic_write_json, read_json
+    from scripts import validate_rag_corpus as cli
+
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "scripts/validate_rag_corpus.py"))
+    root = tmp_path / ".tmp/ml329"
+    source, output = root / "corpus.json", root / "freeze.json"
+    atomic_write_json(source, corpus)
+
+    def freeze():
+        try:
+            cli.validate_file(source, output, freeze=True)
+            return "written"
+        except ValueError:
+            return "refused"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _: freeze(), range(2)))
+    assert sorted(outcomes) == ["refused", "written"]
+    assert read_json(output, {})["sha256"] == validate_corpus(corpus)["sha256"]
+
+
 def test_file_receipt_contains_no_questions_and_never_overwrites_input(
     corpus, tmp_path, monkeypatch
 ):
@@ -119,9 +345,18 @@ def test_file_receipt_contains_no_questions_and_never_overwrites_input(
     original = source.read_bytes()
     summary = cli.validate_file(source, output)
     assert read_json(output, {}) == summary
+    assert summary["receipt"]["mode"] == "replaceable_validation"
+    assert not summary["receipt"]["refuses_existing_output"]
     assert "question" not in output.read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="overwrite"):
         cli.validate_file(source, source)
     with pytest.raises(PermissionError):
         cli.validate_file(source, tmp_path / "outside.json")
+    prior = root / "prior.json"
+    atomic_write_json(prior, corpus)
+    summary = cli.validate_file(source, output, [prior])
+    assert summary["holdout_preflight"]["exact_question_overlap_count"] == 2
+    assert not summary["holdout_preflight"]["quality_gate_approved"]
+    with pytest.raises(ValueError, match="overwrite"):
+        cli.validate_file(source, prior, [prior])
     assert source.read_bytes() == original
