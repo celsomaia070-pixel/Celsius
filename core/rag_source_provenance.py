@@ -313,9 +313,19 @@ class SourceLedger:
             return False
         with self._connect() as db:
             saved = db.execute(
-                "SELECT chunk_sha256, source_page, page_text_sha256 "
-                "FROM managed_passages WHERE owner_id=? AND record_id=? AND chunk_id=?",
-                (owner, receipt.record_id, chunk_id),
+                "SELECT p.chunk_sha256, p.source_page, p.page_text_sha256, s.document_name "
+                "FROM managed_passages p JOIN managed_sources s "
+                "ON s.owner_id=p.owner_id AND s.record_id=p.record_id "
+                "WHERE p.owner_id=? AND p.record_id=? AND p.chunk_id=? "
+                "AND s.revoked=0 AND s.stored_filename=? AND s.file_sha256=? AND s.revision=?",
+                (
+                    owner,
+                    receipt.record_id,
+                    chunk_id,
+                    receipt.stored_filename,
+                    receipt.sha256,
+                    receipt.revision,
+                ),
             ).fetchone()
         return bool(
             saved
@@ -323,6 +333,7 @@ class SourceLedger:
             and saved[1] == page
             and saved[2] == page_digest
             and meta.get("chunk_sha256") == saved[0]
+            and meta.get("nome_doc") == saved[3]
         )
 
     def revoke(self, record_id: str) -> None:

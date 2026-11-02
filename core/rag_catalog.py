@@ -72,7 +72,7 @@ def managed_structured_source(settings: Any, chunk_id: str):
         ).encode("utf-8")
     ).hexdigest()
     try:
-        return SourceSnapshot(chunk_id, owner, revision, text)
+        return SourceSnapshot(chunk_id, owner, revision, text, document_id=meta["source_record_id"])
     except ValueError:
         return None
 

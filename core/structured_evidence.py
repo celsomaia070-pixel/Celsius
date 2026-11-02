@@ -51,11 +51,14 @@ class SourceSnapshot:
     revision: str
     text: str = field(repr=False)
     active: bool = True
+    document_id: str | None = None
     digest: str = field(init=False)
 
     def __post_init__(self):
         for value in (self.source_id, self.owner_id, self.revision):
             _identifier(value)
+        if self.document_id is not None:
+            _identifier(self.document_id)
         if not isinstance(self.text, str) or not self.text or len(self.text) > 100_000:
             raise ValueError("Bounded source text required.")
         if type(self.active) is not bool:
@@ -86,6 +89,7 @@ def _signature(snapshot):
         snapshot.revision,
         snapshot.digest,
         snapshot.active,
+        snapshot.document_id,
     )
 
 

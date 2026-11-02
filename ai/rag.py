@@ -69,7 +69,9 @@ def _tokenize_for_bm25(text: str) -> list[str]:
 
 
 _COMPOUND_QUERY_RE = re.compile(
-    r"\s+e\s+(?=(?:qual|quais|quando|onde|como|quem|quanto|quantos|quantas|"
+    r"\s+e\s+(?=(?:(?:em|de|para|por)\s+"
+    r"(?:que|qual|quais|quanto|quantos|quanta|quantas)|"
+    r"qual|quais|quando|onde|como|quem|quanto|quantos|quanta|quantas|"
     r"o que|por que|porque)\b)",
     re.IGNORECASE,
 )
@@ -492,14 +494,28 @@ class RAGService:
         subqueries = split_compound_query(query)
         if len(subqueries) <= 1:
             return self._dense_search_single(query, n_results)
+        owner = rag_owner_id()
         merged: dict[str, tuple[str, str, float, dict[str, Any]]] = {}
         for subquery in subqueries:
+            if rag_owner_id() != owner:
+                raise PermissionError("A identidade mudou durante a busca composta.")
             rows = self._dense_search_single(subquery, n_results)
+            if rag_owner_id() != owner:
+                raise PermissionError("A identidade mudou durante a busca composta.")
             for item_id, document, distance, metadata in zip(*rows, strict=True):
                 current = merged.get(item_id)
                 if current is None or distance < current[2]:
                     merged[item_id] = (item_id, document, distance, metadata)
-        ordered = sorted(merged.values(), key=lambda row: row[2])[:n_results]
+        current_rows = self.collection.get_by_ids(list(merged)) if merged else {}
+        ordered = [
+            row
+            for row in sorted(merged.values(), key=lambda item: item[2])
+            if current_rows.get(row[0]) == (row[1], row[3])
+            and self._trusted_rag_chunk(owner, row[0], row[1], row[3])
+        ][:n_results]
+        check_control()
+        if rag_owner_id() != owner:
+            raise PermissionError("A identidade mudou durante a busca composta.")
         return (
             [row[0] for row in ordered],
             [row[1] for row in ordered],

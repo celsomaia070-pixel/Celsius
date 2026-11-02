@@ -44,7 +44,7 @@ def settings_for(scratch: Path):
     return config
 
 
-def managed_source(config, owner: str, record_id: str):
+def managed_source(config, owner: str, record_id: str, *, document_name: str | None = None):
     from core.rag_source_provenance import SourceLedger
 
     with acting_as(owner):
@@ -54,7 +54,7 @@ def managed_source(config, owner: str, record_id: str):
         (ledger.root / filename).write_text(
             f"{FIXTURE_TEXT} owner_token_{owner} {record_id}", encoding="utf-8"
         )
-        receipt = ledger.enroll(record_id, filename, filename)
+        receipt = ledger.enroll(record_id, document_name or filename, filename)
         return ledger, receipt
 
 
@@ -72,7 +72,9 @@ def child_crash(scratch: Path, mode: str) -> None:
         patch("ai.rag.get_decision_client") as decision,
     ):
         decision.return_value.enabled = False
-        ledger, receipt = managed_source(config, "crash_account", "crash-1")
+        ledger, receipt = managed_source(
+            config, "crash_account", "crash-1", document_name="crash-file"
+        )
         service = RAGService(settings=config)
         text = f"{FIXTURE_TEXT} for interrupted transaction"
         if mode == "vector_without_ledger":
@@ -170,7 +172,9 @@ def thread_probe(scratch: Path, *, workers: int = 6, docs_each: int = 3) -> dict
             try:
                 for idx in range(docs_each):
                     rec_id = f"task{task}-doc{idx}"
-                    ledger, receipt = managed_source(config, owner, rec_id)
+                    ledger, receipt = managed_source(
+                        config, owner, rec_id, document_name=f"source_{rec_id}"
+                    )
                     content = f"{FIXTURE_TEXT} owner_token_{owner} {rec_id}"
                     created = service.index_document(
                         content, f"source_{rec_id}", _source_receipt=receipt
@@ -257,7 +261,9 @@ def process_writer(scratch: Path, slot: int) -> int:
             try:
                 for idx in range(5):
                     rec = f"parallel-{slot}-{idx}"
-                    _ledger, receipt = managed_source(config, "parallel_account", rec)
+                    _ledger, receipt = managed_source(
+                        config, "parallel_account", rec, document_name=f"parallel-source-{rec}"
+                    )
                     document = f"{FIXTURE_TEXT} multiprocessing-worker={slot} record={rec}"
                     if (
                         service.index_document(

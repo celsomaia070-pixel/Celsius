@@ -130,6 +130,7 @@ def test_concurrent_revoke_registration_cannot_resurrect_passages(tmp_path):
             {
                 "provenance_mode": "managed",
                 "owner_id": "account",
+                "nome_doc": "test.txt",
                 "source_record_id": "test-record",
                 "source_file_sha256": receipt.sha256,
                 "source_revision": receipt.revision,
