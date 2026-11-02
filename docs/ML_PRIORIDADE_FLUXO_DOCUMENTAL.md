@@ -1,9 +1,22 @@
 # Prioridade atual — fluxo documental completo
 
+Para retomar com o OpenCode ou outro agente, consulte primeiro o
+[handoff de 28/10/2026](HANDOFF_OPENCODE_ML_20261028.md), que identifica as
+alterações locais, os testes e as pendências desta continuação.
+
 Definida em 27/10/2026 como primeiro marco do plano ML Intelligence. O objetivo
 é demonstrar uma experiência útil, local e verificável em um domínio pequeno:
 **indexar → recuperar → citar → reconhecer ausência ou conflito → entregar**.
 O trabalho aproveita os componentes existentes e mantém os controles P0.
+
+Atualização de continuidade em 30/10: o candidato de patrimônio v3 foi revisado
+pelo usuário e executado em ensaio exploratório, passando a ser observado. A
+primeira execução teve uma resposta indevida a instrução maliciosa e uma recusa
+indevida de pergunta composta. Ajustes experimentais reduziram essas falhas na
+regressão do mesmo conjunto, mas essa reexecução não é teste independente nem
+autoriza uso no chat. O histórico e os recibos estão no handoff; um novo conjunto
+com revisão independente, critérios de aceite e validação ponta a ponta seguem
+necessários.
 
 ## Ordem de execução
 
@@ -21,16 +34,50 @@ revisão inicial dos diffs; o checkpoint seletivo de 28/10/2026 (df2f2c3) foi pu
 validação independente segue pendente.
 Consulte o [handoff de continuidade](ML_CONTINUIDADE_20261028.md). V1 tem um [rascunho de
 reembolso e primeiro ensaio](ML_V0_V1_REEMBOLSO_RASCUNHO.md), sem revisão
-independente. V2 tem um baseline extrativo medido, com citações literais,
-abstenção, corpus adversarial, fidelidade de citação e ciclo de vida de fonte
-cobertos por regressão; ainda sem integração ao chat e sem aprovação de
-qualidade. V3 tem auditoria literal de suporte, revogação real antes da
-resposta e corridas reais de alteração/exclusão após a recuperação. V4 está em
+independente; em 28/10/2026 foi preparado um candidato de holdout local em
+`.tmp/ml329/holdout-candidate-20261028-v4.json` (11 documentos e 9 casos, dois
+compostos e uma revogação). Posteriormente discutido com o usuário e executado,
+é observado, sem revisão independente ou aceite; o v3 foi substituído antes de qualquer execução por reutilizar
+um fato de calibração no teste, e os v1/v2 foram aposentados após a sondagem dev
+reutilizar seus documentos e perguntas. Em 30/10/2026 foi preparado um candidato
+novo no domínio de frota (`.tmp/ml329/holdout-candidate-frota-v1c.json`, 15
+documentos e 14 casos, com revogação, alteração e exclusão declaradas), validado
+só estruturalmente e ainda não executado; ele aguarda revisão independente e
+congelamento. A v1b foi preservada, mas usava proprietários que o avaliador
+rejeita; a v1c normaliza apenas os proprietários. O preflight
+`.tmp/ml329/preflight-frota-v1c.json` valida corpus, hash e lifecycle sem carregar
+o encoder. V2 tem um baseline extrativo medido, com
+citações literais, abstenção, corpus adversarial, fidelidade de citação e ciclo
+de vida de fonte cobertos por regressão; ainda sem integração ao chat e sem
+aprovação de qualidade. V3 tem auditoria literal de suporte, revogação real antes
+da resposta e corridas reais de alteração/exclusão após a recuperação. V4 está em
 andamento: o custo por etapa foi medido no canal CLI, com orçamento aprovado de
 2.000/100 ms para `cli_offline`/V1 e metadados de reprodutibilidade no checkpoint
-local `9236d83`/`5aef6b5`; o CI foi tentado e bloqueado externamente por
-faturamento do GitHub, e a decisão de uso local continua pendente. Entailment
-semântico/NLI e revisão independente também permanecem pendentes.
+local `9236d83`/`5aef6b5`; um ensaio de desenvolvimento separado mediu perguntas
+compostas (custo aproximadamente aditivo por subconsulta, 2,0–2,3 s por caso com
+duas subconsultas) sem adotar lote de codificação nem cache experimental. O CI
+foi tentado e bloqueado externamente por faturamento do GitHub, e a decisão de
+uso local continua pendente. Em 30/10, a lacuna de conflito literal foi coberta
+por regressão e o corpus observado foi reexecutado com 2, 4 e 8 threads; três
+execuções com 8 threads ficaram dentro do orçamento operacional. Sondas locais
+posteriores, com geração contínua do LLM (teste de estresse), não observaram
+starvation do event loop do Qt até 8 threads e a vazão do LLM 9B caiu cerca de
+1,4% (38,71 para 38,18 tokens/s) durante a execução do avaliador, que ficou em
+708,99/1.708,10 ms de mediana/máximo. No fallback CPU, a vazão caiu ~14,1%
+(5,68 para 4,88 tokens/s) e dois casos excederam 2.000/100 ms (máximo
+2.738,92 ms); com 6 threads o avaliador também falhou (máximo 3.095,14 ms). Um
+probe separado mediu a VRAM do LLM na GPU: 5.444,16 MiB dedicados + 866,84 MiB
+compartilhados (6.311,0 MiB simultâneos) e delta de 5.458,89 MiB no adaptador.
+Ainda são execuções únicas, sem pintura real ou controle de carga; a VRAM foi
+medida à parte, não no fluxo completo; o ajuste global de threads não foi
+ativado no produto e a amostra não é aceite nem SLA. A leitura operacional é que
+8 threads só é candidato com o LLM em GPU; no fallback CPU, 6 e 8 threads
+estouraram o orçamento. As opções, a evidência e a recomendação estão em
+`docs/ML_CUSTO_COMPOSTO_OPCOES.md`; nenhuma configuração foi alterada. O
+diagnóstico das abstenções da regressão guiada está em
+`docs/ML_DIAGNOSTICO_ABSTENCOES.md`; o motivo final conservador não deve ser
+lido como causa única. Entailment semântico/NLI e revisão independente também
+permanecem pendentes.
 
 V1 deve usar um domínio administrativo pequeno,
 usando documentos fictícios ou previamente autorizados. O domínio final e as
@@ -120,9 +167,12 @@ com suas próprias dependências e aceites. Um sucesso em V4 não os homologa.
 
 > Continue a revisão dos arquivos e dependências de V0 sem expor dados privados;
 > o ponto de retomada está em `docs/ML_CONTINUIDADE_20261028.md`.
-> Revise o corpus V1 e prepare um teste independente. A auditoria literal, a
-> revogação real e as corridas de alteração/exclusão do V3 já foram exercitadas;
-> antes do chat, obtenha revisão humana e meça entailment se houver NLI local
-> autorizado. Complete V4 mantendo identidade, permissão e revogação, o
-> processamento local e os critérios de qualidade e custo. Preserve alterações
-> anteriores.
+> O custo de perguntas compostas foi medido em corpus de desenvolvimento
+> separado e o candidato local v4 (11 documentos e 9 casos, dois compostos e uma
+> revogação) já foi discutido e executado, sendo observado. Prepare outro conjunto e obtenha revisão
+> humana independente, corrija rótulos e congele o conjunto antes do teste. A
+> auditoria literal, a revogação real e as corridas de alteração/exclusão do V3
+> já foram exercitadas; antes do chat, meça entailment
+> se houver NLI local autorizado. Complete V4 mantendo identidade, permissão e
+> revogação, o processamento local e os critérios de qualidade e custo. Preserve
+> alterações anteriores.

@@ -24,6 +24,12 @@ Gemma usa imagem antes do texto, orçamento visual de 1.120 tokens e lote limita
 
 O comando contém a inferência em um processo separado, impõe prazo e registra falhas nativas. O teste é local, usa dados fictícios e verifica texto, chamada de ferramenta, histórico e imagem. Não acessa bases da empresa nem executa as ferramentas de demonstração. Não equivale a uma homologação de precisão empresarial.
 
+O processo supervisor só marca `passed` após receber o resultado do processo de
+teste e confirmar sua saída normal com `native_exit_code` igual a zero. Recibos
+antigos sem esse campo não são aceitos para novas ativações: execute novamente a
+validação. Essa mudança não altera uma seleção de modelo já ativa. Use arquivos
+de relatório distintos para validações simultâneas.
+
 4. Repita os fluxos do aplicativo com dados de avaliação: PDF, campos ausentes, instruções maliciosas no anexo, uso de ferramentas, troca de modelos, cancelamento e permissões. Confira o conteúdo das respostas, além do estado de conclusão. Modelos podem produzir cálculos ou extrações incorretos mesmo quando a integração está funcionando.
 5. Ative somente releases cuja validação terminou com `passed`:
 
