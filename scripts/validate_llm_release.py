@@ -200,7 +200,7 @@ def probe(model_id: str, output: Path) -> int:
             response=text,
         )
         result["status"] = (
-            "passed"
+            "worker_passed"
             if len(result["cases"]) == 4 and all(row["passed"] for row in result["cases"])
             else "failed"
         )
@@ -209,7 +209,7 @@ def probe(model_id: str, output: Path) -> int:
     finally:
         manager.stop()
         save_report(output, result)
-    return 0 if result["status"] == "passed" else 1
+    return 0 if result["status"] == "worker_passed" else 1
 
 
 def main():
@@ -224,6 +224,7 @@ def main():
     if args.worker:
         return probe(args.model, output)
 
+    save_report(output, {"model_id": args.model, "status": "starting"})
     env = dict(
         os.environ,
         CELSIUS_PREFERENCES_FILE=str(output.parent / "validation-preferences.json"),
@@ -260,9 +261,9 @@ def main():
             if output.exists()
             else {"model_id": args.model}
         )
-        if code != 0:
-            result.update(status="failed", native_exit_code=code)
-            save_report(output, result)
+        status = "passed" if code == 0 and result.get("status") == "worker_passed" else "failed"
+        result.update(status=status, native_exit_code=code)
+        save_report(output, result)
     print(
         json.dumps(
             {"model_id": args.model, "status": result.get("status"), "report": str(output)},

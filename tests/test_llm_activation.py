@@ -51,6 +51,7 @@ def activation_files(tmp_path, monkeypatch):
             {
                 "model_id": model,
                 "status": "passed",
+                "native_exit_code": 0,
                 "revision": release.revision,
                 "model_sha256": release.sha256,
                 "projector_sha256": release.mmproj_sha256,
@@ -88,6 +89,8 @@ def test_activation_preserves_customer_and_unknown_fields_and_creates_rollback(a
         ("revision", "main"),
         ("runtime_contract_sha256", "stale"),
         ("native_exit_code", 3221226505),
+        ("native_exit_code", None),
+        ("native_exit_code", False),
     ],
 )
 def test_invalid_receipt_cannot_change_active_preferences(activation_files, field, value):
@@ -109,6 +112,17 @@ def test_environment_override_rolls_back_selection_instead_of_claiming_success(a
     assert json.loads(preferences.read_text(encoding="utf-8")) == original
 
 
+def test_legacy_receipt_without_native_exit_cannot_activate(activation_files):
+    preferences, original, _, report = activation_files
+    path = report("qwen3.5-9b-q4km")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    del receipt["native_exit_code"]
+    atomic_write_json(path, receipt)
+    with pytest.raises(ValueError, match="Validação incompleta"):
+        activate("qwen3.5-9b-q4km", [], [path])
+    assert json.loads(preferences.read_text(encoding="utf-8")) == original
+
+
 def test_corrupt_artifact_is_rejected_before_any_preference_change(activation_files, monkeypatch):
     preferences, original, _, report = activation_files
 
@@ -119,3 +133,37 @@ def test_corrupt_artifact_is_rejected_before_any_preference_change(activation_fi
     with pytest.raises(ValueError, match="hash mismatch"):
         activate("qwen3.5-9b-q4km", [], [report("qwen3.5-9b-q4km")])
     assert json.loads(preferences.read_text(encoding="utf-8")) == original
+
+
+@pytest.mark.parametrize(
+    ("worker_status", "exit_code", "expected_status", "return_code"),
+    [
+        ("worker_passed", 0, "passed", 0),
+        ("worker_passed", 7, "failed", 1),
+        (None, 0, "failed", 1),
+    ],
+)
+def test_validation_receipt_requires_normal_worker_exit(
+    tmp_path, monkeypatch, worker_status, exit_code, expected_status, return_code
+):
+    import sys
+
+    from scripts import validate_llm_release as cli
+
+    output = tmp_path / "receipt.json"
+    atomic_write_json(output, {"model_id": "old", "status": "passed", "native_exit_code": 0})
+    monkeypatch.setattr("core.json_persistence.restrict_private_file", lambda path: None)
+
+    class FakeProcess:
+        def wait(self, timeout=None):
+            if worker_status is not None:
+                atomic_write_json(output, {"model_id": "new", "status": worker_status})
+            return exit_code
+
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
+    monkeypatch.setattr(sys, "argv", ["validate", "--model", "new", "--output", str(output)])
+    assert cli.main() == return_code
+    receipt = json.loads(output.read_text(encoding="utf-8"))
+    assert receipt["status"] == expected_status
+    assert receipt["native_exit_code"] == exit_code
+    assert receipt["model_id"] == "new"

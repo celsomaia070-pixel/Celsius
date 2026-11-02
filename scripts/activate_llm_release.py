@@ -37,7 +37,8 @@ def activate(primary: str, additional: list[str], reports: list[Path]) -> Path:
             or len(cases) != 4
             or not all(row.get("passed") is True for row in cases)
             or receipt.get("runtime_contract_sha256") != runtime_contract_digest()
-            or receipt.get("native_exit_code", 0) != 0
+            or type(receipt.get("native_exit_code")) is not int
+            or receipt["native_exit_code"] != 0
         ):
             raise ValueError(f"Validação incompleta ou adaptador alterado para {model_id}.")
         if (
