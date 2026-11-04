@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from core.message_intent import normalize_text
+from evals.rag_lexical_support import lexical_bridge_terms, missing_credential_topic
 from evals.rag_untrusted_text import contains_untrusted_instruction
 
 _STOPWORDS = frozenset(
@@ -26,11 +27,13 @@ _MAX_QUOTE_CHARS = 100_000
 
 
 def _tokens(text: str) -> set[str]:
-    return {
+    tokens = {
         token
         for token in normalize_text(text).split()
         if len(token) >= 3 and token not in _STOPWORDS and not _NUMBER_RE.fullmatch(token)
     }
+    tokens.update(lexical_bridge_terms(text))
+    return tokens
 
 
 def _proper_nouns(text: str) -> set[str]:
@@ -166,7 +169,12 @@ def verify_extractive_answer(
     question_numbers = _numbers(question)
     source_numbers = _numbers(combined)
     numbers_supported = question_numbers <= source_numbers
-    question_supported = bool(question_tokens) and coverage >= 0.5 and names_supported
+    question_supported = (
+        bool(question_tokens)
+        and coverage >= 0.5
+        and names_supported
+        and not missing_credential_topic(question, combined)
+    )
     if not question_supported:
         failures.append("question_not_covered")
     if not numbers_supported:

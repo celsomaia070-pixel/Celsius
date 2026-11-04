@@ -37,6 +37,27 @@ não SLA. Reportar separadamente calibração, denominadores, recusas indevidas,
 respostas sem cobertura completa e condições de ciclo de vida. Revisar também
 manualmente a suficiência semântica; cópia literal não a comprova.
 
+Orçamento por classe, pré-registrado em 03/11/2026, antes de qualquer execução:
+os limites acima continuam sendo o critério do recorte CLI, mas são aplicados e
+reportados separadamente por classe de pergunta — `single_subquery` (uma
+subconsulta) e `compound` (mais de uma subconsulta). O recibo lista casos, casos
+acima do limite e taxa por classe em `budget_by_question_class`; nenhum caso é
+removido, reclassificado ou recontado para caber no limite, e caso sem
+`subquery_count` inteiro entra em `unclassified_cases` em vez de ser agrupado.
+Isso é a opção A de `docs/ML_CUSTO_COMPOSTO_OPCOES.md`: manter 2 threads no
+produto, não ativar `torch.set_num_threads` globalmente, aceitar a exceção de
+orçamento em compostos e registrá-la, sem chamá-la de SLA e sem mudar produto.
+Reescopar o limite por classe (opção D) exigiria novo pré-registro e novo hash
+antes da execução; o limite não pode ser calibrado depois de ver o resultado.
+
+Apontamento de revisão ainda aberto, registrado antes da execução: em
+`fleet-test-11` a fonte responde "em toda viagem", o que não é um intervalo e
+pode não sustentar literalmente uma pergunta por frequência. Aceitar o rótulo
+como resposta de frequência ou trocar a pergunta por uma que a fonte responda
+diretamente; qualquer mudança de pergunta altera o hash e exige nova folha,
+validação e preflight antes de congelar. O caso não deve ser ajustado depois de
+ver o resultado.
+
 O resultado será exploratório mesmo que satisfaça os números: a amostra é pequena,
 não há comprovação de independência, os critérios globais seguem abertos, e não
 se avalia chat real, isolamento físico, concorrência com LLM ou todos os formatos
@@ -44,3 +65,15 @@ de conflito. Ações de alteração e exclusão após a recuperação são ensai
 separados. Não ajustar o método usando este conjunto e depois chamá-lo de
 independente. A revisão deve registrar identidade, data, correções e eventuais
 casos inconclusivos antes do congelamento.
+
+## Execução — 03/11/2026
+
+Congelado e executado uma única vez, sem revisão humana independente, portanto
+sem valor de homologação. Recibos em `.tmp/ml329/`:
+`validation-frota-v1c-freeze-20261103.json` (congelamento),
+`preflight-frota-v1c-freeze-20261103.json` e
+`flow-answer-frota-v1c-20261103.json` (execução). Resultado e limites em
+`docs/ML_CONTINUIDADE_20261028.md`. O apontamento de `fleet-test-11` não foi
+corrigido antes da execução e o caso recusou por `missing_evidence`; nenhum
+método foi ajustado após ver o resultado. O conjunto está observado e não deve
+ser reapresentado como teste independente.

@@ -1,3 +1,4 @@
+import hashlib
 from copy import deepcopy
 from pathlib import Path
 
@@ -263,6 +264,80 @@ def test_lifecycle_metadata_is_validated_and_reported(corpus):
     receipt = preflight_independent_test(corpus, [corpus])
     assert receipt["lifecycle"] == {"revoke_document_ids": ["old"]}
     assert "question" not in receipt
+
+
+def test_replacement_metadata_is_validated_and_reported(corpus):
+    corpus["documents"].append(
+        {"id": "old", "owner_id": "owner", "text": "O prazo antigo era de um dia."}
+    )
+    corpus["lifecycle"] = {"mutate_document_ids": ["old"]}
+    corpus["replacements"] = {
+        "old": {
+            "text": "O prazo atual é de dois dias.",
+            "effective_date": "2026-11-01",
+            "scope": "substitui integralmente a versão anterior",
+        }
+    }
+    summary = validate_corpus(corpus)
+    expected = {
+        "old": {
+            "effective_date": "2026-11-01",
+            "scope": "substitui integralmente a versão anterior",
+            "text_sha256": hashlib.sha256(b"O prazo atual \xc3\xa9 de dois dias.").hexdigest(),
+        }
+    }
+    assert summary["replacements"] == expected
+    receipt = preflight_independent_test(corpus, [corpus])
+    assert receipt["replacements"] == expected
+    assert "O prazo atual" not in repr(receipt)
+
+
+@pytest.mark.parametrize(
+    "replacements",
+    [
+        [],
+        {"missing": {"text": "Novo.", "effective_date": "2026-11-01", "scope": "Substitui."}},
+        {"old": {"text": "Novo.", "effective_date": "2026-11-01"}},
+        {"old": {"text": "", "effective_date": "2026-11-01", "scope": "Substitui."}},
+        {
+            "old": {
+                "text": "O prazo antigo era de um dia.",
+                "effective_date": "2026-11-01",
+                "scope": "Substitui.",
+            }
+        },
+        {"a": {"text": "Novo.", "effective_date": "2026-11-01", "scope": "Substitui."}},
+    ],
+)
+def test_invalid_replacements_are_rejected(corpus, replacements):
+    corpus["documents"].append(
+        {"id": "old", "owner_id": "owner", "text": "O prazo antigo era de um dia."}
+    )
+    corpus["lifecycle"] = {"mutate_document_ids": ["old"]}
+    corpus["replacements"] = replacements
+    with pytest.raises(ValueError):
+        validate_corpus(corpus)
+
+
+def test_review_sheet_shows_replacement_scope_and_text(corpus):
+    from scripts.prepare_document_review import render_review
+
+    corpus["documents"].append(
+        {"id": "old", "owner_id": "owner", "text": "O prazo antigo era de um dia."}
+    )
+    corpus["lifecycle"] = {"mutate_document_ids": ["old"]}
+    corpus["replacements"] = {
+        "old": {
+            "text": "O prazo atual é de dois dias.",
+            "effective_date": "2026-11-01",
+            "scope": "substitui integralmente a versão anterior",
+        }
+    }
+    rendered, _summary = render_review(corpus)
+    assert "Conteúdo posterior à alteração" in rendered
+    assert "2026-11-01" in rendered
+    assert "substitui integralmente a versão anterior" in rendered
+    assert "O prazo atual é de dois dias." in rendered
 
 
 @pytest.mark.parametrize(

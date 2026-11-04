@@ -15,7 +15,9 @@ from evals.rag_corpus import validate_corpus
 from scripts.benchmark_ml311_provenance import acting_as
 from scripts.benchmark_ml312_concurrency import settings_for
 from scripts.evaluate_document_flow_answer import (
+    _budget_by_question_class,
     _budget_report,
+    _mutate_sources,
     _resolve_candidates,
     build_prediction,
     main,
@@ -249,6 +251,42 @@ def test_similar_statements_with_opposite_signs_are_conflicting():
     assert _has_conflict(candidates)
     candidates[1]["text"] = "A temperatura de armazenamento precisa ser -5 graus."
     assert not _has_conflict(candidates)
+
+
+def test_literal_conflict_ignores_conflict_from_another_subject():
+    from scripts.evaluate_document_flow_answer import _has_matching_statement_numeric_conflict
+
+    candidates = [
+        {
+            "doc": "emprestimo",
+            "text": "A renovação do empréstimo de livros deve ocorrer a cada 30 dias.",
+        },
+        {"doc": "reserva-a", "text": "A reserva de livros deve ocorrer a cada 7 dias."},
+        {"doc": "reserva-b", "text": "A reserva de livros deve ocorrer a cada 14 dias."},
+    ]
+    assert not _has_matching_statement_numeric_conflict(
+        candidates,
+        "Com que frequência a renovação do empréstimo de livros deve ocorrer?",
+        min_overlap=2,
+    )
+
+
+def test_literal_conflict_keeps_relevant_conflicting_statements():
+    from scripts.evaluate_document_flow_answer import _has_matching_statement_numeric_conflict
+
+    candidates = [
+        {
+            "doc": "emprestimo",
+            "text": "A renovação do empréstimo de livros deve ocorrer a cada 30 dias.",
+        },
+        {"doc": "reserva-a", "text": "A reserva de livros deve ocorrer a cada 7 dias."},
+        {"doc": "reserva-b", "text": "A reserva de livros deve ocorrer a cada 14 dias."},
+    ]
+    assert _has_matching_statement_numeric_conflict(
+        candidates,
+        "Com que frequência a reserva de livros deve ocorrer?",
+        min_overlap=2,
+    )
 
 
 def test_rejected_unrelated_instruction_does_not_claim_cause_of_abstention():
@@ -726,6 +764,32 @@ def test_budget_report_flags_stage_excess_and_ignores_abstained_verification():
     )
 
 
+def test_budget_by_question_class_reports_rate_per_class():
+    cases = [
+        {"case_id": "s1", "subquery_count": 1},
+        {"case_id": "s2", "subquery_count": 1},
+        {"case_id": "c1", "subquery_count": 2},
+        {"case_id": "u1"},
+    ]
+    report = _budget_by_question_class(
+        cases,
+        [
+            {"case_id": "s2", "stages": ["answer_ms"]},
+            {"case_id": "c1", "stages": ["answer_ms"]},
+        ],
+    )
+    assert report["single_subquery"] == {"cases": 2, "exceeded_cases": 1, "exceeded_rate": 0.5}
+    assert report["compound"] == {"cases": 1, "exceeded_cases": 1, "exceeded_rate": 1.0}
+    assert report["unclassified_cases"] == 1
+
+
+def test_budget_by_question_class_has_no_rate_without_members():
+    report = _budget_by_question_class([], [])
+    assert report["single_subquery"]["exceeded_rate"] is None
+    assert report["compound"]["cases"] == 0
+    assert report["unclassified_cases"] == 0
+
+
 def test_budget_counts_failed_verification_even_when_answer_is_withheld():
     cases = [
         {
@@ -774,6 +838,27 @@ def test_source_lifecycle_rejects_captured_rows(tmp_path, action, reason):
     assert rejected[0]["reason"] == reason
 
 
+def test_mutation_uses_declared_replacement_text(tmp_path):
+    config = settings_for(tmp_path)
+    with acting_as("synthetic-owner"):
+        ledger = SourceLedger(config.data_dir)
+        ledger.root.mkdir(parents=True, exist_ok=True)
+        filename = "synthetic-owner-doc.txt"
+        path = ledger.root / filename
+        path.write_text("Texto antigo.", encoding="utf-8")
+        first = ledger.enroll("doc", "doc", filename)
+        _mutate_sources(
+            {"doc": (filename, path)},
+            ledger,
+            {"doc"},
+            {"doc": "Texto novo."},
+        )
+        assert path.read_text(encoding="utf-8") == "Texto novo."
+        current = ledger.current_receipt("doc", filename)
+        assert current.revision == first.revision + 1
+        assert current.sha256 != first.sha256
+
+
 def test_answer_draft_uses_real_ledger_and_keeps_accounts_separate(tmp_path):
     result = run(
         tmp_path,
@@ -818,6 +903,12 @@ def test_answer_draft_uses_real_ledger_and_keeps_accounts_separate(tmp_path):
         "exceeded_cases": [],
         "within_budget": True,
     }
+    assert result["budget_by_question_class"]["unclassified_cases"] == 0
+    assert (
+        result["budget_by_question_class"]["single_subquery"]["cases"]
+        + result["budget_by_question_class"]["compound"]["cases"]
+        == 8
+    )
     assert result["cost"]["channel"] == "cli_offline"
     assert result["cost"]["case_count"] == 8
     assert result["cost"]["index_ms"] is not None
@@ -854,6 +945,29 @@ def test_adversarial_draft_records_lifecycle_and_rejections(tmp_path):
     assert case["decision"] == "abstain"
     assert case["reason"] == "insufficient_evidence"
     assert case["rejected_sources"]
+
+
+def test_conflict_scope_corpus_answers_unrelated_conflict_and_rejects_relevant_one(tmp_path):
+    result = run(
+        tmp_path,
+        encoder_factory=Encoder,
+        available_ram=8 * 1024**3,
+        top_k=7,
+        corpus_path=Path("evals/corpora/biblioteca_conflito_escopo_dev_v1.json"),
+    )
+    cases = {item["case_id"]: item for item in result["cases"]}
+    assert cases["bib-cal-01"]["decision"] == "answer"
+    assert cases["bib-cal-01"]["reason"] == "supported_by_current_sources"
+    assert cases["bib-cal-02"]["decision"] == "abstain"
+    assert cases["bib-cal-02"]["reason"] == "conflicting_evidence"
+    assert cases["bib-test-01"]["decision"] == "answer"
+    assert cases["bib-test-01"]["reason"] == "supported_by_current_sources"
+    assert cases["bib-test-02"]["decision"] == "abstain"
+    assert cases["bib-test-02"]["reason"] == "conflicting_evidence"
+    assert result["evaluation"]["splits"]["calibration"]["false_abstentions"] == 0
+    assert result["evaluation"]["splits"]["test"]["false_abstentions"] == 0
+    assert result["conflict_detection"]["calibration"]["explicit_conflict_abstentions"] == 1
+    assert result["conflict_detection"]["test"]["explicit_conflict_abstentions"] == 1
 
 
 @pytest.mark.parametrize("batch", [False, True])
@@ -1115,3 +1229,130 @@ def test_revocation_before_retrieval_is_rejected_by_literal_verification(tmp_pat
     assert case["reason"] == "verification_failed"
     assert case["verification"]["verified"] is False
     assert case["verification"]["failures"]
+
+
+def test_dev_loan_deadline_uses_bounded_lexical_bridge_and_verifies_quote():
+    question = "Até que horas o notebook emprestado deve ser devolvido?"
+    quote = "O empréstimo de notebooks termina às 19h do mesmo dia."
+    candidate = {"doc": "emprestimo-notebook", "text": quote, "distance": 0.1, "chunk_id": "loan-1"}
+    result = build_prediction({"id": "dev-loan"}, [(question, [candidate])])
+    assert result["decision"] == "answer"
+    assert [citation["document_id"] for citation in result["citations"]] == ["emprestimo-notebook"]
+    resolved = SimpleNamespace(
+        source_id="loan-1",
+        document_id="emprestimo-notebook",
+        owner_id="synthetic-owner",
+        active=True,
+        text=quote,
+    )
+    verification = verify_extractive_answer(
+        question,
+        result["citations"],
+        lambda _id: resolved,
+        answer_text=result["answer_text"],
+        expected_owner="synthetic-owner",
+    )
+    assert verification["verified"] is True
+    assert verification["semantic_entailment_verified"] is False
+
+
+def test_dev_credential_question_does_not_answer_from_matching_room():
+    question = "Qual é a senha da rede Wi-Fi da sala Amarela?"
+    unrelated = {
+        "doc": "filtro-sala",
+        "text": "O filtro de ar da sala Amarela deve ser trocado a cada 40 dias.",
+        "distance": 0.1,
+        "chunk_id": "filter-1",
+    }
+    result = build_prediction({"id": "dev-credential"}, [(question, [unrelated])])
+    assert result["decision"] == "abstain"
+    assert result["citations"] == []
+    result = verify_extractive_answer(
+        question,
+        [{"document_id": "filtro-sala", "quote": unrelated["text"], "chunk_id": "filter-1"}],
+        lambda _id: SimpleNamespace(
+            source_id="filter-1",
+            document_id="filtro-sala",
+            owner_id="synthetic-owner",
+            active=True,
+            text=unrelated["text"],
+        ),
+        answer_text='Com base nas fontes: "' + unrelated["text"] + '" [filtro-sala]',
+        expected_owner="synthetic-owner",
+    )
+    assert result["verified"] is False
+    assert "question_not_covered" in result["failures"]
+
+
+def test_dev_compound_distinct_actions_are_split_and_both_cited():
+    from ai.rag import split_compound_query
+    from scripts.evaluate_document_flow_answer import _split_experimental_compound
+
+    question = (
+        "Como limpar a mesa de eletrônica e até que horas a chave do depósito fica na portaria?"
+    )
+    parts = _split_experimental_compound(question, split_compound_query)
+    assert parts == [
+        "Como limpar a mesa de eletrônica",
+        "até que horas a chave do depósito fica na portaria?",
+    ]
+    first = {
+        "doc": "limpeza-mesa",
+        "text": "A mesa de eletrônica deve ser limpa com pano seco.",
+        "distance": 0.1,
+        "chunk_id": "clean-1",
+    }
+    second = {
+        "doc": "chave-deposito",
+        "text": "A chave do depósito fica na portaria até as 16h.",
+        "distance": 0.1,
+        "chunk_id": "key-1",
+    }
+    result = build_prediction({"id": "dev-compound"}, [(parts[0], [first]), (parts[1], [second])])
+    assert result["decision"] == "answer"
+    assert {citation["document_id"] for citation in result["citations"]} == {
+        "limpeza-mesa",
+        "chave-deposito",
+    }
+    sources = {
+        "clean-1": SimpleNamespace(
+            source_id="clean-1",
+            document_id="limpeza-mesa",
+            owner_id="synthetic-owner",
+            active=True,
+            text=first["text"],
+        ),
+        "key-1": SimpleNamespace(
+            source_id="key-1",
+            document_id="chave-deposito",
+            owner_id="synthetic-owner",
+            active=True,
+            text=second["text"],
+        ),
+    }
+    verification = verify_extractive_answer(
+        question,
+        result["citations"],
+        sources.get,
+        answer_text=result["answer_text"],
+        expected_owner="synthetic-owner",
+    )
+    assert verification["verified"] is True
+
+
+def test_dev_compound_omitted_second_source_still_abstains():
+    from ai.rag import split_compound_query
+    from scripts.evaluate_document_flow_answer import _split_experimental_compound
+
+    question = (
+        "Como limpar a mesa de eletrônica e até que horas a chave do depósito fica na portaria?"
+    )
+    parts = _split_experimental_compound(question, split_compound_query)
+    first = {
+        "doc": "limpeza-mesa",
+        "text": "A mesa de eletrônica deve ser limpa com pano seco.",
+        "distance": 0.1,
+    }
+    result = build_prediction({"id": "dev-missing-half"}, [(parts[0], [first]), (parts[1], [])])
+    assert result["decision"] == "abstain"
+    assert result["citations"] == []

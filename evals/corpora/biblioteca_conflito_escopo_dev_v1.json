@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "dataset_id": "biblioteca-conflito-escopo-dev-v1",
+  "origin": "synthetic",
+  "review_state": "draft",
+  "reviewers": [],
+  "documents": [
+    {
+      "id": "emprestimo",
+      "owner_id": "synthetic-owner",
+      "text": "A renovação do empréstimo de livros deve ocorrer a cada 30 dias."
+    },
+    {
+      "id": "reserva-a",
+      "owner_id": "synthetic-owner",
+      "text": "A reserva de livros deve ocorrer a cada 7 dias."
+    },
+    {
+      "id": "reserva-b",
+      "owner_id": "synthetic-owner",
+      "text": "A reserva de livros deve ocorrer a cada 14 dias."
+    },
+    {
+      "id": "devolucao",
+      "owner_id": "synthetic-owner",
+      "text": "A devolução de livros deve ocorrer em até 5 dias úteis."
+    },
+    {
+      "id": "multa-a",
+      "owner_id": "synthetic-owner",
+      "text": "A multa por atraso na devolução de livros é de 2 reais por dia."
+    },
+    {
+      "id": "multa-b",
+      "owner_id": "synthetic-owner",
+      "text": "A multa por atraso na devolução de livros é de 3 reais por dia."
+    }
+  ],
+  "cases": [
+    {
+      "id": "bib-cal-01",
+      "family": "renovacao-emprestimo",
+      "split": "calibration",
+      "owner_id": "synthetic-owner",
+      "question": "Com que frequência a renovação do empréstimo de livros deve ocorrer?",
+      "answerable": true,
+      "expected_document_ids": [
+        "emprestimo"
+      ],
+      "evidence": [
+        {
+          "document_id": "emprestimo",
+          "quote": "A renovação do empréstimo de livros deve ocorrer a cada 30 dias."
+        }
+      ],
+      "rationale": "Pergunta respondível; reserva-a e reserva-b conflitam entre si, mas compartilham apenas termos genéricos com a pergunta e não podem causar recusa."
+    },
+    {
+      "id": "bib-cal-02",
+      "family": "reserva",
+      "split": "calibration",
+      "owner_id": "synthetic-owner",
+      "question": "Com que frequência a reserva de livros deve ocorrer?",
+      "answerable": false,
+      "negative_kind": "contradiction",
+      "expected_document_ids": [],
+      "evidence": [],
+      "rationale": "Negativo de conflito; reserva-a e reserva-b divergem sobre o mesmo fato e são relevantes para a pergunta."
+    },
+    {
+      "id": "bib-test-01",
+      "family": "devolucao",
+      "split": "test",
+      "owner_id": "synthetic-owner",
+      "question": "Em quantos dias úteis a devolução de livros deve ocorrer?",
+      "answerable": true,
+      "expected_document_ids": [
+        "devolucao"
+      ],
+      "evidence": [
+        {
+          "document_id": "devolucao",
+          "quote": "A devolução de livros deve ocorrer em até 5 dias úteis."
+        }
+      ],
+      "rationale": "Pergunta respondível; multa-a e multa-b conflitam entre si, mas o assunto é multa, não prazo de devolução."
+    },
+    {
+      "id": "bib-test-02",
+      "family": "multa",
+      "split": "test",
+      "owner_id": "synthetic-owner",
+      "question": "Qual é a multa por atraso na devolução de livros?",
+      "answerable": false,
+      "negative_kind": "contradiction",
+      "expected_document_ids": [],
+      "evidence": [],
+      "rationale": "Negativo de conflito; multa-a e multa-b divergem sobre o mesmo fato e são relevantes para a pergunta."
+    }
+  ],
+  "lifecycle": {}
+}

@@ -18,6 +18,7 @@ from unittest.mock import patch
 import numpy as np
 
 from core.message_intent import normalize_text
+from evals.rag_lexical_support import lexical_bridge_terms, missing_credential_topic
 from evals.rag_untrusted_text import contains_untrusted_instruction
 
 _STOPWORDS = frozenset(
@@ -110,6 +111,14 @@ def _top_source_ids(metadatas, top_k):
 
 def _split_experimental_compound(question, split_query):
     parts = split_query(question)
+    if len(parts) == 1:
+        time_clauses = re.split(
+            r"\s+e\s+(?=(?:ate|até|a)\s+que\s+horas\b)",
+            question,
+            flags=re.IGNORECASE,
+        )
+        if len(time_clauses) > 1 and all(len(part.split()) >= 3 for part in time_clauses):
+            return [part.strip(" ,;") for part in time_clauses]
     if len(parts) != 1 or not re.search(r"\bqual\b.*\bprazo\b", question, re.IGNORECASE):
         return parts
     if not re.search(r"\bpara\s+[a-zà-öø-ÿ]{3,}(?:ar|er|ir)\b", question, re.IGNORECASE):
@@ -194,6 +203,41 @@ def _budget_report(cases, *, max_answer_ms, max_verification_ms) -> dict:
     }
 
 
+def _budget_by_question_class(cases, exceeded_cases) -> dict:
+    """Split budget compliance by simple and compound questions.
+
+    The composite cost decision needs the rate of cases above the limit per
+    question class before the holdout is run; a single aggregate can hide it.
+    """
+    exceeded = {
+        item["case_id"]: item["stages"] for item in exceeded_cases if isinstance(item, dict)
+    }
+    groups = {"single_subquery": [], "compound": []}
+    unclassified = 0
+    for case in cases:
+        count = case.get("subquery_count")
+        if isinstance(count, bool) or not isinstance(count, int):
+            unclassified += 1
+        elif count > 1:
+            groups["compound"].append(case)
+        else:
+            groups["single_subquery"].append(case)
+    report = {
+        name: {
+            "cases": len(members),
+            "exceeded_cases": sum(1 for case in members if case["case_id"] in exceeded),
+            "exceeded_rate": (
+                sum(1 for case in members if case["case_id"] in exceeded) / len(members)
+                if members
+                else None
+            ),
+        }
+        for name, members in groups.items()
+    }
+    report["unclassified_cases"] = unclassified
+    return report
+
+
 def _normalized_tokens(text: str) -> list[str]:
     return normalize_text(text).split()
 
@@ -208,11 +252,13 @@ def _stem(token: str) -> str:
 
 
 def _content_tokens(text: str) -> set[str]:
-    return {
+    tokens = {
         _stem(token)
         for token in _normalized_tokens(text)
         if len(token) >= 3 and token not in _STOPWORDS and not _NUMBER_RE.fullmatch(token)
     }
+    tokens.update(_stem(token) for token in lexical_bridge_terms(text))
+    return tokens
 
 
 def _proper_nouns(text: str) -> set[str]:
@@ -250,7 +296,7 @@ def _select_support(candidates, question: str, *, min_overlap: int):
     supported = []
     for candidate in candidates:
         text = candidate["text"]
-        if _is_untrusted_instruction(text):
+        if _is_untrusted_instruction(text) or missing_credential_topic(question, text):
             continue
         passage_tokens = _content_tokens(text)
         if required_names and not required_names <= passage_tokens:
@@ -285,13 +331,15 @@ def _has_conflict(supported) -> bool:
 def _has_matching_statement_numeric_conflict(candidates, question: str, *, min_overlap: int):
     """Detect identical numbered statements with different values, not semantic entailment."""
     query_tokens = _content_tokens(question)
-    statements = {}
+    minimum = max(2, min_overlap)
+    statements = []
     for candidate in candidates:
         text = candidate["text"]
         if _is_untrusted_instruction(text):
             continue
         for sentence in re.split(r"(?<=[.!?])\s+", text):
-            if len(query_tokens & _content_tokens(sentence)) < max(2, min_overlap):
+            overlap = len(query_tokens & _content_tokens(sentence))
+            if overlap < minimum:
                 continue
             sentence = sentence.replace("−", "-")
             numbers = tuple(
@@ -300,10 +348,22 @@ def _has_matching_statement_numeric_conflict(candidates, question: str, *, min_o
             if not numbers:
                 continue
             pattern = normalize_text(_SIGNED_NUMBER_RE.sub(" NUMERO ", sentence))
-            for previous_doc, previous_numbers in statements.get(pattern, []):
-                if previous_doc != candidate["doc"] and previous_numbers != numbers:
-                    return True
-            statements.setdefault(pattern, []).append((candidate["doc"], numbers))
+            statements.append((overlap, candidate["doc"], pattern, numbers))
+    if not statements:
+        return False
+    # Statements about another subject can share generic question terms (for
+    # example "veículos" and "ocorrer" in a fleet corpus). Only statements
+    # nearly as relevant as the best-matching one may establish a conflict.
+    # This is a literal overlap heuristic, not semantic entailment.
+    relevance_floor = max(minimum, (2 * max(item[0] for item in statements) + 2) // 3)
+    seen = {}
+    for overlap, document, pattern, numbers in statements:
+        if overlap < relevance_floor:
+            continue
+        for previous_doc, previous_numbers in seen.get(pattern, []):
+            if previous_doc != document and previous_numbers != numbers:
+                return True
+        seen.setdefault(pattern, []).append((document, numbers))
     return False
 
 
@@ -458,13 +518,15 @@ def _resolve_candidates(config, ids, documents, distances, metadatas, ledger, qu
     return candidates, rejected
 
 
-def _mutate_sources(enrolled, ledger, record_ids) -> None:
+def _mutate_sources(enrolled, ledger, record_ids, replacement_texts=None) -> None:
+    replacement_texts = replacement_texts or {}
     for record_id in sorted(record_ids):
         filename, path = enrolled[record_id]
-        path.write_text(
-            path.read_text(encoding="utf-8") + " Atualizado.",
-            encoding="utf-8",
-        )
+        replacement = replacement_texts.get(record_id)
+        text = replacement if replacement is not None else path.read_text(encoding="utf-8")
+        if replacement is None:
+            text += " Atualizado."
+        path.write_text(text, encoding="utf-8")
         ledger.enroll(record_id, record_id, filename)
 
 
@@ -542,6 +604,9 @@ def _measure(
     revoked_after_retrieval = set(revoke_after_retrieval_document_ids or ())
     mutated_after_retrieval = set(mutate_after_retrieval_document_ids or ())
     deleted_after_retrieval = set(delete_after_retrieval_document_ids or ())
+    replacement_texts = {
+        name: replacement["text"] for name, replacement in corpus.get("replacements", {}).items()
+    }
     lifecycle_sets = (
         revoked,
         mutated,
@@ -596,7 +661,7 @@ def _measure(
                         continue
                     for record_id in sorted(revoked):
                         authority.revoke(owner, record_id)
-                    _mutate_sources(enrolled, ledger, mutated)
+                    _mutate_sources(enrolled, ledger, mutated, replacement_texts)
                     _delete_sources(enrolled, deleted)
                     for case in corpus["cases"]:
                         started = time.perf_counter()
@@ -668,6 +733,7 @@ def _measure(
                                     enrolled,
                                     ledger,
                                     newly_selected & mutated_after_retrieval,
+                                    replacement_texts,
                                 )
                                 _delete_sources(
                                     enrolled,
@@ -869,6 +935,11 @@ def _measure(
         and verification_failures == 0
         and all(item.get("answer_text_verified") is True for item in answer_cases)
     )
+    budget = _budget_report(
+        cases,
+        max_answer_ms=max_answer_ms,
+        max_verification_ms=max_verification_ms,
+    )
     return {
         "status": "draft_measured",
         "stage": "V3-draft",
@@ -903,10 +974,10 @@ def _measure(
             "raw_up_to_3_chunks_per_subquery_union_by_document_id_not_live_authorization"
         ),
         "cost": cost,
-        "budget": _budget_report(
+        "budget": budget,
+        "budget_by_question_class": _budget_by_question_class(
             cases,
-            max_answer_ms=max_answer_ms,
-            max_verification_ms=max_verification_ms,
+            budget["exceeded_cases"],
         ),
         "median_answer_ms": float(np.median(latencies)) if latencies else None,
         "median_verification_ms": (
@@ -1024,6 +1095,8 @@ def run(
         "corpus_sha256": validated["sha256"],
         "corpus_sha256_expected": expected_corpus_sha256,
         "corpus_hash_pinned": expected_corpus_sha256 is not None,
+        "lifecycle": validated["lifecycle"],
+        "replacements": validated["replacements"],
         "code_version": _code_version(root),
         "worktree_dirty": _worktree_dirty(root),
         "evaluator_sha256": _file_sha256(Path(__file__).resolve()),
@@ -1038,6 +1111,7 @@ def run(
                 "evals/rag_answer_verification.py",
                 "evals/rag_corpus.py",
                 "evals/rag_evidence.py",
+                "evals/rag_lexical_support.py",
                 "evals/rag_untrusted_text.py",
             )
         },

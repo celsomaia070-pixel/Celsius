@@ -1,5 +1,7 @@
 # Prioridade atual — fluxo documental completo
 
+**Última retomada (04/11/2026):** o ensaio independente do laboratório v2 reprovou qualidade. Três falhas foram corrigidas em corpus de desenvolvimento separado, com 2/2 respostas completas, 2/2 abstenções e custo da composta acima de 2.000 ms. Ver [correção dirigida e recibos](ML_CORRECAO_LAB_DEV_20261104.md). O conjunto laboratório v2 permanece observado; **novo holdout independente** e chat real ainda estão pendentes. Os registros mais antigos abaixo preservam seu contexto histórico.
+
 Para retomar com o OpenCode ou outro agente, consulte primeiro o
 [handoff de 28/10/2026](HANDOFF_OPENCODE_ML_20261028.md), que identifica as
 alterações locais, os testes e as pendências desta continuação.
@@ -78,6 +80,22 @@ diagnóstico das abstenções da regressão guiada está em
 `docs/ML_DIAGNOSTICO_ABSTENCOES.md`; o motivo final conservador não deve ser
 lido como causa única. Entailment semântico/NLI e revisão independente também
 permanecem pendentes.
+
+Atualização de 04/11/2026: a recusa indevida de `fleet-cal-01` foi reproduzida
+em corpus de desenvolvimento separado (`biblioteca_conflito_escopo_dev_v1`) e
+corrigida no detector literal de conflito; o frota v1c permanece observado e não
+é teste independente. Foi preparado o candidato `condomínio v1` em
+`.tmp/ml329/holdout-candidate-condominio-v1.json` (13 documentos, 13 casos, hash
+canônico
+`21f59a2e9b9c7d04286319bcca5c1c5800744c2da8b42f879c668f9abdb0abdf`), com
+validação estrutural contra 15 corpora anteriores, preflight sem encoder e folha
+de revisão. A revisão humana de 04/11/2026 julgou 12 casos adequados e deixou
+`cond-test-09` inconclusivo; o caso foi redesenhado como respondível pela versão
+vigente, com texto posterior à alteração, vigência e alcance explícitos, e
+aguarda reconfirmação. O conjunto continua `draft` e não foi congelado ou
+executado. O próximo gate é a reconfirmação do caso alterado, seguida de
+congelamento e execução única. A correção do conflito é literal e não cobre
+contradições semânticas gerais.
 
 V1 deve usar um domínio administrativo pequeno,
 usando documentos fictícios ou previamente autorizados. O domínio final e as
@@ -169,8 +187,11 @@ com suas próprias dependências e aceites. Um sucesso em V4 não os homologa.
 > o ponto de retomada está em `docs/ML_CONTINUIDADE_20261028.md`.
 > O custo de perguntas compostas foi medido em corpus de desenvolvimento
 > separado e o candidato local v4 (11 documentos e 9 casos, dois compostos e uma
-> revogação) já foi discutido e executado, sendo observado. Prepare outro conjunto e obtenha revisão
-> humana independente, corrija rótulos e congele o conjunto antes do teste. A
+> revogação) já foi discutido e executado, sendo observado. O candidato
+> `condomínio v1` está preparado, validado e com preflight; a revisão humana
+> julgou 12/13 casos e deixou `cond-test-09` inconclusivo. O caso foi redesenhado
+> como respondível pela versão vigente e precisa de reconfirmação; atualize os
+> rótulos e congele o conjunto antes do teste. A
 > auditoria literal, a revogação real e as corridas de alteração/exclusão do V3
 > já foram exercitadas; antes do chat, meça entailment
 > se houver NLI local autorizado. Complete V4 mantendo identidade, permissão e

@@ -460,9 +460,29 @@ falha de provedor, reconexão e ausência de progresso. Ensaios com mocks e mode
 
 ## 7. Primeiro pacote e retomada
 
-**Próximo executável: V0 do [fluxo documental completo](ML_PRIORIDADE_FLUXO_DOCUMENTAL.md).**
-Inventariar as alterações e suas dependências, preservar o trabalho preexistente
-e organizar pacotes revisáveis. Depois executar V1–V4 para um domínio pequeno.
+**Próximo executável: aceite independente do [fluxo documental completo](ML_PRIORIDADE_FLUXO_DOCUMENTAL.md).**
+Em 04/11/2026 foi preparado o [candidato laboratório comunitário v1](ML_REVISAO_LABORATORIO_V1.md)
+com folha de revisão, 12 casos e preflight estrutural. Na preparação permaneceu
+`draft` e sem execução até a revisão humana.
+Atualização: Érica Maia revisou os 12 casos e reconfirmou a cópia com rótulos
+técnicos de conta, conforme declaração do usuário. A execução única do corpus
+congelado reprovou qualidade: uma resposta sem fonte na calibração, uma recusa
+indevida e uma resposta composta incompleta no teste. O conjunto permanece
+observado e não será usado para recalibrar e depois alegar teste independente.
+Correções dirigidas em corpus de desenvolvimento separado estão registradas em
+[correção do laboratório](ML_CORRECAO_LAB_DEV_20261104.md): 4/4 casos de
+desenvolvimento classificados corretamente, mas uma composta excedeu o custo.
+O próximo recorte é um teste cego realmente novo, com revisão humana independente.
+Ver também [ensaio e reprovação originais](ML_REVISAO_LABORATORIO_V1.md).
+V0–V3 têm implementação e ensaios locais; V4 possui medição exploratória no
+domínio de condomínio em 04/11/2026. O corpus foi revisado pelo usuário e
+executado uma vez, mas não houve revisão independente nem aceite no chat real.
+Nesta retomada, 155 testes dirigidos de fluxo documental, corpus, evidência e
+anotações passaram na árvore atual; Ruff passou nos arquivos modificados do
+avaliador e do corpus. O recibo continua com `quality_gate_approved=false`.
+Preservar a versão observada e preparar um conjunto novo para avaliação cega,
+com rótulos revisados por pessoa que não participou do ajuste do método. Depois
+medir ponta a ponta, custo e segurança antes de decidir sobre uso local limitado.
 Os componentes mencionados a seguir são insumos para esse recorte, não uma
 autorização para abrir novas frentes experimentais antes do aceite.
 Em 27/10/2026 foi acrescentado um primeiro adaptador experimental isolado em

@@ -1,11 +1,159 @@
 # Handoff para OpenCode — plano ML do Celsius
 
+## Retomada após falha do laboratório v2 — 04/11/2026
+
+O ensaio independente laboratório v2 já foi utilizado e **não foi reexecutado**. As três classes de falha foram abordadas em corpus **de desenvolvimento separado** (`evals/corpora/oficina_falhas_dev_v1.json`, 4 documentos/4 perguntas, `draft`), com mudanças restritas ao avaliador experimental e à verificação. Recibos `.tmp/ml-v4/preflight-oficina-falhas-dev-v1-20261104.json` e `.tmp/ml-v4/flow-answer-oficina-falhas-dev-v1-20261104.json`.
+
+No ensaio CPU com Qwen3-Embedding-0.6B e 2 threads: 2/2 respondíveis com cobertura integral, 2/2 negativos recusados, composta com ambas as fontes, zero citação inválida/estrangeira e zero falha de verificação. **Custo composto estourou 2.000 ms (2.387,38 ms)**, com 0/3 simples acima do limite. A interpretação limitada de fim de empréstimo como devolução não é NLI, e o corpus de desenvolvimento não é aceitação independente. Detalhes e próximos gates em `docs/ML_CORRECAO_LAB_DEV_20261104.md`.
+
+**Retomada:** regressão local ampliada concluída (180 testes aprovados, Ruff aprovado); revisar/commitar seletivamente o pacote ML sem incluir arquivos alheios, e preparar novo holdout realmente não observado com revisão humana independente antes de execução. Produto/chat permanecem inalterados; não abrir ML.3.36+.
+
+
 Registro de 28/10/2026 para continuidade por outro agente. O usuário autorizou
 continuar o plano sem pedir aprovação a cada etapa e solicitou documentação
 clara para retomada. Trabalhar no repositório existente em
 `E:\PythonProjectCELSIUS`, preservar as mudanças e registrar os resultados.
 Leia primeiro `AGENTS.md`, este arquivo, `docs/PLANO_ML_INTELLIGENCE.md`,
 `docs/ML_PRIORIDADE_FLUXO_DOCUMENTAL.md` e `docs/ML_CONTINUIDADE_20261028.md`.
+
+## Retomada em 04/11/2026
+
+O gate de correção do conflito foi fechado em corpus de desenvolvimento
+separado, sem reutilizar o frota v1c. A causa era
+`_has_matching_statement_numeric_conflict`: ele comparava qualquer frase com dois
+termos da pergunta e, no `fleet-cal-01`, comparou `revisao-a`/`revisao-b` porque
+ambas compartilhavam `veículos` e `ocorrer`, embora a pergunta fosse sobre troca
+de óleo. O detector agora só compara frases que alcançam ao menos dois terços da
+maior sobreposição com a pergunta; continua literal, sem entailment semântico.
+
+Foi criado `evals/corpora/biblioteca_conflito_escopo_dev_v1.json` (6 documentos,
+4 casos, hash canônico
+`790623492799c72b1b87a679c16f9b9a6034f0f75cd43f1aa48654ff73e3e680`, `draft`,
+observado após esta execução). Ele cobre pergunta respondível com conflito alheio
+ao assunto e negativo de conflito relevante. A instrumentação
+`budget_by_question_class` também foi corrigida: usava `exceeded_cases` antes de
+defini-lo e falhava em qualquer execução; o teste ponta a ponta expôs o erro.
+
+Validação: **170 testes** no recorte de fluxo, fontes gerenciadas, corpus,
+evidências e decomposição; 25 testes dirigidos de conflito, orçamento e fluxo em
+execução separada; Ruff check e formatação passaram. Com encoder real na CPU
+(2 threads), o corpus novo teve 2 respostas corretas, 2 abstenções por
+`conflicting_evidence`, 0 recusa indevida, 0 citação inválida/estrangeira e
+`within_budget=true` (mediana 1.478,68 ms; verificação 24,86 ms). Recibo
+`.tmp/ml-v4/flow-answer-conflict-scope-dev-final-20261104.json`
+(`evaluator_sha256`
+`a0047df733c85efa6163690b95d41a85000ee2734cf968e5a30c56842f2ea1d6`). A regressão
+guiada observada repetiu 5/5 respostas, 4/4 negativos, conflito 1/1 e zero falha
+de citação/fonte; o orçamento com 2 threads continua estourado em três casos
+(máximo 4.193,86 ms). Recibo
+`.tmp/ml-v4/flow-answer-guided-conflict-scope-regression-20261104.json`.
+Execuções únicas, carga não controlada, sem chat/LLM real; não são aceite.
+
+Novo candidato preparado em 04/11/2026:
+`.tmp/ml329/holdout-candidate-condominio-v1.json` (13 documentos e 13 casos;
+2 respondíveis + 1 negativo na calibração, 5 respondíveis + 5 negativos no teste).
+O conteúdo foi reconfirmado por Celso Maia no hash
+`21f59a2e9b9c7d04286319bcca5c1c5800744c2da8b42f879c668f9abdb0abdf`; com
+`review_state=reviewed` e `reviewers=["Celso Maia"]`, o hash final é
+`7b9837ee51e3405c2c76f946742e67e7ff21a3af6d779c6c5e4b80cfdee88115`.
+Validação congelada em `.tmp/ml329/validation-condominio-v1c.json` (modo
+`non_overwriting`, recusa sobrescrita) e preflight final
+`.tmp/ml329/preflight-condominio-v1c.json` (`preflight_ok`, `executed=false`).
+Folhas `.tmp/ml-review/revisao-condominio-v1f.html` (hash reconfirmado) e
+`revisao-condominio-v1g.html` (hash final); auto-revisão em
+`.tmp/ml329/condominio-v1-self-review.txt` (não independente). Critérios e
+orçamento por classe pré-registrados em `docs/ML_PROTOCOLO_CONDOMINIO_V1.md`.
+
+Execução única em 04/11/2026:
+`.tmp/ml329/flow-answer-condominio-v1-20261104.json` (`executed=true`,
+`draft_measured`). 13/13 casos coerentes; 7/7 respondíveis respondidos, 6/6
+negativos recusados; `cond-test-09` citou `regimento-atual`; recuperação top-3
+de 2/2 na calibração e 6/6 no teste; conflito 1/1; 0 citações inválidas, 0 fontes
+de outra conta e 0 falhas de verificação; `within_budget=true` (mediana 751,60
+ms; máximo 1.704,54 ms; verificação máxima 62 ms). Registro em
+`.tmp/ml329/condominio-v1-execution-20261104.txt`. O conjunto está observado e
+não serve mais como teste independente. Maior Jaccard de documento contra os
+priors: 0,500; maior Jaccard de pergunta de teste: 0,286.
+
+Pendências, em ordem:
+
+1. Commitar seletivamente a instrumentação, a correção do conflito, os testes e
+   a documentação. A árvore tem muitas alterações e arquivos não rastreados
+   preexistentes; não fazer staging indiscriminado. Os recibos do condomínio v1
+   registram `worktree_dirty=true`.
+2. Decidir o orçamento de compostos. A opção A foi pré-registrada e usada no
+   frota v1c; B–E seguem não decididas. D exigiria novo pré-registro antes da
+   próxima execução.
+3. Chat real, LLM integrado, VRAM no fluxo completo, CI hospedado e homologação
+   multiempresa continuam abertos. Nenhuma configuração ativa do produto foi
+   alterada. O condomínio v1 está observado e não deve ser reapresentado como
+   teste independente.
+
+## Retomada em 03/11/2026
+
+O ponto de parada do agente anterior é o gate V1: o candidato de frota v1c está
+preparado, validado estruturalmente e com preflight, mas **não revisado, não
+congelado e não executado**. Nenhuma frente ML.3.36+ foi aberta.
+
+Verificações desta retomada, na árvore atual (`3de3cb5`, sem alteração rastreada
+no início):
+
+- `--preflight` do frota v1c reexecutado com o hash fixado e as três condições
+declaradas, em recibo novo `.tmp/ml329/preflight-frota-v1c-20261103.json`
+(`preflight_ok`, `executed=false`, `quality_gate_approved=false`). O recibo
+registra o `evaluator_sha256` anterior à alteração abaixo; a execução do holdout
+precisa de recibo próprio com o hash vigente. O preflight não substitui revisão
+nem congelamento.
+- Regressão única do recorte de fluxo, fontes gerenciadas, corpus, evidências e
+decomposição: **167 testes aprovados**, sem falhas, após a alteração abaixo. Os
+avisos são de depreciação do `pytest-asyncio` local. Não é CI, teste
+independente ou homologação.
+
+O avaliador CLI passou a reportar `budget_by_question_class`, com número de
+casos, casos acima do limite e taxa por classe (`single_subquery`, `compound`) e
+`unclassified_cases`, para permitir pré-registrar a decisão de custo de
+compostos antes do holdout. Dois testes dirigidos cobrem a taxa por classe e a
+ausência de membros; o arquivo do fluxo passou 89 testes. A mudança é
+instrumentação do avaliador experimental: não altera busca, verificação,
+produto, configuração, orçamento ou corpus, e não promove nenhuma opção.
+
+Estado: o frota v1c foi **congelado e executado uma vez em 03/11/2026**, como
+ensaio exploratório e sem revisão humana independente; os rótulos seguem
+`draft`. Recibo de execução
+`.tmp/ml329/flow-answer-frota-v1c-20261103.json`; congelamento
+`validation-frota-v1c-freeze-20261103.json` e preflight
+`preflight-frota-v1c-freeze-20261103.json`. Resultado detalhado em
+`docs/ML_CONTINUIDADE_20261028.md`. O conjunto está observado e não serve mais
+como teste independente: **não há candidato independente restante**.
+
+Resumo: na divisão de teste, 5/5 respondíveis com cobertura integral, 0 recusa
+indevida, 6/6 negativos recusados, conflito reconhecido, recall de fontes no
+top-3 7/7, 0 citação inválida ou estrangeira. Na calibração, `fleet-cal-01`
+recusou pergunta respondível com `conflicting_evidence` porque `revisao-a` e
+`revisao-b` entraram no top-5: o detector de conflito não está escopado ao
+subconjunto relevante. Orçamento: 0/12 casos simples acima de 2.000 ms e 2/2
+compostos acima (2.937,44 e 2.183 ms), registrado por classe.
+
+Pendências, em ordem:
+
+1. Corrigir o escopo do detector de conflito em corpus de desenvolvimento
+   separado, com teste dirigido e sem usar o frota v1c, que já está observado.
+   Enquanto isso, recusa indevida em pergunta respondível é risco de produto.
+2. Construir novo candidato de holdout com família diferente, na mesma rotina
+   dos anteriores (folha de revisão, validação com `--prior`, preflight e hash),
+   com revisão humana real antes de congelar. Cada negativo de lifecycle deve ser
+   respondível se a condição não existisse; o `fleet-test-11` da v1c não
+distinguia isso e não deve ser repetido assim.
+3. Orçamento de compostos: a opção A está pré-registrada em
+   `docs/ML_PROTOCOLO_FROTA_V1C.md` e foi a usada na execução; B, C, D e E
+   seguem não decididas e nenhuma foi promovida. D exigiria novo pré-registro
+   antes da próxima execução.
+4. A árvore segue com alterações não commitadas, e por isso o recibo registra
+   `worktree_dirty: true`. `component_sha256` é idêntico ao preflight de árvore
+   limpa em `3de3cb5`; só `evaluator_sha256` difere. Commitar a instrumentação
+   antes da próxima execução evita a ressalva.
+5. Nenhuma configuração ativa do produto foi alterada; chat real, LLM local,
+   VRAM, CI hospedado e homologação multiempresa seguem abertos.
 
 ## Continuação após o OpenCode — 30/10/2026
 

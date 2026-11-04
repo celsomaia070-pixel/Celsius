@@ -144,6 +144,29 @@ def validate_corpus(payload):
             lifecycle_docs.add(name)
         if names:
             lifecycle_summary[key] = list(names)
+    replacements = payload.get("replacements", {})
+    if not isinstance(replacements, dict):
+        raise ValueError("Replacements must be an object.")
+    replacements_summary = {}
+    for name, replacement in replacements.items():
+        if not isinstance(name, str) or name not in by_id:
+            raise ValueError("Replacement document missing.")
+        if name not in lifecycle.get("mutate_document_ids", []):
+            raise ValueError("Replacement requires a document declared for mutation.")
+        if not isinstance(replacement, dict):
+            raise ValueError("Invalid replacement record.")
+        text = _text(replacement.get("text"), "replacement text")
+        if text == by_id[name]["text"]:
+            raise ValueError("Replacement text must differ from the original document.")
+        effective_date = _text(
+            replacement.get("effective_date"), "replacement effective date", limit=100
+        )
+        scope = _text(replacement.get("scope"), "replacement scope", limit=1000)
+        replacements_summary[name] = {
+            "effective_date": effective_date,
+            "scope": scope,
+            "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        }
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
@@ -169,6 +192,7 @@ def validate_corpus(payload):
             split_texts["calibration"] & split_texts["test"]
         ),
         "lifecycle": lifecycle_summary,
+        "replacements": replacements_summary,
         "structure_valid": True,
         "review_state_declared": payload["review_state"],
         "review_attestation_independently_verified": False,
@@ -193,7 +217,16 @@ def preflight_independent_test(candidate, prior_corpora):
     observed_texts = {
         normalize_text(doc["text"]) for corpus in prior_corpora for doc in corpus["documents"]
     }
+    observed_texts.update(
+        normalize_text(replacement["text"])
+        for corpus in prior_corpora
+        for replacement in corpus.get("replacements", {}).values()
+    )
     candidate_texts = [normalize_text(doc["text"]) for doc in candidate["documents"]]
+    candidate_texts.extend(
+        normalize_text(replacement["text"])
+        for replacement in candidate.get("replacements", {}).values()
+    )
     document_overlap_count = sum(text in observed_texts for text in candidate_texts)
     exact_reuse_checks_passed = all(
         (
@@ -207,6 +240,7 @@ def preflight_independent_test(candidate, prior_corpora):
         "dataset_id": summary["dataset_id"],
         "corpus_sha256": summary["sha256"],
         "lifecycle": summary["lifecycle"],
+        "replacements": summary["replacements"],
         "expected_sources_crossing_splits": summary["expected_sources_crossing_splits"],
         "normalized_expected_texts_crossing_splits": summary[
             "normalized_expected_texts_crossing_splits"

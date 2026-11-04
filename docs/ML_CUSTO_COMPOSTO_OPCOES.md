@@ -44,6 +44,17 @@ respondíveis foram cobertos e três negativos abstidos, sem fonte estrangeira,
 citação inválida ou falha de auditoria. Os ensaios com quatro threads ficaram
 abaixo do orçamento; os com dois o ultrapassaram.
 
+### Custo no holdout frota v1c observado (03/11/2026)
+
+Duas subconsultas, 2 threads, uma execução: os 12 casos de subconsulta única
+ficaram dentro de 2.000 ms (mediana de recuperação 1.378,23 ms) e os 2 casos
+compostos ficaram acima (2.937,44 e 2.183 ms; mediana de recuperação por caso
+composto 2.510,17 ms). A mediana de verificação foi 25,24 ms. É a confirmação
+direta do padrão que sustenta a opção A: o excedente está concentrado em
+compostos, não em regressão geral de recuperação. Recibo
+`.tmp/ml329/flow-answer-frota-v1c-20261103.json`, com
+`budget_by_question_class`; execução única e carga não controlada.
+
 ### Responsividade e concorrência
 
 - Interface offscreen: timer de 16 ms manteve mediana de 15,99–16,00 ms e máximo
@@ -165,6 +176,18 @@ Se o fallback CPU for requisito e o orçamento não puder mudar, a opção C é 
 defensável; ela troca latência por previsibilidade e precisa de desenho de fila.
 
 O lote de codificação (opção E) não deve ser promovido com os dados atuais.
+
+Em 03/11/2026 o avaliador CLI passou a registrar `budget_by_question_class`, com
+casos, casos acima do limite e taxa por classe (`single_subquery`, `compound`) e
+`unclassified_cases`. Isso atende ao requisito de relatório das opções A e D e
+pode ser pré-registrado antes do holdout. A instrumentação não escolhe opção,
+não altera o orçamento e não muda busca, verificação ou produto.
+
+A opção A foi pré-registrada no protocolo do holdout em
+`docs/ML_PROTOCOLO_FROTA_V1C.md`: limites mantidos, exceção de compostos
+registrada por classe e nenhum caso reclassificado. Confirmar A como decisão de
+produto ainda depende de decisão humana; escolher D exigiria novo pré-registro
+antes da execução, nunca depois de ver o resultado.
 
 ## Critérios para decidir
 

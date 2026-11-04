@@ -1,5 +1,208 @@
 # Continuidade ML — 28/10/2026
 
+## Retomada de 04/11/2026 — correção dirigida pós-laboratório
+
+Depois do gate reprovado do laboratório v2, a reprodução e correção foram realizadas em **novo corpus de desenvolvimento**, sem repetir o conjunto independente observado. A seleção de evidência usa equivalências limitadas de horário de encerramento de empréstimo/devolução, a guarda de alvo de credencial exige menção ao alvo no trecho e a divisão experimental reconhece `e até que horas...`; a verificação preserva `semantic_entailment_verified=false`. Novo arquivo `docs/ML_CORRECAO_LAB_DEV_20261104.md` contém implementação, limites e recibos.
+
+O ensaio offline de quatro casos de desenvolvimento respondeu 2/2 positivas com cobertura integral e recusou 2/2 negativas; a composta citou as duas fontes, sem falhas de citação. `within_budget=false`: uma composta a 2.387,38 ms excedeu 2.000 ms, nenhum simples excedeu. Não há habilitação de chat, homologação, revisão independente do novo corpus ou SLA.
+
+
+## Holdout frota v1c executado — 03/11/2026 (Buffy)
+
+O candidato `frota v1c` foi congelado e executado uma única vez, como ensaio
+exploratório. Não houve revisão humana independente: os rótulos seguem `draft`, a
+auto-revisão do agente não conta como revisão e nada aqui é homologação, gate de
+qualidade ou SLA. Critérios e orçamento por classe foram pré-registrados em
+`docs/ML_PROTOCOLO_FROTA_V1C.md` antes da execução.
+
+Recibos, todos em `.tmp/ml329/`: congelamento
+`validation-frota-v1c-freeze-20261103.json` (modo `non_overwriting`, hash
+`3217f944482b24f6dd9954c127587f272ef6307529fe9092bd0af4257b71a2aa`, 12 corpora
+anteriores sem repetição exata), preflight
+`preflight-frota-v1c-freeze-20261103.json` e execução
+`flow-answer-frota-v1c-20261103.json`. Configuração: CLI offline, encoder CPU
+`qwen3-embedding-0.6b` com 2 threads, `top_k=5`, resposta extrativa por citação,
+lifecycle aplicado antes da busca (`--revoke reserva-antiga --mutate
+seguro-alterado --delete checklist-excluido`).
+
+Divisão de teste (11 casos): 5/5 respondíveis com cobertura integral das
+passagens, 0 recusa indevida, 6/6 negativos recusados, conflito reconhecido
+explicitamente (1/1), recall de fontes no top-3 7/7, 0 citação inválida ou de
+outra conta, 0 fonte estrangeira entregue e 0 falha de fidelidade de citação. As
+perguntas compostas foram divididas em duas subconsultas e citaram as duas fontes
+rotuladas. `fleet-test-08` rejeitou o documento de instrução como
+`untrusted_instruction`; `fleet-test-10` e `fleet-test-11` recusaram por
+`missing_evidence`, com a cópia alterada e o documento excluído fora da busca.
+
+Calibração: 1 das 2 perguntas respondíveis foi recusada indevidamente.
+`fleet-cal-01` (troca de óleo) saiu com `conflicting_evidence` porque
+`revisao-a` (6 meses) e `revisao-b` (12 meses) entraram no top-5 e o detector de
+conflito as comparou, embora a pergunta não seja sobre revisão. É um achado real:
+a checagem de conflito não é escopada ao subconjunto relevante para a pergunta e
+produz recusa indevida em caso respondível. **Não foi corrigido com este
+conjunto**, conforme o protocolo; a correção deve ser desenvolvida e testada em
+corpus de desenvolvimento separado.
+
+Custo: 0 dos 12 casos de subconsulta única excedeu 2.000 ms e 2 dos 2 casos
+compostos excederam (2.937,44 ms e 2.183 ms), de modo que `within_budget`
+agregado é falso e `budget_by_question_class` registra 0,0 na classe simples e
+1,0 na composta. É exatamente a exceção pré-registrada (opção A de
+`docs/ML_CUSTO_COMPOSTO_OPCOES.md`), reportada por classe, sem reclassificar
+caso. Medianas: 1.423,78 ms por resposta, 1.378,23 ms de recuperação em
+subconsulta única e 2.510,17 ms de recuperação por caso composto; indexação
+3.066,20 ms por documento. `verification_failures=2` corresponde a
+`fleet-test-06` e `fleet-test-07`, ambas abstenções corretas com status
+`insufficient_literal_support`, não respostas erradas.
+
+Integridade: a árvore estava suja (`worktree_dirty=true`) por causa da
+instrumentação de `budget_by_question_class` no avaliador, não nos componentes;
+`component_sha256` é idêntico ao preflight gerado em árvore limpa em `3de3cb5`,
+e só `evaluator_sha256` difere. O conjunto agora está observado e não serve mais
+como teste independente. Execução única, carga da máquina não controlada,
+verificação literal sem implicação semântica, sem chat real e sem LLM.
+
+## Correção do escopo de conflito — 04/11/2026
+
+A recusa indevida de `fleet-cal-01` foi reproduzida fora do holdout e corrigida
+no avaliador experimental. A causa não era `_has_conflict`, que já recebia apenas
+os trechos com melhor sobreposição: `_has_matching_statement_numeric_conflict`
+varria todos os candidatos e aceitava qualquer frase com dois termos da pergunta.
+Em `fleet-cal-01`, `revisao-a` e `revisao-b` compartilhavam apenas `veículos` e
+`ocorrer` com a pergunta de troca de óleo, mas eram comparadas e produziam
+`conflicting_evidence`; `cal-oleo` tinha cinco termos em comum.
+
+O detector agora reúne as frases elegíveis, calcula a maior sobreposição com a
+pergunta e só compara frases que alcançam pelo menos dois terços dessa
+sobreposição. A regra é literal e conservadora: não é entailment semântico, não
+cobre paráfrases e pode deixar de detectar conflito quando a frase contraditória
+tiver menos vocabulário compartilhado. O corpus de desenvolvimento separado
+`evals/corpora/biblioteca_conflito_escopo_dev_v1.json` (6 documentos, 4 casos,
+hash canônico `790623492799c72b1b87a679c16f9b9a6034f0f75cd43f1aa48654ff73e3e680`,
+`draft`) cobre os dois lados: pergunta respondível com conflito alheio ao assunto
+e negativo de conflito relevante. Ele não é holdout e passa a estar observado.
+
+A instrumentação `budget_by_question_class` também foi corrigida: a primeira
+versão usava `exceeded_cases` antes de defini-lo e falhava em qualquer execução;
+o teste ponta a ponta com o corpus novo expôs o erro. O relatório calcula o
+orçamento uma vez e reutiliza a lista.
+
+Validação: **170 testes** passaram em uma execução no recorte de fluxo, fontes
+gerenciadas, corpus, evidências e decomposição; 25 testes dirigidos de conflito,
+orçamento e fluxo passaram separadamente; Ruff check e `ruff format --check`
+passaram. Com o encoder Qwen3-Embedding local na CPU (2 threads), a execução real
+do corpus novo respondeu `bib-cal-01` e `bib-test-01`, absteve `bib-cal-02` e
+`bib-test-02` por `conflicting_evidence`, teve 0 recusa indevida, 0 citação
+inválida ou estrangeira e `within_budget=true`; mediana de resposta 1.478,68 ms e
+de verificação 24,86 ms. Recibo
+`.tmp/ml-v4/flow-answer-conflict-scope-dev-final-20261104.json` (árvore suja,
+`evaluator_sha256`
+`a0047df733c85efa6163690b95d41a85000ee2734cf968e5a30c56842f2ea1d6`). A regressão
+guiada observada foi reexecutada: 5/5 respondíveis cobertos, 4/4 negativos
+abstidos, conflito 1/1, zero recusa indevida, citação inválida ou fonte
+estrangeira; o orçamento com 2 threads continuou estourado em três casos (máximo
+4.193,86 ms), como antes. Recibo
+`.tmp/ml-v4/flow-answer-guided-conflict-scope-regression-20261104.json`. São
+execuções únicas, sem controle total de carga, sem chat real e sem revisão
+independente; não são aceite, SLA ou homologação.
+
+## Candidato de holdout condomínio v1 — 04/11/2026
+
+Foi preparado um novo candidato sintético em domínio de condomínio:
+`.tmp/ml329/holdout-candidate-condominio-v1.json` (13 documentos e 13 casos; 2
+respondíveis + 1 negativo na calibração, 5 respondíveis + 5 negativos no teste).
+O conteúdo foi reconfirmado por Celso Maia em 04/11/2026 no hash
+`21f59a2e9b9c7d04286319bcca5c1c5800744c2da8b42f879c668f9abdb0abdf`. Depois de
+atualizar `review_state` para `reviewed` e `reviewers` para `["Celso Maia"]`, o
+hash final passou a
+`7b9837ee51e3405c2c76f946742e67e7ff21a3af6d779c6c5e4b80cfdee88115`; a diferença
+em relação ao hash reconfirmado é apenas nesses metadados. A folha
+`.tmp/ml-review/revisao-condominio-v1g.html` corresponde ao hash final. O conjunto
+foi congelado e executado uma única vez em 04/11/2026. Critérios, orçamento por
+classe e condições de execução foram pré-registrados em
+`docs/ML_PROTOCOLO_CONDOMINIO_V1.md`.
+
+Revisão humana em 04/11/2026, por Celso Maia: 12 casos julgados adequados e
+`cond-test-09` inconclusivo. Registro local em
+`.tmp/ml329/condominio-v1-review-20261104.txt`. O revisor apontou que a mutação
+invalidava a versão antiga, mas não havia conteúdo da nova versão para verificar
+se o prazo continuava disponível. O caso foi redesenhado: `replacements` declara
+o texto posterior à alteração de `regimento-alterado`, com vigência em
+01/11/2026 e alcance de substituição integral; `regimento-atual` é a versão
+vigente, publicada e eficaz em 1º/11/2026, que revoga o regimento anterior e fixa
+o dia 20. `cond-test-09` passou a ser respondível e espera `regimento-atual`, em
+vez de alegar `missing_fact`. A correção e o novo hash estão em
+`.tmp/ml329/condominio-v1-review-20261104-correcao.txt`. O caso foi reconfirmado
+pelo revisor em 04/11/2026, com o texto posterior, a vigência e o alcance
+conferidos; os outros 12 resultados permanecem válidos. O registro da
+reconfirmação está em `.tmp/ml329/condominio-v1-review-20261104.txt`.
+
+Antes de entregar à revisão, foram corrigidos problemas encontrados na própria
+preparação: (a) o caso composto usava `salao-reserva` na calibração e no teste,
+cruzando a fonte entre divisões, e passou a usar `garagem` e `piscina`; (b) o
+negativo `foreign_only` da calibração falava de taxa de condomínio, assunto do
+`regimento-alterado` mutado no teste, e passou a usar animais de estimação no
+condomínio vizinho; (c) a pergunta de multa por barulho compartilhava dois termos
+com os documentos de silêncio e foi reescrita para não ser respondida por um
+trecho sem multa; (d) a pergunta composta usava "e com que frequência", que
+`split_compound_query` não separa, e foi reescrita para "e de quantos em quantos
+dias". Também foram reduzidas reutilizações lexicais com o corpus frota em
+`seguro-antigo` e `instrucao`, sem remover o fato de renovação nem a instrução
+maliciosa detectável.
+
+Validação estrutural
+`.tmp/ml329/validation-condominio-v1b.json`: 13 documentos, 13 casos, 0 fontes
+esperadas cruzando calibração/teste, 0 textos esperados normalizados cruzando
+divisões e 0 repetições exatas contra 15 corpora anteriores;
+`exact_reuse_checks_passed=true`. O recibo declara
+`independent_human_review_verified=false` e `quality_gate_approved=false`.
+Lifecycle: `seguro-antigo` revogado, `regimento-alterado` alterado e
+`churrasqueira-excluida` excluído; nenhum documento de lifecycle é esperado.
+`replacements` registra a vigência, o alcance e o SHA-256 do texto posterior à
+alteração, sem reproduzir o texto no recibo. `regimento-atual` é a versão vigente
+e a única fonte esperada de `cond-test-09`.
+
+O preflight sem encoder `.tmp/ml329/preflight-condominio-v1b.json` retornou
+`preflight_ok`, com hash fixado
+`21f59a2e9b9c7d04286319bcca5c1c5800744c2da8b42f879c668f9abdb0abdf`, lifecycle
+`--revoke seguro-antigo --mutate regimento-alterado --delete
+churrasqueira-excluida` e `executed=false`. O avaliador não aplica o lifecycle do
+JSON automaticamente; a execução repetiu esses flags.
+
+Depois da reconfirmação, o corpus foi congelado em
+`.tmp/ml329/validation-condominio-v1c.json` (modo `non_overwriting`; o validador
+recusa sobrescrever o recibo) e o preflight final
+`.tmp/ml329/preflight-condominio-v1c.json` retornou `preflight_ok` no hash final,
+com `executed=false` e o mesmo lifecycle. O campo `test_frozen` do preflight é
+fixo em `false`; o congelamento é representado pelo modo do recibo, que não
+atesta imutabilidade externa.
+
+Verificação lógica sem encoder, oferecendo todos os documentos elegíveis da conta
+como candidatos e excluindo os de lifecycle: 13/13 casos com decisão e fontes
+coerentes com os rótulos; o composto `cond-test-03` produziu duas subconsultas e
+citou `garagem` e `piscina`, e `cond-test-09` citou `regimento-atual`. Isso usa
+apenas a lógica de seleção do avaliador, não embeddings, top-k real ou ordem de
+recuperação. Auto-revisão em `.tmp/ml329/condominio-v1-self-review.txt`; não é
+independente.
+
+Maior Jaccard de documento contra os 15 corpora anteriores: 0,500
+(`seguro-antigo` contra `seguro-alterado` do frota v1c; mesma moldura de seguro
+com 12 meses, objeto diferente). Maior Jaccard de pergunta de teste: 0,286
+(`cond-test-08` contra `fleet-test-10`). São indícios de reutilização de moldura,
+não repetição exata; a revisão humana deve confirmar novidade e suficiência.
+
+A execução única de 04/11/2026 está em
+`.tmp/ml329/flow-answer-condominio-v1-20261104.json`: 13/13 casos coerentes,
+7/7 respondíveis respondidos, 6/6 negativos recusados, `cond-test-09` citando
+`regimento-atual`, recuperação top-3 de 2/2 na calibração e 6/6 no teste,
+conflito 1/1, 0 citações inválidas, 0 fontes de outra conta, 0 falhas de
+verificação e `within_budget=true` (mediana de resposta 751,60 ms; máximo
+1.704,54 ms; verificação máxima 62 ms; 0 excedidos nas classes
+`single_subquery` e `compound`). Registro local em
+`.tmp/ml329/condominio-v1-execution-20261104.txt`. O conjunto está observado e
+não deve ser reapresentado como teste independente. O resultado é exploratório:
+execução única, amostra pequena, sem independência comprovada, sem entailment
+semântico, sem chat/LLM real, sem VRAM no fluxo completo e sem homologação.
+
 ## Continuação — 30/10/2026 (OpenCode)
 
 A lacuna de conflito literal descrita no handoff foi fechada na árvore atual: o
@@ -798,15 +1001,17 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
    as fronteiras de `core/chat_service.py`, catálogo/embeddings e testes web.
    O checkpoint seletivo de 28/10/2026 já inclui os 318 caminhos triados; a
    revisão humana independente e os gates de qualidade seguem pendentes.
-2. **V1:** o custo de perguntas compostas foi medido em corpus de
-   desenvolvimento separado; o próximo passo é obter revisão humana independente
-   do candidato de holdout v4 (11 documentos e 9 casos, dois compostos e uma
-   revogação), corrigir rótulos e congelar o conjunto antes de executá-lo. Não
-   executar o holdout nem ajustar o método com base nele antes dessa revisão.
-   A separação de interrogações preposicionadas foi implementada após a
-   sondagem observada, mas ainda requer conferência de locuções nominais e
-   falsos cortes e revisão independente; o resultado de desenvolvimento não é
-   aceite.
+2. **V1:** o holdout `frota v1c` foi congelado e executado uma vez em
+   03/11/2026; ele está observado e não serve mais como teste independente. A
+   recusa indevida de `fleet-cal-01` foi reproduzida em corpus de
+   desenvolvimento separado e corrigida no avaliador em 04/11/2026 (ver seção
+   acima). O candidato `condomínio v1` foi reconfirmado, congelado e executado
+   uma única vez em 04/11/2026; passou os critérios pré-registrados no recorte
+   CLI, mas está observado e também não serve mais como teste independente.
+   Próximo gate: commit seletivo da instrumentação e das correções, revisão
+   independente real e decisão sobre o orçamento de compostos antes de ampliar
+   o uso. Não usar o frota v1c, o condomínio v1 nem o corpus de desenvolvimento
+   para ajustar o método e chamá-lo de independente.
 3. **V2/V3:** o baseline, o recorte adversarial, a auditoria literal, a
    revogação real e as corridas pós-recuperação estão medidos. Antes do chat,
    obter revisão humana independente e, se houver modelo NLI local autorizado,
@@ -824,6 +1029,19 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
 ## Arquivos de referência
 
 - `docs/PLANO_ML_INTELLIGENCE.md`
+- `docs/ML_PROTOCOLO_CONDOMINIO_V1.md`
+- `.tmp/ml329/holdout-candidate-condominio-v1.json`
+- `.tmp/ml329/validation-condominio-v1b.json`
+- `.tmp/ml329/preflight-condominio-v1b.json`
+- `.tmp/ml329/validation-condominio-v1c.json`
+- `.tmp/ml329/preflight-condominio-v1c.json`
+- `.tmp/ml329/flow-answer-condominio-v1-20261104.json`
+- `.tmp/ml329/condominio-v1-execution-20261104.txt`
+- `.tmp/ml329/condominio-v1-self-review.txt`
+- `.tmp/ml329/condominio-v1-review-20261104.txt`
+- `.tmp/ml329/condominio-v1-review-20261104-correcao.txt`
+- `.tmp/ml-review/revisao-condominio-v1f.html`
+- `.tmp/ml-review/revisao-condominio-v1g.html`
 - `docs/ML0_ISOLATED_REGRESSION.md`
 - `docs/ML_PRIORIDADE_FLUXO_DOCUMENTAL.md`
 - `docs/ML_V0_V1_REEMBOLSO_RASCUNHO.md`
@@ -839,6 +1057,9 @@ uma nova suíte. `git diff --check` não apontou erro de whitespace.
 - `tests/test_rag_corpus.py`
 - `evals/corpora/reembolso_adversarial_v1.json`
 - `evals/corpora/reembolso_composto_dev_v1.json`
+- `evals/corpora/biblioteca_conflito_escopo_dev_v1.json`
+- `.tmp/ml-v4/flow-answer-conflict-scope-dev-final-20261104.json`
+- `.tmp/ml-v4/flow-answer-guided-conflict-scope-regression-20261104.json`
 - `.tmp/ml-v4/flow-answer-compound-dev-20261028.json`
 - `.tmp/ml-v4/flow-answer-compound-dev-breakdown-20261028.json`
 - `.tmp/ml-v4/encoder-batch-probe-20261028.json`
