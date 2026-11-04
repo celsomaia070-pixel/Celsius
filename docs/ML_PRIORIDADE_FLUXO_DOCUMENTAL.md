@@ -1,5 +1,7 @@
 # Prioridade atual — fluxo documental completo
 
+**Preparação posterior (04/11/2026):** novo candidato Ateliê Aurora v1, 18 documentos e 14 casos, preflight estrutural e do avaliador sem inferência concluídos. Falta revisão humana independente e execução única. Ver [protocolo pré-registrado](ML_PROTOCOLO_ATELIER_AURORA_V1.md). O candidato não está homologado, e não modifica a conclusão de reprovação do laboratório v2.
+
 **Última retomada (04/11/2026):** o ensaio independente do laboratório v2 reprovou qualidade. Três falhas foram corrigidas em corpus de desenvolvimento separado, com 2/2 respostas completas, 2/2 abstenções e custo da composta acima de 2.000 ms. Ver [correção dirigida e recibos](ML_CORRECAO_LAB_DEV_20261104.md). O conjunto laboratório v2 permanece observado; **novo holdout independente** e chat real ainda estão pendentes. Os registros mais antigos abaixo preservam seu contexto histórico.
 
 Para retomar com o OpenCode ou outro agente, consulte primeiro o

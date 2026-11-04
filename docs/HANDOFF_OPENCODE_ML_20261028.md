@@ -1,5 +1,12 @@
 # Handoff para OpenCode — plano ML do Celsius
 
+## Próximo gate preparado — Ateliê Aurora v1 (04/11/2026)
+
+Foi preparado **sem executar inferência** o candidato sintético `.tmp/ml329/holdout-candidate-atelier-aurora-v1.json` (18 documentos, 14 casos: calibração 2 positivas/2 negativas e teste 5 positivas/5 negativas), SHA-256 canônico `8a9bd60e982f96b025d0a70f24afb445572f24f60a66b908b0a9aa1cb2db4be7`. A validação contra 13 candidatos anteriores encontrou zero repetições exatas normalizadas, sem provar novidade semântica. O preflight CLI com hash fixado e revogação, mutação e exclusão declaradas retornou `preflight_ok`, `executed=false`.
+
+Protocolo e critérios **pré-registrados**: `docs/ML_PROTOCOLO_ATELIER_AURORA_V1.md`. Recibos `.tmp/ml329/validation-atelier-aurora-v1-draft.json` e `.tmp/ml329/preflight-atelier-aurora-v1-draft.json`; folha de revisão `.tmp/ml-review/revisao-atelier-aurora-v1.html`. Estado `draft`, sem revisor e sem congelamento/execução. **Bloqueio atual:** revisão humana realmente independente dos 14 casos; registrar julgamento individual e adequar versão/hash antes de qualquer congelamento e única execução. Não reexecutar laboratórios ou corpora observados, nem abrir ML.3.36+.
+
+
 ## Retomada após falha do laboratório v2 — 04/11/2026
 
 O ensaio independente laboratório v2 já foi utilizado e **não foi reexecutado**. As três classes de falha foram abordadas em corpus **de desenvolvimento separado** (`evals/corpora/oficina_falhas_dev_v1.json`, 4 documentos/4 perguntas, `draft`), com mudanças restritas ao avaliador experimental e à verificação. Recibos `.tmp/ml-v4/preflight-oficina-falhas-dev-v1-20261104.json` e `.tmp/ml-v4/flow-answer-oficina-falhas-dev-v1-20261104.json`.

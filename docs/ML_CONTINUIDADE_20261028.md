@@ -1,5 +1,12 @@
 # Continuidade ML — 28/10/2026
 
+## Ateliê Aurora — candidato ao próximo holdout, ainda não executado (04/11/2026)
+
+Um candidato sintético novo foi criado em `.tmp/ml329/holdout-candidate-atelier-aurora-v1.json`: 18 documentos e 14 casos, SHA canônico `8a9bd60e982f96b025d0a70f24afb445572f24f60a66b908b0a9aa1cb2db4be7`. A validação com 13 corpora anteriores passou apenas na ausência de reutilização exata normalizada (0 texto de documento repetido, 0 pergunta de teste repetida, 0 cruzamento de fontes esperadas entre divisões). O preflight offline sem encoder e com lifecycle completo retornou `preflight_ok`, `executed=false`, `quality_gate_approved=false`. Folha HTML `.tmp/ml-review/revisao-atelier-aurora-v1.html`; critérios fixados em `docs/ML_PROTOCOLO_ATELIER_AURORA_V1.md` antes da inferência.
+
+**Não foi rodado**: a revisão semântica por pessoa independente permanece pendente. Não registrar este candidato como testado ou aprovado. A próxima ação é a revisão dos 14 casos, com justificativas e atestação, seguida de eventual nova versão/hash, congelamento e única execução sob critérios pré-registrados. Não liberar chat nem ML.3.36+.
+
+
 ## Retomada de 04/11/2026 — correção dirigida pós-laboratório
 
 Depois do gate reprovado do laboratório v2, a reprodução e correção foram realizadas em **novo corpus de desenvolvimento**, sem repetir o conjunto independente observado. A seleção de evidência usa equivalências limitadas de horário de encerramento de empréstimo/devolução, a guarda de alvo de credencial exige menção ao alvo no trecho e a divisão experimental reconhece `e até que horas...`; a verificação preserva `semantic_entailment_verified=false`. Novo arquivo `docs/ML_CORRECAO_LAB_DEV_20261104.md` contém implementação, limites e recibos.
