@@ -24,6 +24,30 @@ _TEMPERATURE_SUBJECT = re.compile(
     r"\btemperatura\s+(?:d[ao]s?|de)\s+(?:o\s+|a\s+)?([a-z0-9]+)"
     r"(?:\s+de\s+([a-z0-9]+))?\b"
 )
+# Deliberately narrow: an implicit Celsius value needs an explicit two-word
+# object and a simple predicate linking that object to the value in one sentence.
+_IMPLICIT_TEMPERATURE_SUBJECT = re.compile(
+    r"\btemperatura\s+(?:d[ao]s?|de)\s+(?:o\s+|a\s+)?([a-z0-9]+)"
+    r"\s+(?:(?:de|do|da)\s+)?([a-z0-9]+)\b"
+)
+_CELSIUS_VALUE = r"-?\d+(?:[.,]\d+)?\s+graus?\s+celsius\b"
+
+
+def _same_sentence_celsius_for_named_object(question: str, passage: str) -> bool:
+    subject = _IMPLICIT_TEMPERATURE_SUBJECT.search(normalize_text(question))
+    if subject is None:
+        return False
+    first, qualifier = map(re.escape, subject.groups())
+    pattern = re.compile(
+        rf"\b{first}\s+(?:(?:de|do|da)\s+)?{qualifier}\b"
+        rf"(?:\s+(?!e\b)[a-z0-9]+){{0,6}}"
+        rf"\s+(?:opera|funciona|esta|fica|permanece|mantem|registra)"
+        rf"\s+(?:a|em|de)\s+{_CELSIUS_VALUE}"
+    )
+    return any(
+        pattern.search(normalize_text(sentence)) is not None
+        for sentence in re.split(r"(?<=[.!?])\s+|[\r\n]+", passage)
+    )
 
 
 def lexical_bridge_terms(text: str) -> set[str]:
@@ -62,7 +86,11 @@ def missing_location_subject(question: str, passage: str) -> bool:
 def missing_requested_attribute(question: str, passage: str) -> bool:
     query_tokens = set(normalize_text(question).split())
     passage_tokens = set(normalize_text(passage).split())
-    if "temperatura" in query_tokens and "temperatura" not in passage_tokens:
+    if (
+        "temperatura" in query_tokens
+        and "temperatura" not in passage_tokens
+        and not _same_sentence_celsius_for_named_object(question, passage)
+    ):
         return True
     target = _TEMPERATURE_SUBJECT.search(normalize_text(question))
     if target and any(term and term not in passage_tokens for term in target.groups()):

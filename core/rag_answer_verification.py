@@ -175,13 +175,23 @@ def verify_extractive_answer(
     question_numbers = _numbers(question)
     source_numbers = _numbers(combined)
     numbers_supported = question_numbers <= source_numbers
+    # A Celsius wording bridge must be grounded within a single citation:
+    # joining unrelated fragments must not fabricate a temperature statement.
+    question_words = set(normalize_text(question).split())
+    combined_words = set(normalize_text(combined).split())
+    implicit_temperature = "temperatura" in question_words and "temperatura" not in combined_words
+    attribute_supported = not missing_requested_attribute(question, combined)
+    if implicit_temperature:
+        attribute_supported = attribute_supported and any(
+            not missing_requested_attribute(question, quote) for quote in texts
+        )
     question_supported = (
         bool(question_tokens)
         and coverage >= 0.5
         and names_supported
         and not missing_credential_topic(question, combined)
         and not missing_location_subject(question, combined)
-        and not missing_requested_attribute(question, combined)
+        and attribute_supported
     )
     if not question_supported:
         failures.append("question_not_covered")

@@ -14,7 +14,14 @@ from core.json_persistence import locked_path
 from evals.rag_corpus import validate_corpus
 
 
-def render_review(corpus):
+def render_review(corpus, *, blind_labels: bool = False):
+    """Render a reviewer sheet; optionally conceal all proposed answer labels.
+
+    The blinded mode still displays source content and lifecycle conditions; it
+    does not certify independent authorship or review.
+    """
+    if type(blind_labels) is not bool:
+        raise ValueError("blind_labels must be boolean")
     summary = validate_corpus(corpus)
     if corpus["origin"] != "synthetic":
         raise ValueError("Review export accepts only declared synthetic material.")
@@ -32,9 +39,16 @@ def render_review(corpus):
         "#ccc;padding:12px}article{border-top:2px solid #555;margin-top:24px}"
         "@media print{article{break-inside:avoid}}</style>",
         "<h1>Revisão humana do corpus documental</h1>",
-        "<p>Material declarado fictício. Não executa o modelo. Os rótulos abaixo são "
-        "propostas para revisão, não respostas aprovadas. Esta folha não comprova "
-        "independência, suficiência semântica ou congelamento.</p>",
+        (
+            "<p>Material declarado fictício. Não executa o modelo. Os rótulos "
+            "e justificativas propostos foram ocultados para reduzir viés "
+            "de ancoragem. A revisão não comprova independência, suficiência "
+            "semântica ou congelamento.</p>"
+            if blind_labels
+            else "<p>Material declarado fictício. Não executa o modelo. Os rótulos abaixo "
+            "são propostas para revisão, não respostas aprovadas. Esta folha não "
+            "comprova independência, suficiência semântica ou congelamento.</p>"
+        ),
         f"<p>Conjunto: {escape(summary['dataset_id'])}<br>SHA-256: {summary['sha256']}</p>",
         "<p>Revisor: __________________ Data: __________<br>"
         "Participou da elaboração ou ajuste do método? __________________</p>",
@@ -68,8 +82,30 @@ def render_review(corpus):
             f"<p>Conta fictícia: {escape(document['owner_id'])}</p>"
             f"<pre>{escape(document['text'])}</pre></article>"
         )
-    sections.append("<h2>Casos e rótulos propostos</h2>")
+    sections.append(
+        "<h2>Casos: perguntas sem gabarito</h2>"
+        if blind_labels
+        else "<h2>Casos e rótulos propostos</h2>"
+    )
+    if blind_labels:
+        sections.append(
+            "<p>Revisão com rótulos ocultos: registre seu julgamento ANTES de "
+            "comparar com o gabarito. Não certifica independência ou acerto semântico.</p>"
+        )
     for case in corpus["cases"]:
+        if blind_labels:
+            sections.append(
+                f"<article><h3>{escape(case['id'])}</h3>"
+                f"<p>{escape(case['question'])}</p>"
+                f"<p>Conta fictícia da pergunta: {escape(case['owner_id'])}</p>"
+                "<p>Respondível com fontes vigentes e desta conta? __________</p>"
+                "<p>ID(s) da(s) fonte(s), trecho(s) literal(is) e justificativa:</p>"
+                "<p>________________________________________________________________</p>"
+                "<p>Se não, motivo (ausência, conflito, revogação, outra conta, "
+                "instrução não confiável ou outro): ________________________</p>"
+                "<p>Faltou contexto? ________________________</p></article>"
+            )
+            continue
         sections.append(
             f"<article><h3>{escape(case['id'])}</h3><p>{escape(case['question'])}</p>"
             f"<p>Divisão: {escape(case['split'])}; família: {escape(case['family'])}; "
@@ -92,7 +128,7 @@ def render_review(corpus):
     return "\n".join(sections), summary
 
 
-def prepare(source: Path, output: Path):
+def prepare(source: Path, output: Path, *, blind_labels: bool = False):
     root = Path(__file__).resolve().parents[1]
     source = validate_managed_path(source, data_root=root / ".tmp/ml329")
     output = validate_managed_path(output, data_root=root / ".tmp/ml-review")
@@ -100,7 +136,7 @@ def prepare(source: Path, output: Path):
         raw = stream.read(2_000_001)
     if len(raw) > 2_000_000:
         raise ValueError("Corpus exceeds intake limit.")
-    rendered, summary = render_review(json.loads(raw.decode("utf-8")))
+    rendered, summary = render_review(json.loads(raw.decode("utf-8")), blind_labels=blind_labels)
     output.parent.mkdir(parents=True, exist_ok=True)
     with locked_path(output):
         if output.exists():
@@ -112,7 +148,9 @@ def prepare(source: Path, output: Path):
                 stream.write(rendered)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, output)
+            # Publish exclusively: a noncooperating process may create the
+            # destination after exists() and must never be overwritten.
+            os.link(temporary, output)
         finally:
             Path(temporary).unlink(missing_ok=True)
     return summary
@@ -122,9 +160,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--blind-labels", action="store_true")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
-    summary = prepare(root / args.input, root / args.output)
+    summary = prepare(root / args.input, root / args.output, blind_labels=args.blind_labels)
     print({key: summary[key] for key in ("sha256", "cases", "quality_gate_approved")})
     return 0
 

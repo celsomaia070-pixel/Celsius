@@ -435,3 +435,56 @@ def test_file_receipt_contains_no_questions_and_never_overwrites_input(
     with pytest.raises(ValueError, match="overwrite"):
         cli.validate_file(source, prior, [prior])
     assert source.read_bytes() == original
+
+
+def test_blind_review_conceals_labels_rationale_and_family(corpus):
+    from scripts.prepare_document_review import render_review
+
+    corpus["cases"][0]["rationale"] = "PROPOSED_ONLY_SECRET_RATIONALE"
+    corpus["cases"][0]["family"] = "PROPOSED_ONLY_SECRET_FAMILY"
+    corpus["documents"][0]["text"] += '<script>alert("untrusted")</script>'
+    result, summary = render_review(corpus, blind_labels=True)
+    assert "Qual o prazo de entrega?" in result
+    assert "Conta fictícia da pergunta: owner" in result
+    assert "Respondível com fontes vigentes" in result
+    assert "PROPOSED_ONLY_SECRET_RATIONALE" not in result
+    assert "PROPOSED_ONLY_SECRET_FAMILY" not in result
+    for hidden in (
+        "Fontes esperadas:",
+        "Trecho proposto:",
+        "Justificativa proposta:",
+        "Categoria negativa:",
+        "Divisão:",
+        "respondível: sim",
+    ):
+        assert hidden not in result
+    assert "&lt;script&gt;" in result
+    assert "<script>" not in result
+    assert "default-src 'none'" in result
+    assert result.count("<article><h3>") == len(corpus["documents"]) + len(corpus["cases"])
+    assert summary["quality_gate_approved"] is False
+    assert summary["review_attestation_independently_verified"] is False
+    with pytest.raises(ValueError, match="boolean"):
+        render_review(corpus, blind_labels="yes")
+
+
+def test_blind_review_export_versioned_and_source_unmodified(corpus, tmp_path, monkeypatch):
+    from core.json_persistence import atomic_write_json
+    from scripts import prepare_document_review as cli
+
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "scripts/prepare_document_review.py"))
+    source = tmp_path / ".tmp/ml329/new-review-candidate.json"
+    output = tmp_path / ".tmp/ml-review/blind-review.html"
+    corpus["cases"][0]["rationale"] = "DO_NOT_LEAK_EXPECTED_LABEL"
+    atomic_write_json(source, corpus)
+    original = source.read_bytes()
+    summary = cli.prepare(source, output, blind_labels=True)
+    text = output.read_text(encoding="utf-8")
+    assert "DO_NOT_LEAK_EXPECTED_LABEL" not in text
+    assert "Casos: perguntas sem gabarito" in text
+    assert source.read_bytes() == original
+    assert summary["quality_gate_approved"] is False
+    with pytest.raises(ValueError, match="already exists"):
+        cli.prepare(source, output, blind_labels=True)
+    with pytest.raises(PermissionError):
+        cli.prepare(source, tmp_path / "unauthorized.html", blind_labels=True)
