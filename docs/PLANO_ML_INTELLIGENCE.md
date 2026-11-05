@@ -3,6 +3,37 @@
 Criado em 13/10/2026; retomada atualizada em 27/10/2026, revisão 17.
 Incorporado ao [plano empresarial E0–E9](PLANO_EVOLUCAO_EMPRESARIAL.md).
 
+**Retomada adicional de 04/11/2026 (piloto sombra):** o teste de navegador autenticado, sintético, passou; a regressão dirigida passou em 30 casos e mais 3 testes de cancelamento passaram após ajuste. O piloto permanece desativado por padrão, não fornece verificação semântica nem homologação. Resultado/limites em [ML_SOMBRA_REVISAO_20261104.md](ML_SOMBRA_REVISAO_20261104.md). O gate independente V1–V4 continua aberto.
+
+**Retomada de 04/11/2026:** o Ateliê Aurora e a Estação Cedro foram executados
+uma vez e reprovaram critérios de qualidade. A Estação Cedro revelou associação
+de código a objeto incorreto e mensagens de conflito irrelevantes. As correções
+experimentais e 182 testes estão registradas em
+[ML_CORRECAO_ESTACAO_CEDRO_DEV_20261104.md](ML_CORRECAO_ESTACAO_CEDRO_DEV_20261104.md).
+O candidato [Posto Serra v1](ML_PROTOCOLO_POSTO_SERRA_V1.md) foi revisado e
+executado uma vez: o teste teve cobertura, mas a calibração produziu resposta
+sem suporte para uma pergunta de localização; o gate global reprovou. O conjunto
+foi criado conhecendo falhas anteriores e não constitui holdout de autoria
+independente. Detalhes em [ML_REVISAO_POSTO_SERRA_V1.md](ML_REVISAO_POSTO_SERRA_V1.md).
+As correções experimentais posteriores à falha de localização e seus limites
+estão em [ML_CORRECAO_LOCALIZACAO_DEV_20261104.md](ML_CORRECAO_LOCALIZACAO_DEV_20261104.md).
+Uma regressão consolidada de 17 exemplos de desenvolvimento passou nas
+contagens de cobertura e abstenção, mas excedeu o orçamento na única pergunta
+composta; não é teste independente. Ver
+[ML_REGRESSAO_CONSOLIDADA_20261104.md](ML_REGRESSAO_CONSOLIDADA_20261104.md).
+O pacote reduzido [Viveiro Vale v1](ML_PROTOCOLO_VIVEIRO_VALE_V1.md) foi
+revisado e executado uma vez: duas respostas sem suporte reprovaram o gate.
+Sua autoria conhece falhas anteriores; trata-se de avaliação direcionada, não
+holdout de autoria independente. As saídas foram revisadas pela Érica e as duas
+respostas sem suporte foram confirmadas; ver
+[ML_REVISAO_VIVEIRO_VALE_V1.md](ML_REVISAO_VIVEIRO_VALE_V1.md).
+As correções experimentais após esse ensaio, ainda limitadas e sem validação
+independente, estão em [ML_CORRECAO_ATRIBUTO_DEV_20261104.md](ML_CORRECAO_ATRIBUTO_DEV_20261104.md).
+O ensaio de desenvolvimento subsequente identificou uma recusa indevida para
+temperatura expressa em graus sem a palavra literal; a qualidade segue aberta.
+Qualidade, custo, chat real, CI e segurança continuam abertos; ML.4–ML.11 não
+estão concluídas.
+
 **Prioridade executável: [fluxo documental completo V0–V4](ML_PRIORIDADE_FLUXO_DOCUMENTAL.md).**
 Primeiro organizar o estado e fechar um domínio pequeno com fontes, citações,
 abstenção, segurança e custo avaliados. Congelar novas frentes ML.3.36+ até

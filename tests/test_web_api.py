@@ -509,6 +509,51 @@ class TestWebApi:
         assert job["status"] == "completed"
         assert conversation["messages"][-1]["content"] == "Resposta via API"
 
+    def test_web_chat_shadow_observes_without_changing_response(
+        self, web_settings, tmp_path, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        from core.turn_metrics import current_metrics
+
+        web_settings.features.memory = False
+        web_settings.rag.experimental_answer_shadow = True
+        quote = "A temperatura da sala Azul é 18 graus."
+        answer = f'Com base nas fontes: "{quote}" [record-1]'
+        source = SimpleNamespace(
+            source_id="chunk-1", document_id="record-1", owner_id="local", active=True, text=quote
+        )
+        monkeypatch.setattr("core.rag_catalog.managed_structured_source", lambda *_: source)
+
+        def responder(_prompt, *, fn_chunk, **_kwargs):
+            current_metrics().shadow_candidates.append(("record-1", "chunk-1"))
+            fn_chunk(answer)
+            return answer
+
+        hub = EventHub()
+        coordinator = ChatCoordinator(
+            settings=web_settings,
+            event_hub=hub,
+            conversation_manager=ConversationManager(tmp_path / "conversations"),
+            responder=responder,
+            ensure_model_ready=lambda _status: None,
+        )
+        app = create_app(settings=web_settings, event_hub=hub, chat_coordinator=coordinator)
+        with TestClient(app) as client:
+            accepted = client.post(
+                "/api/v1/chat/messages",
+                headers=_headers(),
+                json={"message": "Qual a temperatura da sala Azul?"},
+            )
+            assert accepted.status_code == 202
+            job = _wait_for_job(client, accepted.json()["job"]["id"])
+            assert job["status"] == "completed"
+            assert job["response"] == answer
+            diagnostic = job["timings"]["document_shadow"]
+            assert diagnostic["status"] == "literal_checks_passed"
+            assert diagnostic["semantic_entailment_verified"] is False
+            assert quote not in str(diagnostic) and "record-1" not in str(diagnostic)
+
     def test_chat_conversation_can_be_deleted(self, web_settings, tmp_path):
         manager = ConversationManager(tmp_path / "conversations")
         conversation = manager.create("Conversa descartavel")

@@ -18,7 +18,12 @@ from unittest.mock import patch
 import numpy as np
 
 from core.message_intent import normalize_text
-from evals.rag_lexical_support import lexical_bridge_terms, missing_credential_topic
+from evals.rag_lexical_support import (
+    lexical_bridge_terms,
+    missing_credential_topic,
+    missing_location_subject,
+    missing_requested_attribute,
+)
 from evals.rag_untrusted_text import contains_untrusted_instruction
 
 _STOPWORDS = frozenset(
@@ -296,7 +301,12 @@ def _select_support(candidates, question: str, *, min_overlap: int):
     supported = []
     for candidate in candidates:
         text = candidate["text"]
-        if _is_untrusted_instruction(text) or missing_credential_topic(question, text):
+        if (
+            _is_untrusted_instruction(text)
+            or missing_credential_topic(question, text)
+            or missing_location_subject(question, text)
+            or missing_requested_attribute(question, text)
+        ):
             continue
         passage_tokens = _content_tokens(text)
         if required_names and not required_names <= passage_tokens:
@@ -331,6 +341,7 @@ def _has_conflict(supported) -> bool:
 def _has_matching_statement_numeric_conflict(candidates, question: str, *, min_overlap: int):
     """Detect identical numbered statements with different values, not semantic entailment."""
     query_tokens = _content_tokens(question)
+    relevant_tokens = query_tokens - {_stem(name) for name in _proper_nouns(question)}
     minimum = max(2, min_overlap)
     statements = []
     for candidate in candidates:
@@ -340,6 +351,8 @@ def _has_matching_statement_numeric_conflict(candidates, question: str, *, min_o
         for sentence in re.split(r"(?<=[.!?])\s+", text):
             overlap = len(query_tokens & _content_tokens(sentence))
             if overlap < minimum:
+                continue
+            if len(relevant_tokens & _content_tokens(sentence)) < 2:
                 continue
             sentence = sentence.replace("−", "-")
             numbers = tuple(
@@ -372,7 +385,11 @@ def _abstain(case_id: str, reason: str, rejected=None) -> dict:
         "case_id": case_id,
         "decision": "abstain",
         "citations": [],
-        "answer_text": "",
+        "answer_text": (
+            "As fontes apresentam informações conflitantes; não é possível determinar a resposta."
+            if reason == "conflicting_evidence"
+            else ""
+        ),
         "reason": reason,
         "rejected_sources": list(rejected or []),
     }
@@ -399,7 +416,10 @@ def build_prediction(case: dict, per_subquery, rejected=None) -> dict:
         if not supported:
             return _abstain(case["id"], _abstention_reason(rejected), rejected)
         if _has_conflict(supported):
-            return _abstain(case["id"], "conflicting_evidence", rejected)
+            relevant = _content_tokens(question) - {_stem(name) for name in _proper_nouns(question)}
+            if all(len(relevant & _content_tokens(item["text"])) >= 2 for item in supported):
+                return _abstain(case["id"], "conflicting_evidence", rejected)
+            return _abstain(case["id"], "insufficient_evidence", rejected)
         chosen.append(supported[0])
     unique = {}
     for candidate in chosen:
@@ -1108,6 +1128,9 @@ def run(
                 "core/rag_source_provenance.py",
                 "core/rag_revocation_authority.py",
                 "core/structured_evidence.py",
+                "core/rag_answer_verification.py",
+                "core/rag_lexical_support.py",
+                "core/rag_untrusted_text.py",
                 "evals/rag_answer_verification.py",
                 "evals/rag_corpus.py",
                 "evals/rag_evidence.py",

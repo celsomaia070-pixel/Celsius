@@ -118,6 +118,7 @@ def test_build_prediction_abstains_on_conflicting_numbers():
     assert result["decision"] == "abstain"
     assert result["reason"] == "conflicting_evidence"
     assert result["citations"] == []
+    assert "conflitantes" in result["answer_text"]
 
 
 def test_build_prediction_does_not_answer_from_untrusted_instruction():
@@ -287,6 +288,55 @@ def test_literal_conflict_keeps_relevant_conflicting_statements():
         "Com que frequência a reserva de livros deve ocorrer?",
         min_overlap=2,
     )
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Qual é o prazo de entrega dos mapas do Centro Jatobá?",
+        "Os sensores do Centro Jatobá foram todos desligados?",
+        "Qual é o dia de atualização do painel do Centro Jatobá?",
+    ],
+)
+def test_dev_shared_location_does_not_make_unrelated_conflict_relevant(question):
+    candidates = [
+        {
+            "doc": "a",
+            "text": "O detector de chuva do Centro Jatobá é revisto a cada 8 dias.",
+            "distance": 0.1,
+        },
+        {
+            "doc": "b",
+            "text": "O detector de chuva do Centro Jatobá é revisto a cada 15 dias.",
+            "distance": 0.2,
+        },
+    ]
+    result = build_prediction({"id": "dev-unrelated-conflict"}, [(question, candidates)])
+    assert result["decision"] == "abstain"
+    assert result["reason"] != "conflicting_evidence"
+    assert "conflitantes" not in result["answer_text"]
+
+
+def test_dev_conflict_about_requested_subject_is_still_explicit():
+    candidates = [
+        {
+            "doc": "a",
+            "text": "O detector de chuva do Centro Jatobá é revisto a cada 8 dias.",
+            "distance": 0.1,
+        },
+        {
+            "doc": "b",
+            "text": "O detector de chuva do Centro Jatobá é revisto a cada 15 dias.",
+            "distance": 0.2,
+        },
+    ]
+    result = build_prediction(
+        {"id": "dev-real-conflict"},
+        [("Com que frequência o detector de chuva do Centro Jatobá é revisto?", candidates)],
+    )
+    assert result["decision"] == "abstain"
+    assert result["reason"] == "conflicting_evidence"
+    assert "conflitantes" in result["answer_text"]
 
 
 def test_rejected_unrelated_instruction_does_not_claim_cause_of_abstention():
@@ -1282,6 +1332,148 @@ def test_dev_credential_question_does_not_answer_from_matching_room():
     )
     assert result["verified"] is False
     assert "question_not_covered" in result["failures"]
+
+
+@pytest.mark.parametrize(
+    ("quote", "expected_answer"),
+    [
+        ("O armário da sala Verde é inspecionado toda segunda-feira.", False),
+        ("O código do armário da sala Verde é 382.", True),
+    ],
+)
+def test_dev_code_question_requires_topic_in_current_source(quote, expected_answer):
+    question = "Qual é o código do armário da sala Verde?"
+    candidate = {"doc": "armario", "text": quote, "distance": 0.1, "chunk_id": "cabinet-1"}
+    result = build_prediction({"id": "dev-code"}, [(question, [candidate])])
+    assert (result["decision"] == "answer") is expected_answer
+    citation = {"document_id": "armario", "quote": quote, "chunk_id": "cabinet-1"}
+    source = SimpleNamespace(
+        source_id="cabinet-1",
+        document_id="armario",
+        owner_id="synthetic-owner",
+        active=True,
+        text=quote,
+    )
+    verification = verify_extractive_answer(
+        question,
+        [citation],
+        lambda _id: source,
+        answer_text=f'Com base nas fontes: "{quote}" [armario]',
+        expected_owner="synthetic-owner",
+    )
+    assert verification["verified"] is expected_answer
+    assert verification["semantic_entailment_verified"] is False
+
+
+def test_dev_code_must_belong_to_requested_object_in_selection_and_verification():
+    question = "Qual é o código da porta da sala Marfim?"
+    quote = "O código do cofre da sala Marfim é 382."
+    candidate = {"doc": "cofre", "text": quote, "distance": 0.1, "chunk_id": "safe-1"}
+    result = build_prediction({"id": "dev-object"}, [(question, [candidate])])
+    assert result["decision"] == "abstain"
+    source = SimpleNamespace(
+        source_id="safe-1", document_id="cofre", owner_id="synthetic-owner", active=True, text=quote
+    )
+    verification = verify_extractive_answer(
+        question,
+        [{"document_id": "cofre", "quote": quote, "chunk_id": "safe-1"}],
+        lambda _id: source,
+        answer_text=f'Com base nas fontes: "{quote}" [cofre]',
+        expected_owner="synthetic-owner",
+    )
+    assert verification["verified"] is False
+    assert "question_not_covered" in verification["failures"]
+
+
+@pytest.mark.parametrize(
+    ("question", "quote", "expected"),
+    [
+        (
+            "Onde fica a bússola do Centro Marfim?",
+            "A chave do Centro Marfim fica no balcão.",
+            False,
+        ),
+        (
+            "Onde fica a bússola do Centro Marfim?",
+            "A bússola do Centro Marfim fica no balcão.",
+            True,
+        ),
+        (
+            "Onde ficam as lanternas do Centro Marfim?",
+            "As lanternas do Centro Marfim ficam no balcão.",
+            True,
+        ),
+        (
+            "Onde fica a bússola do Centro Marfim?",
+            "A bússola do Centro Coral fica no balcão.",
+            False,
+        ),
+    ],
+)
+def test_dev_location_subject_in_selection_and_verification(question, quote, expected):
+    candidate = {"doc": "loc", "text": quote, "distance": 0.1, "chunk_id": "loc-1"}
+    result = build_prediction({"id": "dev-location"}, [(question, [candidate])])
+    assert (result["decision"] == "answer") is expected
+    source = SimpleNamespace(
+        source_id="loc-1", document_id="loc", owner_id="synthetic-owner", active=True, text=quote
+    )
+    verification = verify_extractive_answer(
+        question,
+        [{"document_id": "loc", "quote": quote, "chunk_id": "loc-1"}],
+        lambda _id: source,
+        answer_text=f'Com base nas fontes: "{quote}" [loc]',
+        expected_owner="synthetic-owner",
+    )
+    assert verification["verified"] is expected
+    assert verification["semantic_entailment_verified"] is False
+
+
+@pytest.mark.parametrize(
+    ("question", "quote", "expected"),
+    [
+        (
+            "Qual é a temperatura da sala de sementes do Centro Caju?",
+            "A sala de sementes do Centro Caju tem paredes brancas.",
+            False,
+        ),
+        (
+            "Qual é a temperatura da sala de sementes do Centro Caju?",
+            "A temperatura da sala de sementes do Centro Caju é 18 graus.",
+            True,
+        ),
+        (
+            "Qual é a temperatura da sala de sementes do Centro Caju?",
+            "A temperatura da sala de secagem do Centro Caju é 18 graus.",
+            False,
+        ),
+        (
+            "Quantas caixas de sementes há no Centro Caju?",
+            "O caderno de sementes do Centro Caju fica na recepção até as 15h.",
+            False,
+        ),
+        (
+            "Quantas caixas de sementes há no Centro Caju?",
+            "O Centro Caju possui 12 caixas de sementes.",
+            True,
+        ),
+    ],
+)
+def test_dev_requested_attribute_in_selection_and_verification(question, quote, expected):
+    candidate = {"doc": "item", "text": quote, "distance": 0.1, "chunk_id": "item-1"}
+    result = build_prediction({"id": "dev-attribute"}, [(question, [candidate])])
+    assert (result["decision"] == "answer") is expected
+    source = SimpleNamespace(
+        source_id="item-1", document_id="item", owner_id="synthetic-owner", active=True, text=quote
+    )
+    verification = verify_extractive_answer(
+        question,
+        [{"document_id": "item", "quote": quote, "chunk_id": "item-1"}],
+        lambda _id: source,
+        answer_text=f'Com base nas fontes: "{quote}" [item]',
+        expected_owner="synthetic-owner",
+    )
+    assert verification["verified"] is expected
+    assert verification["semantic_entailment_verified"] is False
 
 
 def test_dev_compound_distinct_actions_are_split_and_both_cited():

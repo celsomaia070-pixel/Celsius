@@ -56,6 +56,28 @@ def test_current_managed_chunk_resolves_without_encoder(managed):
     assert len(snapshot.digest) == 64 and len(snapshot.revision) == 64
 
 
+def test_shadow_records_only_authorized_ids_when_opted_in(managed, monkeypatch):
+    from core.turn_metrics import TurnMetrics, bind_metrics
+
+    settings, _, service, chunk = managed
+
+    class Encoder:
+        def encode(self, values, **kwargs):
+            return np.asarray([[1, 0] for _ in values], dtype=np.float32)
+
+    monkeypatch.setattr(RAGService, "_get_model", lambda _: Encoder())
+    service._enable_reranking = False
+    metrics = TurnMetrics()
+    with bind_metrics(metrics):
+        assert service.search_context("mínimo de estoque")
+    assert metrics.shadow_candidates == []
+    settings.rag.experimental_answer_shadow = True
+    with bind_metrics(metrics):
+        assert service.search_context("mínimo de estoque")
+    assert metrics.shadow_candidates == [("record", chunk)]
+    assert "record" not in str(metrics.public_dict())
+
+
 def test_managed_passage_rejects_name_not_bound_to_ledger(managed):
     _, ledger, service, chunk = managed
     data = service.collection.get()

@@ -704,6 +704,7 @@ class ChatCoordinator:
             try:
                 self._run_turn(job, message, history, attachments, model_id)
             finally:
+                job.metrics.shadow_candidates.clear()
                 job.access_sources = access_metadata(job.access).get("access_modules", [])
 
     def _run_turn(self, job, message, history, attachments, model_id):
@@ -873,6 +874,30 @@ class ChatCoordinator:
                     )
             check_cancelled()
             response = str(response or "").strip()
+            if getattr(getattr(self.settings, "rag", None), "experimental_answer_shadow", False):
+                from core.rag_answer_shadow import observe_answer
+                from core.rag_catalog import managed_structured_source
+                from core.rag_isolation import rag_owner_id
+
+                started = time.perf_counter()
+                try:
+                    diagnostic = observe_answer(
+                        message,
+                        response,
+                        job.metrics.shadow_candidates,
+                        lambda chunk_id: managed_structured_source(self.settings, chunk_id),
+                        rag_owner_id(),
+                    )
+                except Exception:
+                    diagnostic = "unavailable"
+                finally:
+                    job.metrics.shadow_candidates.clear()
+                job.metrics.document_shadow = {
+                    "status": diagnostic,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                    "semantic_entailment_verified": False,
+                }
+                check_cancelled()
             # Uma tarefa concluída garante que seus envios temporários sumiram.
             self.attachments.discard(job.attachment_ids)
             metadata: dict[str, Any] = {
@@ -990,6 +1015,9 @@ class ChatCoordinator:
     def _finish_cancelled(self, job: ChatJob) -> None:
         from ai.interruption import marcar_interrompida
 
+        # A partial/cancelled answer must not retain a positive shadow diagnostic.
+        job.metrics.document_shadow = None
+        job.metrics.shadow_candidates.clear()
         with self._lock:
             partial = str(job.response or "")
             job.metrics.response_state = "cancelled"

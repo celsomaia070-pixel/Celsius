@@ -45,7 +45,7 @@ from core.rag_isolation import (
 )
 from core.rag_source_provenance import SourceLedger, SourceReceipt, sha256
 from core.settings import get_settings
-from core.turn_metrics import phase
+from core.turn_metrics import current_metrics, phase
 from core.vector_store import LocalVectorCollection
 
 logger: Any = None
@@ -987,12 +987,28 @@ class RAGService:
                 if rag_owner_id() != owner:
                     return []
                 candidates = self._fresh_authorized_candidates(candidates)
-                resultados = [
-                    self._format_context_candidate(c) for c in candidates if c.get("document")
+                selected = [candidate for candidate in candidates if candidate.get("document")][
+                    : self.FINAL_TOP_K
                 ]
+                metrics = current_metrics()
+                if metrics is not None and getattr(
+                    getattr(self.settings, "rag", None), "experimental_answer_shadow", False
+                ):
+                    for candidate in selected:
+                        meta = candidate.get("metadata") or {}
+                        chunk_id = candidate.get("id")
+                        doc_id = meta.get("source_record_id")
+                        if (
+                            meta.get("provenance_mode") == "managed"
+                            and isinstance(chunk_id, str)
+                            and isinstance(doc_id, str)
+                            and len(metrics.shadow_candidates) < 12
+                        ):
+                            metrics.shadow_candidates.append((doc_id, chunk_id))
+                resultados = [self._format_context_candidate(c) for c in selected]
                 check_control()
                 _rag_search_cb.record_success()
-                return resultados[: self.FINAL_TOP_K]
+                return resultados
             except OperationTimeoutError:
                 raise
             except Exception as e:

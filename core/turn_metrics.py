@@ -53,6 +53,8 @@ class TurnMetrics:
     model_state: str = "not_used"
     response_state: str = "not_evaluated"
     response_budget: dict = field(default_factory=dict)
+    document_shadow: dict | None = field(default=None, repr=False)
+    shadow_candidates: list = field(default_factory=list, repr=False)
 
     def first_token(self):
         if self.first_token_ms is None:
@@ -67,7 +69,7 @@ class TurnMetrics:
             self.first_visible_token_ms = (perf_counter() - self.started) * 1000
 
     def public_dict(self):
-        return {
+        result = {
             "phases_ms": {key: round(value, 3) for key, value in self.phases.items()},
             "first_token_ms": self.first_token_ms,
             "first_visible_token_ms": self.first_visible_token_ms,
@@ -76,6 +78,9 @@ class TurnMetrics:
             "response_state": self.response_state,
             "response_budget": dict(self.response_budget),
         }
+        if self.document_shadow is not None:
+            result["document_shadow"] = dict(self.document_shadow)
+        return result
 
 
 @contextmanager
