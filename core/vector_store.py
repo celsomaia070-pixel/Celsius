@@ -128,9 +128,11 @@ class LocalVectorCollection:
         with self._lock, self._connect() as connection:
             for start in range(0, len(ordered), 800):
                 batch = ordered[start : start + 800]
+                # SQL structure contains only generated ? placeholders. The values
+                # (which may be untrusted document IDs) are always bound separately.
                 placeholders = ",".join("?" for _ in batch)
                 rows = connection.execute(
-                    f"SELECT id, document, metadata FROM vectors WHERE id IN ({placeholders})",
+                    f"SELECT id, document, metadata FROM vectors WHERE id IN ({placeholders})",  # nosec B608
                     batch,
                 ).fetchall()
                 for item_id, document, meta in rows:

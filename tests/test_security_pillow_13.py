@@ -33,3 +33,15 @@ def test_ci_and_windows_installer_do_not_advertise_unsupported_python():
     setup = (ROOT / "scripts/setup-windows.ps1").read_text(encoding="utf-8")
     assert "sys.version_info < (3,11)" in setup
     assert "sys.version_info < (3,10)" not in setup
+
+
+def test_pytest_asyncio_versions_are_compatible_with_ci_pytest():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    for group in ("dev", "test"):
+        declared = project["project"]["optional-dependencies"][group]
+        assert "pytest>=9.0.3,<10.0" in declared
+        assert "pytest-asyncio>=1.5,<2.0" in declared
+        assert "pytest-asyncio>=0.23,<1.0" not in declared
+    config = project["tool"]["pytest"]["ini_options"]
+    assert config["asyncio_mode"] == "auto"
+    assert config["asyncio_default_fixture_loop_scope"] == "function"
