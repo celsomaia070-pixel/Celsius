@@ -681,3 +681,61 @@ def test_ml13_partial_native_failure_is_released(real_llama_cpp, monkeypatch):
     assert manager.runtime_info()["loading"] is False
     assert manager.runtime_info()["last_load_error_type"] == "RuntimeError"
     assert not manager._inference_lock.locked()
+
+
+def test_llama_cache_guard_rejects_any_attached_cache_and_releases_backend(real_llama_cpp):
+    """Diskcache remains vulnerable upstream; fail closed before inference."""
+    from types import SimpleNamespace
+
+    closed = []
+    safe = SimpleNamespace(cache=None, close=lambda: closed.append("safe"))
+    real_llama_cpp._reject_llama_cache(safe)
+    real_llama_cpp._reject_llama_cache(SimpleNamespace())
+    assert closed == []
+
+    unsafe = SimpleNamespace(cache=object(), close=lambda: closed.append("unsafe"))
+    with pytest.raises(RuntimeError, match="Cache de inferencia"):
+        real_llama_cpp._reject_llama_cache(unsafe)
+    assert closed == ["unsafe"]
+
+
+def test_llama_cache_guard_fails_closed_even_if_native_close_fails(real_llama_cpp):
+    from types import SimpleNamespace
+
+    def cannot_close():
+        raise OSError("synthetic close failure")
+
+    unsafe = SimpleNamespace(cache=object(), close=cannot_close)
+    with pytest.raises(RuntimeError, match="Cache de inferencia"):
+        real_llama_cpp._reject_llama_cache(unsafe)
+
+
+def test_llama_manager_refuses_preconfigured_cache_before_serving_prompts(
+    real_llama_cpp, monkeypatch, tmp_path
+):
+    """A runtime guard complements static blocking of set_cache calls."""
+    path = tmp_path / "synthetic.gguf"
+    path.write_bytes(b"test data only")
+    settings = type("Settings", (), {"llm_model": "synthetic"})()
+    monkeypatch.setattr(real_llama_cpp, "get_settings", lambda: settings)
+    monkeypatch.setattr("core.model_downloader.verify_registered_model", lambda *a: True)
+    monkeypatch.setattr(real_llama_cpp, "get_model_by_id", lambda *a: None)
+    monkeypatch.setattr(real_llama_cpp, "_gpu_offload_supported", lambda: False)
+    closed = []
+
+    class Native:
+        def __init__(self, **kwargs):
+            self.cache = object()
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(real_llama_cpp, "Llama", Native)
+    manager = real_llama_cpp.LlamaManager()
+    monkeypatch.setattr(manager, "_get_model_path", lambda *a: path)
+    monkeypatch.setattr(manager, "_get_mmproj_path", lambda *a: None)
+    with pytest.raises(RuntimeError, match="Cache de inferencia"):
+        manager.start(model_id="synthetic", n_gpu_layers=0)
+    assert closed == [True]
+    assert manager._llm is None
+    assert not manager._started

@@ -647,3 +647,37 @@ ainda nao fornecidas. A distribuicao para Python 3.11/3.12
 permanece BLOQUEADA ate obtencao de wheels por plataforma,
 manifestos separados com SHA-256 e reproducao offline do zero
 nos interpretes alvo, seguida de ensaios reais com hardware.
+
+
+## Continuação — 12/11/2026: bloqueio de cache inesperado no carregamento Llama
+
+A revisão do binding Vulkan 0.3.36, instalado apenas na venv comercial
+descartável, confirmou que o construtor oficial da classe Llama inicializa
+cache=None. O cache de conclusão opcional LlamaDiskCache usa diskcache;
+a dependência diskcache 5.6.3 segue sinalizada por PYSEC-2026-2447,
+sem versão corrigida indicada pelo relatório local.
+
+Além do teste estático existente tests/test_diskcache_security_boundary.py,
+o módulo core/llama_cpp.py passou a exigir, em _start_unlocked, que
+a instância nativa recém-construída não tenha cache de inferência
+ativado. A checagem ocorre depois da tentativa de inicialização GPU
+e de qualquer fallback CPU, antes de expor o modelo a solicitações.
+Se houver cache, o carregamento falha explicitamente, tenta liberar
+o recurso nativo e não marca a instância como pronta. A falha de
+liberação também não autoriza a inferência. Não foram criados
+diretórios de cache, carregados arquivos serializados nem usados
+dados empresariais reais.
+
+Novos testes em tests/test_llama_warmup.py verificam:
+- Aceitação de instâncias com cache=None ou sem atributo cache;
+- Recusa de cache inesperado com chamada de close();
+- Recusa mesmo quando close() falha;
+- Recusa no caminho integrado do LlamaManager antes da inferência,
+  com modelo sintético e verificação de estado _llm=None/_started=False.
+
+Limite de segurança: é um guard em tempo de carregamento e uma
+restrição estática ao uso de cache pelo código próprio, NÃO uma
+correção do diskcache upstream nem uma política contra alterações
+externas após o carregamento. A distribuição continua BLOQUEADA.
+A prova funcional com GGUF/Vulkan nesta atualização deve ser
+registrada separadamente quando houver recursos isolados seguros.

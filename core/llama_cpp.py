@@ -51,6 +51,25 @@ _LOAD_DEFAULTS = {
 }
 
 
+def _reject_llama_cache(llm: Any) -> None:
+    """Fail closed if a native Llama instance enables inference caching.
+
+    llama-cpp-python 0.3.36 initializes cache to None. Its optional
+    diskcache-backed cache can deserialize pickle from disk, so the Celsius
+    runtime does not accept ANY attached completion cache. This is a defense
+    in depth, not a fix for the upstream diskcache dependency.
+    """
+    if getattr(llm, "cache", None) is None:
+        return
+    try:
+        close = getattr(llm, "close", None)
+        if callable(close):
+            close()
+    except Exception:
+        logger.exception("Falha ao liberar o backend com cache de inferencia proibido")
+    raise RuntimeError("Cache de inferencia llama_cpp proibido na instalacao Celsius.")
+
+
 def _system_info_backends() -> list[str] | None:
     """Resumo parcial do binding; alguns builds omitem Vulkan mesmo com offload ativo."""
     try:
@@ -605,6 +624,17 @@ class LlamaManager:
             self._configured_gpu_layers = 0
             self._cpu_fallback = True
             fallback_reason = "gpu_load_failed"
+
+        # The native binding currently defaults to cache=None. Reject an
+        # unexpected cached instance before serving any prompt (GPU or CPU).
+        # Do not silently fall back to CPU when a security invariant fails.
+        if self._llm is not None:
+            native = self._llm
+            try:
+                _reject_llama_cache(native)
+            except RuntimeError:
+                self._llm = None
+                raise
 
         self._current_model_id = model_id
         self._load_request = request
