@@ -617,3 +617,33 @@ GitHub Actions e evidencia separada: so declarar runners aprovados
 quando os jobs remotos terminarem. Este CI NAO substitui a suite
 principal, ensaios Vulkan reais, validacao das 149 wheels em outras
 versoes de Python ou auditoria de dependencias. Sem homologacao.
+
+
+### Lacunas de wheels para Windows Python 3.11/3.12
+
+Foi criada a ferramenta somente-leitura
+scripts/audit_commercial_wheel_matrix.py, com tres testes
+sinteticos de tags e rejeicao de links simbolicos. A ferramenta
+cruza as 149 versoes do pylock.toml com os filenames e tags PEP
+427 dos wheels presentes e emite JSON. Esta analise NAO valida
+SHA-256, compatibilidade de bibliotecas instaladas, roda modelos
+ou homologa o funcionamento de outros Python.
+
+Comando de reproducao (na copia comercial, Python com packaging):
+python scripts/audit_commercial_wheel_matrix.py --wheelhouse
+.tmp/websocket-dependency-20261112/wheelhouse --output
+.tmp/websocket-dependency-20261112/bootstrap263-proof/windows-python-wheel-matrix.json
+
+Resultado observado no Windows AMD64 (12/11/2026):
+- Python 3.11: 114/149 wheels com tags compativeis, 35 faltantes;
+- Python 3.12: 115/149 wheels com tags compativeis, 34 faltantes;
+- Python 3.14: 149/149 com tags compativeis, 0 faltantes.
+
+Os gaps 3.11 e 3.12 concentram bibliotecas compiladas (torch,
+numpy, scipy, pydantic-core, onnxruntime e outras). A comparacao
+nao autoriza instalar os 149 wheels cp314 em outras versoes de
+Python, nem garante a validade dos hashes das alternativas
+ainda nao fornecidas. A distribuicao para Python 3.11/3.12
+permanece BLOQUEADA ate obtencao de wheels por plataforma,
+manifestos separados com SHA-256 e reproducao offline do zero
+nos interpretes alvo, seguida de ensaios reais com hardware.
