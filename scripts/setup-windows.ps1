@@ -19,8 +19,8 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $pythonCommand = Get-Command $Python -CommandType Application -ErrorAction Stop
 $basePython = $pythonCommand.Source
-$version = & $basePython -I -c 'import sys; print(sys.version_info.major, sys.version_info.minor, sep=chr(46)); sys.exit(sys.version_info < (3,10))'
-if ($LASTEXITCODE -ne 0) { throw 'Use Python 3.10 ou superior de 64 bits.' }
+$version = & $basePython -I -c 'import sys; print(sys.version_info.major, sys.version_info.minor, sep=chr(46)); sys.exit(sys.version_info < (3,11))'
+if ($LASTEXITCODE -ne 0) { throw 'Use Python 3.11 ou superior de 64 bits.' }
 $bits = & $basePython -I -c 'import struct; print(struct.calcsize(chr(80)) * 8)'
 if ($LASTEXITCODE -ne 0 -or $bits -ne '64') { throw 'Use um Python de 64 bits.' }
 Write-Host "Python $version (64 bits). Projeto: $projectRoot"

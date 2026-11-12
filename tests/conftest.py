@@ -107,6 +107,9 @@ for _mod_name in _HEAVY_MODULES:
 # Dá a `core.llama_cpp` os nomes que o `__init__.py` espera
 _llama = sys.modules["core.llama_cpp"]
 _llama.get_llama = MagicMock()
+# Explicitly register attributes patched by multiple test modules. An implicit
+# MagicMock child may be deleted by monkeypatch teardown, breaking later tests.
+_llama.get_llama_manager = MagicMock()
 _llama.get_llama_client_config = MagicMock()
 _llama.start_llama_server = MagicMock()
 _llama.stop_llama_server = MagicMock()
@@ -118,6 +121,13 @@ _llama.ModelRouter = type("ModelRouter", (), {})
 
 _core_rag = sys.modules["core.rag"]
 _core_rag.RAGService = type("RAGService", (), {})
+
+_agents = sys.modules["ai.agents"]
+_agents.classificar_tarefa = MagicMock()
+_agents._compute_agent_embeddings = MagicMock()
+
+_sentence_transformers = sys.modules["sentence_transformers"]
+_sentence_transformers.SentenceTransformer = MagicMock()
 
 _container_mod = sys.modules.get("core.container")
 if _container_mod is not None and hasattr(_container_mod, "get_container"):

@@ -189,13 +189,18 @@ def restrict_private_file(path: str | Path) -> bool:
 
     target = Path(path)
     try:
+        if os.name != "nt":
+            # chmod updates st_ctime on POSIX even if permissions are unchanged.
+            # Repeating it on a read-only ledger lookup invalidates the
+            # authenticated RAG snapshot's file-identity freshness check.
+            # Keep private files at 0600 without gratuitously changing ctime.
+            if (target.stat().st_mode & 0o777) != 0o600:
+                target.chmod(0o600)
+            return True
         target.chmod(0o600)
     except OSError as exc:
         logger.warning("Could not set basic private permissions on %s: %s", target.name, exc)
         return False
-
-    if os.name != "nt":
-        return True
 
     try:
         identity = subprocess.run(

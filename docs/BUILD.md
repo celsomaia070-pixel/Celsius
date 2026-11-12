@@ -4,7 +4,7 @@ Este guia explica como gerar o executavel e o instalador do Celsius.
 
 ## Pre-requisitos
 
-- Python 3.10 ou superior.
+- Python 3.11 ou superior.
 - Dependencias instaladas em um ambiente virtual.
 - PyInstaller.
 - Inno Setup 6, apenas para instalador Windows.
