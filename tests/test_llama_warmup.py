@@ -739,3 +739,82 @@ def test_llama_manager_refuses_preconfigured_cache_before_serving_prompts(
     assert closed == [True]
     assert manager._llm is None
     assert not manager._started
+
+
+@pytest.mark.parametrize("endpoint", ("chat", "completion", "token_count"))
+@pytest.mark.parametrize("close_fails", (False, True))
+def test_cache_attached_after_load_is_rejected_before_inference(
+    real_llama_cpp, endpoint, close_fails
+):
+    """Reject cache changes made after the successful native-load gate."""
+    from types import SimpleNamespace
+
+    called = []
+    closed = []
+
+    def close():
+        closed.append(True)
+        if close_fails:
+            raise OSError("synthetic native-close failure")
+
+    native = SimpleNamespace(
+        cache=None,
+        close=close,
+        create_chat_completion=lambda **kwargs: called.append("chat"),
+        create_completion=lambda **kwargs: called.append("completion"),
+        chat_handler=None,
+        chat_format="chat_template.default",
+        metadata={},
+    )
+    manager = real_llama_cpp.LlamaManager()
+    manager._llm = native
+    manager._started = True
+    manager._current_model_id = "synthetic"
+    # Simulate a component attaching a forbidden cache after load.
+    native.cache = object()
+
+    with pytest.raises(RuntimeError, match="Cache de inferencia"):
+        if endpoint == "chat":
+            manager.create_chat_completion(messages=[{"role": "user", "content": "fixture"}])
+        elif endpoint == "completion":
+            manager.create_completion(prompt="fixture")
+        else:
+            manager.prompt_token_count([{"role": "user", "content": "fixture"}])
+
+    assert called == []
+    assert closed == [True]
+    assert manager._llm is None
+    assert not manager._started
+    assert manager._current_model_id is None
+    assert manager._chat_handler is None
+    assert not manager._inference_lock.locked()
+    manager.stop()
+    assert closed == [True]  # No second close after rejection.
+
+
+def test_warmup_refuses_cache_attached_after_load(real_llama_cpp, monkeypatch):
+    """The background warm-up must not bypass the request-time guard."""
+    from types import SimpleNamespace
+
+    closed = threading.Event()
+    called = []
+    native = SimpleNamespace(
+        cache=object(),
+        close=closed.set,
+        create_chat_completion=lambda **kwargs: called.append(True),
+    )
+    monkeypatch.setattr(
+        real_llama_cpp,
+        "get_settings",
+        lambda: SimpleNamespace(model=SimpleNamespace(warm_up_on_load=True)),
+    )
+    manager = real_llama_cpp.LlamaManager()
+    manager._llm = native
+    manager._started = True
+    manager._current_model_id = "synthetic"
+    manager._warm_up_async("synthetic")
+    assert closed.wait(3), "the warm-up guard was not reached"
+    assert called == []
+    assert manager._llm is None
+    assert not manager._started
+    assert not manager._inference_lock.locked()

@@ -681,3 +681,37 @@ correção do diskcache upstream nem uma política contra alterações
 externas após o carregamento. A distribuição continua BLOQUEADA.
 A prova funcional com GGUF/Vulkan nesta atualização deve ser
 registrada separadamente quando houver recursos isolados seguros.
+
+
+## Continuação — 12/11/2026: bloqueio de cache adicionado após o carregamento
+
+O controle anterior em `_start_unlocked` detectava somente um cache de
+inferência já anexado durante a construção do backend. O novo método
+`LlamaManager._ensure_uncached_before_inference_unlocked` verifica, sob
+o lock de inferência, que o backend ainda não possui cache proibido
+antes de cada chamada de chat, conclusão textual e contagem de tokens.
+O aquecimento assíncrono também passa pelo mesmo gate.
+
+Ao encontrar um cache inesperado, o controle existente tenta fechar
+a instância nativa e lança uma falha explícita. O gerente invalida
+suas referências e o estado de modelo carregado, sem tentar fechar
+a mesma instância duas vezes, inclusive se `close()` lançar exceção.
+Nenhuma resposta deve ser produzida pelo caminho de inferência após
+essa detecção. A leitura do modelo e os dados reais não foram
+alterados por essa implementação.
+
+Regressões sintéticas adicionais simulam cache anexado *após*
+o carregamento, fechamento normal e com exceção, três pontos de
+entrada (chat, conclusão textual, contagem de tokens) e warm-up
+assíncrono. A suíte dirigida de segurança/cache passou com
+**41 testes**; Ruff e formatação passaram.
+
+**Limites:** a checagem protege os pontos de entrada do Celsius, não
+impede mutação concorrente fora do lock por extensões não confiáveis,
+não remove a dependência vulnerável `diskcache 5.6.3`, não corrige
+a CVE-2025-69872 e não comprova proteção completa de cache de terceiros.
+A distribuição comercial segue BLOQUEADA. A falha de inicialização
+dos jobs de GitHub Actions por faturamento/limite não deve ser
+interpretada como resultado de testes; o CI do commit deverá ser
+avaliado após a liberação da conta. O gate de segurança permanece
+aberto até revisão da dependência e validação independente.
