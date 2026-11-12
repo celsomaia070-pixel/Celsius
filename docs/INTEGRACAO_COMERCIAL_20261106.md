@@ -715,3 +715,16 @@ dos jobs de GitHub Actions por faturamento/limite não deve ser
 interpretada como resultado de testes; o CI do commit deverá ser
 avaliado após a liberação da conta. O gate de segurança permanece
 aberto até revisão da dependência e validação independente.
+
+
+### Gate de fonte complementar (sem dependências de inferência)
+
+O contrato `commercial_ci/test_source_contracts.py` passou a examinar a
+AST de `core/llama_cpp.py` e exigir o gate de cache nas quatro rotas
+de trabalho (chat, texto, tokens e warm-up), antes da primeira chamada
+nativa, além de confirmar a invalidação do estado após rejeição.
+Foram **5/5 contratos de fonte aprovados localmente**, incluindo esse
+novo verificador, com Ruff e compilação aprovados. O teste é estático:
+não substitui a regressão de runtime, não executa GGUF e não prova
+segurança de uma dependência de terceiros. A nova rodada no GitHub
+Actions ainda depende de liberação do serviço de CI da conta.

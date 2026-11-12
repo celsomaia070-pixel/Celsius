@@ -91,6 +91,66 @@ class CommercialSourceContracts(unittest.TestCase):
         doc = (ROOT / "docs/INTEGRACAO_COMERCIAL_20261106.md").read_text("utf-8")
         self.assertIn("PYSEC-2026-2447", doc)
 
+    def test_native_cache_is_rechecked_on_every_inference_entry(self):
+        """Source-only gate; runtime behavior remains covered by pytest."""
+        tree = ast.parse((ROOT / "core/llama_cpp.py").read_text("utf-8"))
+        manager = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "LlamaManager"
+        )
+        methods = {node.name: node for node in manager.body if isinstance(node, ast.FunctionDef)}
+        guard_name = "_ensure_uncached_before_inference_unlocked"
+        for name in (
+            "prompt_token_count",
+            "_warm_up_async",
+            "create_chat_completion",
+            "create_completion",
+        ):
+            with self.subTest(endpoint=name):
+                calls = (
+                    node
+                    for node in ast.walk(methods[name])
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                )
+                guard_lines = [node.lineno for node in calls if node.func.attr == guard_name]
+                self.assertTrue(guard_lines, f"{name} bypasses the runtime cache gate")
+                native_lines = [
+                    node.lineno
+                    for node in ast.walk(methods[name])
+                    if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr
+                    in ("create_chat_completion", "create_completion", "token_bos", "token_eos")
+                ]
+                self.assertTrue(native_lines, f"{name}: no native entry found")
+                self.assertLess(
+                    min(guard_lines),
+                    min(native_lines),
+                    f"{name}: cache gate must precede native work",
+                )
+
+        guard = methods[guard_name]
+        calls = [
+            node
+            for node in ast.walk(guard)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_reject_llama_cache"
+        ]
+        self.assertEqual(len(calls), 1, "Runtime check must call the fail-closed validator")
+        assignments = {
+            target.attr
+            for node in ast.walk(guard)
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant)
+            and node.value.value in (None, False)
+            for target in node.targets
+            if isinstance(target, ast.Attribute)
+        }
+        self.assertIn("_llm", assignments, "Rejected native object must be detached")
+        self.assertIn("_started", assignments, "Rejected model must not remain ready")
+
 
 if __name__ == "__main__":
     unittest.main()
