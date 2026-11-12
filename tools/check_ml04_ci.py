@@ -45,7 +45,9 @@ def inspect_workflow(source: Path, *, development_branch: str) -> dict:
         matrix = test.get("strategy", {}).get("matrix", {})
         if set(matrix.get("os", [])) != {"ubuntu-latest", "windows-latest"}:
             errors.append("os_matrix_missing_linux_or_windows")
-        if {str(v) for v in matrix.get("python-version", [])} != {"3.10", "3.12", "3.14"}:
+        # The project now requires Python >=3.11 (Pillow 13 security floor).
+        # Preserve all three supported CI interpreters, not the old 3.10.
+        if {str(v) for v in matrix.get("python-version", [])} != {"3.11", "3.12", "3.14"}:
             errors.append("python_matrix_changed")
         if not 1 <= int(test.get("timeout-minutes", 0)) <= 90:
             errors.append("unbounded_test_duration")
