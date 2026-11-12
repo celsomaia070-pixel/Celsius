@@ -59,3 +59,18 @@ def test_vendor_ledger_modification_is_not_accepted(tmp_path):
     )
     with pytest.raises(ValueError, match="lançamento oficial"):
         prepare(tmp_path, tmp_path)
+
+
+def test_pdf_parser_security_floor_and_locked_version():
+    import tomllib
+
+    from packaging.version import Version
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
+    lock = tomllib.loads((ROOT / "pylock.toml").read_text("utf-8"))
+    for group in ("documents", "all"):
+        assert "pypdf>=6.21.4,<7.0" in project["project"]["optional-dependencies"][group]
+    package = [p for p in lock["packages"] if p["name"] == "pypdf"]
+    assert len(package) == 1
+    assert Version(package[0]["version"]) >= Version("6.21.4")
+    assert "pypdf>=6.21.4,<7.0" in (ROOT / "requirements.in").read_text("utf-8")

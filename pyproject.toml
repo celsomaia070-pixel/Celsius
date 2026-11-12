@@ -61,7 +61,7 @@ docker = [
     "docker>=7.0,<10.0",
 ]
 documents = [
-    "pypdf>=6.21.2,<7.0",
+    "pypdf>=6.21.4,<7.0",
     "pdfplumber>=0.11,<1.0",
     "pypdfium2>=4.30,<6.0",
     "rapidocr>=3.8,<4.0",
@@ -95,7 +95,7 @@ web = [
 ]
 all = [
     "docker>=7.0,<10.0",
-    "pypdf>=6.21.2,<7.0",
+    "pypdf>=6.21.4,<7.0",
     "pdfplumber>=0.11,<1.0",
     "pypdfium2>=4.30,<6.0",
     "rapidocr>=3.8,<4.0",

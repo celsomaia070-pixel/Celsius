@@ -463,3 +463,19 @@ e backup de produção; cancelamento nativo tem apenas amostra direta
 2,12 s e permanece sem limite máximo certificado. Não alterar
 `llama-cpp-python` da instalação principal com base neste ensaio,
 nem liberar cliente sem os gates restantes.
+
+
+## Continuação de segurança — 12/11/2026: pypdf e PRs
+
+A auditoria pip-audit da instalação comercial reportou inicialmente 13 ocorrências de vulnerabilidades em 3 pacotes: pypdf 6.21.3 (3 CVEs, correção indicada em 6.21.4), pip 26.0.1 (8 ocorrências, incluindo duplicatas) e diskcache 5.6.3 (2 ocorrências duplicadas, sem versão corrigida indicada).
+
+A dependência pypdf passou a exigir >=6.21.4,<7.0 nos extras de documentos e completos. requirements.in, requirements.txt, requirements-web.in e pylock.toml foram regenerados; 148 versões anteriores foram preservadas e somente pypdf subiu de 6.21.3 para 6.21.4. O wheel oficial pypdf-6.21.4-py3-none-any.whl foi obtido do PyPI e o SHA-256 33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c coincidiu com o lock. O manifesto offline foi regenerado após verificação dos 149 artefatos.
+
+Na venv comercial descartável, pypdf foi atualizado offline com hashes fixos; 149/149 versões correspondem ao lock, pip check passou, a geração e leitura de PDF sintético por PdfWriter/PdfReader funcionou, e o backend Vulkan 0.3.36 continuou detectando a Radeon RX 7600. A regressão selecionada aprovou 276 testes sem falhas; Ruff, sync_requirements.py --check e lock_requirements.py --check passaram. A regressão foi executada na venv de desenvolvimento; o smoke test PDF usou efetivamente pypdf 6.21.4 na venv isolada.
+
+A auditoria pip-audit posterior encontrou 10 ocorrências em 2 pacotes: pip 26.0.1 (8) e diskcache 5.6.3 (2), com entradas duplicadas. Não reportou pypdf vulnerável. Estes 10 registros não são 10 CVEs distintos. O pip exige revisão da política de atualização da ferramenta de instalação; diskcache não possui versão corrigida indicada na auditoria. O gate de produção continua BLOQUEADO até análise desses riscos e das demais exigências de distribuição.
+
+PRs de integração: segurança Pillow #17, branch fix/security-pillow-13 (4 arquivos, 146 versões preservadas); comercial em rascunho #18, baseado em agent/consolida-web-seguranca (#16) para evitar merge direto de centenas de arquivos na main. A main permanece inalterada.
+
+Evidências: .tmp/websocket-dependency-20261112/pypdf-security/.
+Sem alteração nos dados reais, na instalação principal, no Plano ML ou no NCM.
