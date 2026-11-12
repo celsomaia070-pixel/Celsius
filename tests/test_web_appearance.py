@@ -119,8 +119,12 @@ def test_web_appearance_real_browser(appearance_page, tmp_path):
     page.screenshot(path=str(tmp_path / "appearance-dark.png"), full_page=True)
     page.keyboard.press("Escape")
     assert not page.locator("#appearance-dialog").evaluate("n => n.open")
-    assert page.locator("[data-open-appearance]").first.evaluate(
-        "n => n === document.activeElement"
+    # HTMLDialogElement.close() dispatches the close event asynchronously.
+    # The focus must return to the opener, but checking in the same JS tick
+    # can race the event listener on slower CI browser runners.
+    page.wait_for_function(
+        "() => document.querySelector('[data-open-appearance]') === document.activeElement",
+        timeout=5000,
     )
     assert requests == api_before, "Aparência não deve chamar módulos ou modelo"
     page.reload(wait_until="networkidle")
@@ -153,7 +157,10 @@ def test_web_appearance_viewports(appearance_page, width, tmp_path):
     page.wait_for_function("document.body.dataset.theme === 'light'")
     page.screenshot(path=str(tmp_path / f"appearance-{width}.png"))
     page.locator("#appearance-close").click()
-    assert page.locator("#user-avatar-btn").evaluate("n => n === document.activeElement")
+    page.wait_for_function(
+        "() => document.getElementById('user-avatar-btn') === document.activeElement",
+        timeout=5000,
+    )
     page.screenshot(path=str(tmp_path / f"conversation-{width}.png"))
     assert page.locator("#work-mode-toggle").is_visible()
     assert page.locator("#attach-button").is_visible()
