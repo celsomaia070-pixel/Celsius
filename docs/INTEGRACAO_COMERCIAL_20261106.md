@@ -563,3 +563,57 @@ alternativas de cache, acompanhar correção upstream e executar
 testes de segurança apropriados. O gate de release continua
 BLOQUEADO e nenhuma configuração de cache, peso GGUF,
 dado empresarial, Plano ML ou NCM foi alterada nesta etapa.
+
+
+## Continuação — 12/11/2026: terceira instalação do zero com pip 26.3
+
+Uma terceira venv DESCARTAVEL foi criada do zero em:
+.tmp/websocket-dependency-20261112/clean-bootstrap263-venv
+usando Python 3.14.4 no Windows. Nenhum dos ambientes de execucao
+do Celsius principal, Plano ML ou NCM foi alterado.
+
+Passos executados, sem indice de pacotes e apenas com artefatos ja
+presentes no wheelhouse local:
+1. python -m venv em um caminho novo e anteriormente inexistente;
+2. instalar bootstrap-pip-hashed.txt com --no-index --no-deps,
+   --only-binary=:all:, --require-hashes e --find-links wheelhouse.
+   Resultado: pip 26.3, wheel e SHA-256 verificados.
+3. instalar locked-149-wheels.txt com as mesmas restricoes offline;
+4. comparar as 149 versoes efetivamente instaladas com pylock.toml.
+   Resultado: 149/149 versoes exatas, nenhuma divergencia.
+5. pip check: "No broken requirements found".
+6. check_commercial_gpu_binding.py: status candidate_gpu_capable,
+   backend llama-cpp-python 0.3.36, AMD Radeon RX 7600 detectada.
+   Isto verifica a capacidade de offload, NAO inferencia real nessa venv.
+7. verify_websocket_backend.py: WEBSOCKET_UPGRADE_OK (16.1.1,
+   host loopback 127.0.0.1).
+8. pypdf 6.21.4 PdfWriter/PdfReader: roundtrip sintetico aprovado.
+
+Uma auditoria independente sobre o site-packages dessa venv
+identificou somente diskcache 5.6.3, PYSEC-2026-2447,
+repetido duas vezes no relatorio. pip 26.3 e pypdf 6.21.4
+nao foram sinalizados. O controle de risco residual continua
+ABERTO e bloqueia release em producao.
+
+Evidencias locais (nao incluir binarios ou dados em Git):
+.tmp/websocket-dependency-20261112/bootstrap263-proof/install-pip.log
+.tmp/websocket-dependency-20261112/bootstrap263-proof/install-runtime.log
+.tmp/websocket-dependency-20261112/bootstrap263-proof/gpu.log
+.tmp/websocket-dependency-20261112/bootstrap263-proof/websocket.log
+.tmp/websocket-dependency-20261112/bootstrap263-proof/fresh_security_audit.json
+
+### CI complementar de fonte comercial
+
+.github/workflows/commercial-source-gates.yml testa a branch
+codex/integracao-comercial-20261106 em Windows e Linux usando Python
+3.11, 3.12 e 3.14. Nao instala bibliotecas do Celsius, pesos ou
+modelos. Usa apenas unittest/stdlib para verificar lock, SHA-256,
+pinos de seguranca, provenance/metadata e ausencia de ativacao de
+diskcache em ai/core/workers, alem dos validadores de requisitos e
+compilacao da arvore Python. Na maquina local, os quatro testes de
+fonte, sync, lock e compilacao passaram nas tres versoes de Python
+citadas (12 verificacoes unittest aprovadas ao todo). A execucao em
+GitHub Actions e evidencia separada: so declarar runners aprovados
+quando os jobs remotos terminarem. Este CI NAO substitui a suite
+principal, ensaios Vulkan reais, validacao das 149 wheels em outras
+versoes de Python ou auditoria de dependencias. Sem homologacao.
