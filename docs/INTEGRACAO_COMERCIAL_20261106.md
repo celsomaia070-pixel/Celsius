@@ -479,3 +479,58 @@ PRs de integração: segurança Pillow #17, branch fix/security-pillow-13 (4 arq
 
 Evidências: .tmp/websocket-dependency-20261112/pypdf-security/.
 Sem alteração nos dados reais, na instalação principal, no Plano ML ou no NCM.
+
+
+## Continuação — 12/11/2026: bootstrap seguro de pip e risco residual diskcache
+
+Após atualizar pypdf 6.21.4, a auditoria do ambiente isolado indicava
+10 ocorrências em dois pacotes, incluindo duplicatas: pip 26.0.1
+(8 ocorrências) e diskcache 5.6.3 (2 ocorrências do mesmo advisory).
+
+Foi obtido o wheel oficial pip-26.3-py3-none-any.whl no PyPI e confirmado
+o SHA-256 contra os metadados publicados do próprio PyPI:
+f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13.
+O arquivo foi adicionado SOMENTE ao wheelhouse isolado e aplicado na
+release-candidate-venv com --no-index, --no-deps, --only-binary=:all: e
+--require-hashes. pip 26.3 instalado; pip check sem requisitos quebrados;
+149/149 versões das bibliotecas continuam idênticas ao pylock.toml.
+
+tools/windows_pip_bootstrap.json fixa versão, hash e URL oficial;
+scripts/prepare_commercial_wheel_manifest.py agora verifica a presença
+e o conteúdo SHA-256 do wheel pip e gera separadamente:
+- bootstrap-pip-hashed.txt: uma única dependência, pip==26.3, com hash;
+- locked-149-wheels.txt: as 149 bibliotecas existentes;
+- full-wheel-provenance.json: recibo de ambos, distinguindo bootstrap
+  do runtime, sem promover a distribuição a produção.
+
+Ordem de instalação em laboratório novo, apontando para o wheelhouse
+local (sem internet):
+1. python -m pip install --no-index --no-deps --only-binary=:all:
+   --require-hashes --find-links wheelhouse -r bootstrap-pip-hashed.txt
+2. python -m pip install --no-index --no-deps --only-binary=:all:
+   --require-hashes --find-links wheelhouse -r locked-149-wheels.txt
+3. python -m pip check; scripts/check_commercial_gpu_binding.py;
+   scripts/verify_websocket_backend.py e roteiro empresarial com dados
+   fictícios, após validar hardware e plataforma.
+A execução do bootstrap do passo 1 foi efetivamente aprovada na venv
+isolada já instalada; um terceiro teste de instalação integral de
+zero com essa ordem não foi realizado nesta etapa.
+
+Na repetição do pip-audit, restaram apenas duas entradas de
+PYSEC-2026-2447 para diskcache 5.6.3. O aviso alerta para o uso
+de pickle em cache controlado por atacante. diskcache é dependência
+de llama-cpp-python 0.3.36 e aparece no código upstream de
+LlamaDiskCache, mas não foram identificadas chamadas diretas a
+diskcache, LlamaDiskCache ou set_cache no código próprio
+ai/, core/ e workers/. Isso reduz a superfície observada, não
+constitui prova de ausência de exploração em todas as execuções:
+a biblioteca permanece instalada e sem versão corrigida indicada.
+O bloqueio de segurança de produção segue aberto até haver mitigação
+verificável (isolamento de diretório, revisão de acessos, possível
+substituição/correção upstream, testes adversariais e decisão registrada).
+
+tests/test_commercial_pip_bootstrap.py verifica metadata fixa,
+adulteração e artefato ausente; testes de distribuição, backend e Windows:
+21/21 aprovados. O bootstrap, a instalação de 149 pacotes e a
+auditoria de risco não alteraram a venv principal, os dados de
+clientes, Plano ML ou NCM. A distribuição segue NÃO HOMOLOGADA.

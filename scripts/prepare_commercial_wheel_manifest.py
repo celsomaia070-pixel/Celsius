@@ -30,6 +30,14 @@ OFFICIAL_VULKAN_RELEASE = (
     "v0.3.36-vulkan/llama_cpp_python-0.3.36-py3-none-win_amd64.whl"
 )
 OFFICIAL_VULKAN_SHA256 = "b3d58d70e9fa6216f3d1919bb6141a98eb22eb889e14a44d080dd250e969fab4"
+PIP_BOOTSTRAP_VERSION = "26.3"
+PIP_BOOTSTRAP_WHEEL = "pip-26.3-py3-none-any.whl"
+PIP_BOOTSTRAP_SHA256 = "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13"
+PIP_BOOTSTRAP_URL = (
+    "https://files.pythonhosted.org/packages/"
+    "07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/"
+    "pip-26.3-py3-none-any.whl"
+)
 
 
 def sha256(path: Path) -> str:
@@ -55,6 +63,41 @@ def checked_wheel(
     if digest != expected or len(expected) != 64:
         raise ValueError(f"SHA-256 divergente para {filename}")
     return {"wheel": filename, "sha256": digest}
+
+
+def prepare_pip_bootstrap(root: Path, lab: Path) -> tuple[str, dict]:
+    """Validate a pinned, offline installer tool separate from runtime dependencies."""
+    bootstrap = json.loads((root / "tools" / "windows_pip_bootstrap.json").read_text("utf-8"))
+    if (
+        bootstrap.get("name") != "pip"
+        or bootstrap.get("version") != PIP_BOOTSTRAP_VERSION
+        or bootstrap.get("wheel") != PIP_BOOTSTRAP_WHEEL
+        or bootstrap.get("sha256") != PIP_BOOTSTRAP_SHA256
+        or bootstrap.get("source_url") != PIP_BOOTSTRAP_URL
+        or bootstrap.get("platform") != "win_amd64"
+    ):
+        raise ValueError("Metadados do bootstrap pip divergentes do hash oficial fixado.")
+    checked_wheel(
+        lab / "wheelhouse",
+        PIP_BOOTSTRAP_WHEEL,
+        "pip",
+        PIP_BOOTSTRAP_VERSION,
+        PIP_BOOTSTRAP_SHA256,
+    )
+    manifest = (
+        "# Bootstrap de pip, separado das 149 bibliotecas de runtime.\n"
+        f"pip=={PIP_BOOTSTRAP_VERSION} --hash=sha256:{PIP_BOOTSTRAP_SHA256}\n"
+    )
+    receipt = {
+        "name": "pip",
+        "version": PIP_BOOTSTRAP_VERSION,
+        "wheel": PIP_BOOTSTRAP_WHEEL,
+        "sha256": PIP_BOOTSTRAP_SHA256,
+        "source_url": PIP_BOOTSTRAP_URL,
+        "runtime_package_count_unchanged": 149,
+        "security_audit_complete": False,
+    }
+    return manifest, receipt
 
 
 def prepare(root: Path, lab: Path) -> tuple[str, dict]:
@@ -200,8 +243,11 @@ def main() -> int:
     parser.add_argument("--lab", type=Path, required=True)
     args = parser.parse_args()
     manifest, receipt = prepare(args.root, args.lab)
+    bootstrap, bootstrap_receipt = prepare_pip_bootstrap(args.root, args.lab)
+    receipt["installer_bootstrap"] = bootstrap_receipt
     for filename, content in (
         ("locked-149-wheels.txt", manifest),
+        ("bootstrap-pip-hashed.txt", bootstrap),
         ("full-wheel-provenance.json", json.dumps(receipt, ensure_ascii=False, indent=2) + "\n"),
     ):
         target = args.lab / filename
