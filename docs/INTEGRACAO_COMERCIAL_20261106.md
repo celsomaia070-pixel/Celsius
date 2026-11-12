@@ -534,3 +534,32 @@ adulteração e artefato ausente; testes de distribuição, backend e Windows:
 21/21 aprovados. O bootstrap, a instalação de 149 pacotes e a
 auditoria de risco não alteraram a venv principal, os dados de
 clientes, Plano ML ou NCM. A distribuição segue NÃO HOMOLOGADA.
+
+
+## Continuação de segurança — prevenção de novos usos de diskcache
+
+Em 12/11/2026 o audit offline de pip 26.3 e as 149 dependências da
+release-candidate-venv apontou somente o advisory PYSEC-2026-2447 /
+CVE-2025-69872 de diskcache 5.6.3, duplicado no relatório. Não há
+versão corrigida indicada. O vetor descrito exige que um atacante
+tenha acesso de escrita ao diretório de cache que será lido por
+deserialização via pickle; não implica execução arbitrária só por
+importar a biblioteca.
+
+A dependência permanece instalada por llama-cpp-python 0.3.36, cuja
+implementação opcional LlamaDiskCache utiliza diskcache.Cache.
+O código próprio examinado nos pacotes ai/, core/ e workers/ não
+chama set_cache(), não referencia LlamaDiskCache e não importa
+diskcache. O teste tests/test_diskcache_security_boundary.py
+passou e registra essa restrição de maneira verificável por AST;
+o segundo caso de teste demonstrou que novos imports, referências
+e chamadas de set_cache() seriam detectados.
+
+Esse teste é controle preventivo limitado sobre a árvore de código
+próprio, não scanner geral de execução dinâmica nem correção da
+biblioteca de terceiro. Não aceitar o risco para produção sem
+isolar diretórios e permissões, revisar eventuais plugins e
+alternativas de cache, acompanhar correção upstream e executar
+testes de segurança apropriados. O gate de release continua
+BLOQUEADO e nenhuma configuração de cache, peso GGUF,
+dado empresarial, Plano ML ou NCM foi alterada nesta etapa.
