@@ -1,4 +1,4 @@
-# Celsius requirements.in sha256: 0b9057ff2302f1f90b9ab28fcfd12d3634fb715dcabc8e246c434ed2e8beb8ac
+# Celsius requirements.in sha256: 29ebc9b1ac93a88f89c56907a496c8c9abc95d15f546313b77f725bf55432a74
 lock-version = "1.0"
 created-by = "pip"
 
@@ -917,14 +917,14 @@ sha256 = "7741ea81bf165b474b153e6789d10d18e06b6ddcf3ec84289c3ef2fed6802580"
 
 [[packages]]
 name = "pillow"
-version = "12.3.0"
+version = "13.0.0"
 
 [[packages.wheels]]
-name = "pillow-12.3.0-cp314-cp314-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/f1/e0/492879f69d94f91f60fc8cd05ba03650e9520afebb2fb7aa12777d7c7f38/pillow-12.3.0-cp314-cp314-win_amd64.whl"
+name = "pillow-13.0.0-cp314-cp314-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/50/e2/7ad17747517e4c813dca78257d6bb593466f8231baf1384bc98d92745edb/pillow-13.0.0-cp314-cp314-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "fdafc9cce40277e0f7a0feabce0ee50dd2fa1800f3b38015e51296b5e814048d"
+sha256 = "f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a"
 
 [[packages]]
 name = "playwright"
