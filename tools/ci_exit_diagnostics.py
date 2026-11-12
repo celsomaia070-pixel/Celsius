@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import atexit
 import sys
+import threading
 
 
 def _emit(message: str) -> None:
@@ -24,8 +25,18 @@ def pytest_sessionfinish(session, exitstatus) -> None:
 
 def pytest_unconfigure(config) -> None:
     _emit("unconfigure hook reached")
+    # Register a second marker late. Python runs atexit callbacks in reverse
+    # order, so this distinguishes a crash before atexit from one in a native
+    # library callback registered earlier in interpreter startup.
+    atexit.register(_late_shutdown_marker)
+    active = [thread.name for thread in threading.enumerate() if thread.is_alive()]
+    _emit(f"unconfigure live_threads={active!r}")
+
+
+def _late_shutdown_marker() -> None:
+    _emit("late atexit reached")
 
 
 @atexit.register
 def _shutdown_marker() -> None:
-    _emit("interpreter atexit reached")
+    _emit("early atexit reached")
