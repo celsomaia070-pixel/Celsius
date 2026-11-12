@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from core.direct_actions import (
     direct_tool_allowed,
+    inventory_list_with_movements,
     inventory_report_arguments,
     module_list_action,
     simple_memory_lookup,
@@ -34,6 +35,11 @@ class TurnPlan:
         return dict(self.parameters)
 
     def skips_model(self, mode: str, agents: list[str] | None = None) -> bool:
+        if self.path == "inventory_with_history":
+            return all(
+                direct_tool_allowed(tool, mode, agents)
+                for tool in ("listar_estoque", "historico_movimentacoes")
+            )
         return self.path in {"quick", "control", "capabilities_report"} or bool(
             self.tool and direct_tool_allowed(self.tool, mode, agents)
         )
@@ -42,7 +48,7 @@ class TurnPlan:
         """Só listagens locais exatas podem passar ao lado da fila do modelo."""
         # Extrair arquivos pode demorar; não ocupa a fila de consultas rápidas da agenda/cadastros.
         return (
-            self.path == "read"
+            self.path in {"read", "inventory_with_history"}
             and self.tool != "listar_alunos_documentos"
             and self.skips_model(mode, agents)
         )
@@ -94,6 +100,15 @@ def plan_turn(
             return TurnPlan(intent, sources, path, tool, tuple(args.items()), source)
     if has_attachment:
         return TurnPlan(intent, sources)
+    if (
+        not intent.explicit_task
+        and inventory_list_with_movements(text)
+        and ("inventory" in sources or allow_unscoped_reads)
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "inventory_with_history", "listar_estoque", source="inventory"
+        )
     student_report = student_report_arguments(text)
     if student_report is not None and (sources or allow_unscoped_reads):
         intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
@@ -143,7 +158,7 @@ def resolve_turn_mode(
         return get_mode(requested).id
     if plan.intent.kind in {"conversation", "general"} and not plan.intent.explicit_task:
         return "assistente" if work_mode else get_mode(requested).id
-    if plan.path in {"read", "student_report", "attachment_read"}:
+    if plan.path in {"read", "student_report", "attachment_read", "inventory_with_history"}:
         from core.settings import get_settings
 
         # Uma fonte exata tem precedência sobre pistas como «hoje», que sugerem web.

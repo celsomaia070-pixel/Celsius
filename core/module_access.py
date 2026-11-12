@@ -162,11 +162,11 @@ class ModuleAccessDecision:
                     )
                     return (
                         f"Sem permissão para acessar {names} neste pedido. "
-                        "Para autorizar somente esta consulta, envie: "
+                        "Para autorizar o acesso nesta conversa, envie: "
                         f"{task_prefix}acesse {names} e {command}"
                     )
             return (
-                f"Sem permissão para acessar {names}. Para liberar neste pedido, "
+                f"Sem permissão para acessar {names}. Para liberar nesta conversa, "
                 f"diga ou escreva: acesse {names} e ..."
             )
         return ""
@@ -330,11 +330,17 @@ def required_modules(
         # As consultas de listagem têm uma gramática conservadora própria. Ela
         # também é usada aqui para negar rapidamente uma leitura sem `acesse`,
         # evitando carregar o modelo só para descobrir que falta permissão.
-        from core.direct_actions import module_list_action, student_report_arguments
+        from core.direct_actions import (
+            inventory_list_with_movements,
+            module_list_action,
+            student_report_arguments,
+        )
 
         listed = module_list_action(clause)
         if listed is not None:
             required.add(listed[2])
+        if inventory_list_with_movements(clause):
+            required.add(MODULE_INVENTORY)
         if not has_attachment and student_report_arguments(clause) is not None:
             required.add(MODULE_KNOWLEDGE)
         action = bool(re.search(_ACTION, clause))

@@ -292,6 +292,25 @@ def gerar_resposta(
         if fn_chunk:
             fn_chunk(response)
         return response
+    if plan.path == "inventory_with_history" and not prompt_dict.get("disable_tools"):
+        mode = resolve_turn_mode(plan, requested=prompt_dict.get("agent_mode"))
+        if plan.skips_model(mode, prompt_dict.get("work_agents")):
+            from ai.tools import executar_ferramenta
+
+            if fn_status:
+                fn_status("Consultando estoque e movimentações...")
+            results = []
+            for tool in ("listar_estoque", "historico_movimentacoes"):
+                check_control(should_cancel, prompt_dict.get("deadline"))
+                result = executar_ferramenta(tool, {}, require_approval=True)
+                results.append(
+                    "\n\n".join(line.strip() for line in str(result).splitlines() if line.strip())
+                )
+            check_control(should_cancel, prompt_dict.get("deadline"))
+            response = "\n\n".join(results)
+            if fn_chunk:
+                fn_chunk(response)
+            return response
     if plan.path in {"read", "student_report", "attachment_read"} and not prompt_dict.get(
         "disable_tools"
     ):

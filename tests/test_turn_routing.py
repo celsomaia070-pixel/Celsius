@@ -267,11 +267,14 @@ def test_shared_coordinator_reads_without_model_or_other_sources(
         assert calls == [(tool, args)]
         assert job["access_modules"] == sorted(access_for(module, command).grant.modules)
         if command not in {"Liste tudo", "Mostre todos", 'Busque por "São Paulo"'}:
-            denied = wait(
+            continued = wait(
                 chat, chat.submit(message=command, conversation_id=job["conversation_id"])
             )
+            assert "Resultado local sintético" in continued["response"]
+            assert calls == [(tool, args), (tool, args)]
+            denied = wait(chat, chat.submit(message=command))
             assert "Sem permissão" in denied["response"]
-            assert calls == [(tool, args)]
+            assert calls == [(tool, args), (tool, args)]
     finally:
         chat.shutdown()
 

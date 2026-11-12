@@ -2035,6 +2035,25 @@ body[data-theme="dark"] .moon-icon {
   margin-top: 8px;
 }
 
+.message-image {
+  flex: 1 1 100%;
+  margin: 4px 0;
+  max-width: 100%;
+}
+
+.message-image img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.message-image figcaption {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .message-file,
 .attachment-chip {
   display: inline-flex;

@@ -37,6 +37,7 @@ from core.module_access_context import (
     access_metadata,
     access_reply,
     bind_module_access,
+    conversation_modules,
     current_access,
     filter_access_history,
     memory_learning_candidate,
@@ -283,6 +284,17 @@ class ChatCoordinator:
         )
         with bind_metrics(metrics), phase("routing", metrics=metrics):
             requested_modules: Iterable[str] = access_modules or ()
+            if conversation_id:
+                from core.module_access_context import permitted_modules
+
+                conversation = self.get_conversation(conversation_id)
+                scope = (
+                    f"{access_identity}:{conversation_id}" if access_identity else conversation_id
+                )
+                remembered = conversation_modules(conversation.get("messages", []), scope)
+                requested_modules = set(requested_modules) | (
+                    remembered & permitted_modules(self.settings, enabled_module_ids)
+                )
             if work_mode and source == "web" and work_approval_mode == "full_access":
                 from core.module_access_context import permitted_modules
 

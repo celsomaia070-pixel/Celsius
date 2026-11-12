@@ -196,6 +196,19 @@ def student_report_arguments(text: str) -> dict | None:
     return {"formato": "pdf" if (match[1] or match[2]) == "pdf" else "docx"}
 
 
+def inventory_list_with_movements(text: str) -> bool:
+    words = _read_words(text)
+    return bool(
+        re.fullmatch(
+            r"(?:liste|listar|mostre|mostrar|exiba|consulte|traga) "
+            r"(?:(?:todos|todos os|os|meus) )?itens "
+            r"(?:(?:do|de|do meu) estoque )?"
+            r"(?:(?:e )?(?:suas|as) )?movimentacoes e quantidades",
+            words,
+        )
+    )
+
+
 def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
     if re.fullmatch(

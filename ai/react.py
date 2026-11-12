@@ -139,6 +139,7 @@ def _is_chart_request(question: str) -> bool:
     lowered = _normalized_text(question)
     explicit_intent = (
         "grafico",
+        "crafico",
         "chart",
         "plotar",
         "visualizar",
@@ -164,6 +165,16 @@ def _is_chart_request(question: str) -> bool:
     return bool(
         presentation_intent
         and any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", lowered) for term in chart_types)
+    )
+
+
+def _is_simple_stock_chart_request(question: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"(?:agora )?(?:gere|crie|faca) (?:um )?(?:grafico|crafico) "
+            r"de (?:pizza|barras) (?:do|de|desse|daquele) estoque",
+            _normalized_text(question).strip(" .!?"),
+        )
     )
 
 
@@ -293,6 +304,17 @@ def _weather_evidence_for_task(task: dict[str, Any], question: str) -> str:
 
 def _chart_response_from_tool_result(result: ToolResult | str, title: str) -> str | None:
     result_str = str(result)
+    if (
+        isinstance(result, ToolResult)
+        and result.ok
+        and result.tool == "gerar_grafico"
+        and result_str.startswith("Grafico '")
+        and " gerado e anexado para download: " in result_str
+    ):
+        from core.chat_outputs import output_delivery_active
+
+        if output_delivery_active():
+            return f"Grafico **{title}** gerado com sucesso."
     if not isinstance(result_str, str) or "Arquivo:" not in result_str:
         return None
     path = result_str.partition("Arquivo:")[2].splitlines()[0].strip()
@@ -917,7 +939,7 @@ def _try_direct_stock_list(question: str) -> str | None:
     if not any(keyword in normalized for keyword in list_keywords):
         return None
     # Do not intercept report or chart generation requests handled elsewhere.
-    if "relatorio" in normalized or "grafico" in normalized or "gráfico" in normalized:
+    if "relatorio" in normalized or "moviment" in normalized or _is_chart_request(question):
         return None
     if any(
         k in normalized
@@ -1195,7 +1217,9 @@ def _try_direct_business_chart(question: str) -> str | None:
         return None
     try:
         from core.inventory import get_inventory_service
+        from core.module_tool_access import enforce_tool_access
 
+        enforce_tool_access("listar_estoque", {})
         items = get_inventory_service().get_all_items()
         if not items:
             return "Nao ha itens cadastrados para gerar o grafico solicitado."
@@ -2021,6 +2045,30 @@ def loop_react(
             if fn_passo:
                 fn_passo(step)
             return movement_reply, [step]
+
+    if (
+        _is_simple_stock_chart_request(pergunta)
+        and not texto_doc
+        and not attached_files
+        and not prompt_dict.get("anexos")
+        and not prompt_dict.get("caminho_documento")
+        and not task_session
+        and not prompt_dict.get("disable_tools")
+        and all(
+            direct_tool_allowed(tool, prompt_dict.get("agent_mode"), prompt_dict.get("work_agents"))
+            for tool in ("listar_estoque", "gerar_grafico")
+        )
+    ):
+        check_control(should_cancel, prompt_dict.get("deadline"))
+        if fn_status:
+            fn_status("Gerando visualizacao local...")
+        chart = _try_direct_business_chart(pergunta)
+        check_control(should_cancel, prompt_dict.get("deadline"))
+        if chart:
+            step = PassoReact("resposta", chart)
+            if fn_passo:
+                fn_passo(step)
+            return chart, [step]
 
     capabilities_format = capabilities_report_format(pergunta)
     if (

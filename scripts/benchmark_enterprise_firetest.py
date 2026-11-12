@@ -434,6 +434,8 @@ def documents(lab, report):
 
 
 def web(lab, report):
+    import asyncio
+
     from playwright.sync_api import sync_playwright
 
     import core.settings as registry
@@ -478,6 +480,31 @@ def web(lab, report):
         "experimental_rag_cache": False,
     }
     server = LocalWebApiServer(settings=cfg, host="127.0.0.1", port=available_port())
+
+    def instrument_loop(loop, label):
+        def record(loop, context):
+            error = context.get("exception")
+            transport = context.get("transport")
+            report.setdefault("asyncio_exceptions", []).append(
+                {
+                    "loop": label,
+                    "thread": threading.current_thread().name,
+                    "message": str(context.get("message", "")),
+                    "error_type": type(error).__name__ if error else "",
+                    "winerror": getattr(error, "winerror", None),
+                    "transport_type": type(transport).__name__ if transport else "",
+                }
+            )
+            loop.default_exception_handler(context)
+
+        loop.set_exception_handler(record)
+
+    async def instrument_server(scope, receive, send):
+        if scope["type"] == "lifespan":
+            instrument_loop(asyncio.get_running_loop(), "web_server")
+        await server.app(scope, receive, send)
+
+    server._server.config.app = instrument_server
     t0 = time.perf_counter()
     if not server.start(timeout=30):
         report["status"] = "server_start_failed"
@@ -485,7 +512,9 @@ def web(lab, report):
     report["server_start_seconds"] = round(time.perf_counter() - t0, 3)
     results = report.setdefault("cases", [])
     try:
-        with sync_playwright() as pw:
+        playwright_manager = sync_playwright()
+        with playwright_manager as pw:
+            instrument_loop(playwright_manager._loop, "playwright")
             browser = pw.chromium.launch(
                 executable_path=r"C:\Program Files\Google\Chrome\Application\chrome.exe",
                 headless=True,
@@ -506,8 +535,35 @@ def web(lab, report):
                 page = context.new_page()
                 js_errors = report.setdefault("javascript_errors", [])
                 page.on("pageerror", lambda err: js_errors.append(str(err).splitlines()[0][:250]))
-                page.goto(server.url + "/app", wait_until="domcontentloaded")
+                sockets = report.setdefault(
+                    "websocket_observation", {"opened": 0, "frames": 0, "errors": []}
+                )
+
+                def observe_socket(socket):
+                    sockets["opened"] += 1
+                    socket.on(
+                        "framereceived",
+                        lambda _frame: sockets.__setitem__("frames", sockets["frames"] + 1),
+                    )
+                    socket.on(
+                        "socketerror", lambda error: sockets["errors"].append(str(error)[:200])
+                    )
+
+                page.on("websocket", observe_socket)
+                # Wait for the initial /auth/me check to settle before clicking
+                # "Criar conta": the login initializer otherwise resets a
+                # freshly opened registration form after its 401 response.
+                with page.expect_response(
+                    lambda response: response.url.endswith("/api/v1/auth/me"),
+                    timeout=25000,
+                ):
+                    page.goto(server.url + "/app", wait_until="load")
+                page.evaluate(
+                    "() => new Promise(resolve => "
+                    "requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+                )
                 page.locator("#show-register").click()
+                page.locator("#register-form").wait_for(state="visible", timeout=10000)
                 page.locator("#register-name").fill("Operador Ficticio Prova de Fogo")
                 page.locator("#register-email").fill("prova-fogo@example.test")
                 page.locator("#register-password").fill("SomenteTeste-2026!")
@@ -610,6 +666,37 @@ def web(lab, report):
                         row["correct"] = job.get("status") == "completed" and all(
                             row["facts"].values()
                         )
+                        if ui and case in {"stock_read", "stock_read_after_movement"}:
+                            try:
+                                page.wait_for_function(
+                                    """expected => {
+                                      const items = document.querySelectorAll('.message.assistant .message-content');
+                                      return items.length && items[items.length - 1].innerText.includes(expected);
+                                    }""",
+                                    arg=str(facts["stock"]),
+                                    timeout=10000,
+                                )
+                                row["ui_response_visible"] = True
+                            except Exception:
+                                row["ui_response_visible"] = False
+                                row["correct"] = False
+                        if ui and case == "stock_read_with_history":
+                            try:
+                                page.wait_for_function(
+                                    """() => {
+                                      const items = document.querySelectorAll('.message.assistant .message-content');
+                                      const text = items.length ? items[items.length - 1].innerText : '';
+                                      return ['133', 'ENTRADA', 'SAIDA', '140'].every(part => text.includes(part));
+                                    }""",
+                                    timeout=10000,
+                                )
+                                page.locator(".message.assistant .message-content").last.screenshot(
+                                    path=str(lab / "stock_with_history.png")
+                                )
+                                row["ui_response_visible"] = True
+                            except Exception:
+                                row["ui_response_visible"] = False
+                                row["correct"] = False
                         row["visible_internal_reasoning"] = bool(
                             re.search(r"<(?:think|analysis)>", response, re.I)
                         )
@@ -722,6 +809,7 @@ def web(lab, report):
                         "acesse estoque. Qual e a quantidade em estoque de Valvula Orion Ficticia?",
                         {"stock": "120"},
                         timeout=100,
+                        ui=True,
                     )
                     before = request("GET", "/inventory")["body"]["items"]
                     ask(
@@ -729,6 +817,7 @@ def web(lab, report):
                         "acesse estoque. De baixa em 7 unidades de Valvula Orion Ficticia.",
                         {},
                         timeout=100,
+                        ui=True,
                     )
                     after = request("GET", "/inventory")["body"]["items"]
                     report["write_approval_no_silent_mutation"] = {
@@ -765,11 +854,13 @@ def web(lab, report):
                             row.wait_for(state="visible", timeout=12000)
                             ui_balance = "133 un." in row.inner_text()
                             history = request("GET", "/inventory-movements?item_id=" + item["id"])
+                            page.locator("#home-conversations").click()
                             row_result = ask(
                                 "stock_read_after_movement",
                                 "acesse estoque. Qual e a quantidade em estoque de Valvula Orion Ficticia?",
                                 {"stock": "133"},
                                 timeout=90,
+                                ui=True,
                             )
                             report["browser_business_flow"] = {
                                 "status": "passed"
@@ -786,6 +877,56 @@ def web(lab, report):
                             page.screenshot(
                                 path=str(lab / "demo_inventory_final.png"), full_page=False
                             )
+                            if "stock_read_with_history" in report.get("selected_cases", []):
+                                ask(
+                                    "stock_read_with_history",
+                                    "acesse estoque e liste os itens suas movimentações e quantidades",
+                                    {"stock": "133", "previous": "140", "entry": "20", "exit": "7"},
+                                    timeout=30,
+                                    ui=True,
+                                )
+                            if "stock_pie_chart" in report.get("selected_cases", []):
+                                second = request(
+                                    "POST",
+                                    "/inventory",
+                                    {
+                                        "name": "Peca Vega Ficticia",
+                                        "quantity": 67,
+                                        "minimum": 5,
+                                        "maximum": 100,
+                                    },
+                                )
+                                chart = ask(
+                                    "stock_pie_chart",
+                                    "Agora gere um grafico de pizza do estoque.",
+                                    {},
+                                    timeout=120,
+                                    ui=True,
+                                )
+                                try:
+                                    image = page.locator(
+                                        ".message.assistant .message-image img"
+                                    ).last
+                                    image.wait_for(state="visible", timeout=15000)
+                                    page.wait_for_function(
+                                        """() => {
+                                          const imgs = document.querySelectorAll('.message.assistant .message-image img');
+                                          const img = imgs[imgs.length - 1];
+                                          return img && img.complete && img.naturalWidth > 0;
+                                        }""",
+                                        timeout=15000,
+                                    )
+                                    image.screenshot(path=str(lab / "stock_pie_chart.png"))
+                                    chart["ui_image_visible"] = True
+                                except Exception as error:
+                                    chart["ui_image_visible"] = False
+                                    chart["ui_image_error"] = str(error).splitlines()[0]
+                                chart["correct"] = bool(
+                                    chart.get("correct")
+                                    and chart.get("ui_image_visible")
+                                    and second["status"] == 201
+                                )
+                                checkpoint(lab, report, "stock_pie_chart_visible")
                         except Exception as error:
                             report["browser_business_flow"] = {
                                 "status": "failed",
@@ -793,12 +934,16 @@ def web(lab, report):
                             }
                         checkpoint(lab, report, "browser_business_flow")
                 # Cancellation and independent health reads under an active model turn.
-                submitted = request(
-                    "POST",
-                    "/chat/messages",
-                    {
-                        "message": "Escreva um manual empresarial detalhado com 100 procedimentos numerados, explicando cada procedimento em cinco frases."
-                    },
+                submitted = (
+                    {"status": 0}
+                    if report.get("skip_cancel_probe")
+                    else request(
+                        "POST",
+                        "/chat/messages",
+                        {
+                            "message": "Escreva um manual empresarial detalhado com 100 procedimentos numerados, explicando cada procedimento em cinco frases."
+                        },
+                    )
                 )
                 if submitted["status"] == 202:
                     jid = submitted["body"]["job"]["id"]
@@ -841,6 +986,7 @@ def main(argv=None):
     parser.add_argument("--cases", nargs="+", default=[])
     parser.add_argument("--installed-model-settings", action="store_true")
     parser.add_argument("--demo-workflow", action="store_true")
+    parser.add_argument("--skip-cancel-probe", action="store_true")
     parser.add_argument("--output-dir", type=Path, default=ROOT / ".tmp/firetest-20261020")
     args = parser.parse_args(argv)
     if not args.run:
@@ -862,6 +1008,7 @@ def main(argv=None):
         "model_or_encoder_mocked": False,
         "selected_cases": args.cases,
         "demo_workflow": args.demo_workflow,
+        "skip_cancel_probe": args.skip_cancel_probe,
     }
     offline_controls(report)
     if args.installed_model_settings:

@@ -112,10 +112,13 @@ def test_agenda_listing_uses_real_local_data_without_model(
         assert "AUTORIZAR" not in job["response"]
         assert job["timings"]["model_state"] == "not_used"
         assert job["access_modules"] == ["agenda"]
-        next_job = chat.submit(
-            message="Traga todos os meus compromissos.", conversation_id=job["conversation_id"]
+        next_job = terminal(
+            chat,
+            chat.submit(
+                message="Traga todos os meus compromissos.", conversation_id=job["conversation_id"]
+            ),
         )
-        assert "Sem permissão" in next_job["response"]
+        assert "Compromisso de teste" in next_job["response"]
     finally:
         chat.shutdown()
 
@@ -300,8 +303,207 @@ def test_authorized_command_is_cleaned_but_history_keeps_original(access_setting
         assert saved["messages"][0]["content"] == text
         assert saved["messages"][1]["metadata"]["access_modules"] == ["inventory"]
         second = chat.submit(message="Consulte meu estoque", conversation_id=job["conversation_id"])
-        assert "Sem permissão" in terminal(chat, second)["response"]
-        assert len(prompts) == 1
+        assert terminal(chat, second)["status"] == "completed"
+        assert "Sem permissão" not in terminal(chat, second)["response"]
+        assert len(prompts) == 2
+        other = chat.submit(message="Consulte meu estoque")
+        assert "Sem permissão" in terminal(chat, other)["response"]
+    finally:
+        chat.shutdown()
+
+
+def test_conversation_access_does_not_override_revoked_feature(access_settings):
+    chat = coordinator(access_settings, lambda *_args, **_kwargs: "OK", prepare=lambda _: None)
+    try:
+        first = terminal(chat, chat.submit(message="acesse ESTOQUE e consulte meu estoque"))
+        access_settings.features.inventory = False
+        second = terminal(
+            chat,
+            chat.submit(message="consulte meu estoque", conversation_id=first["conversation_id"]),
+        )
+        assert "Sem permissão" in second["response"]
+    finally:
+        chat.shutdown()
+
+
+def test_conversation_access_survives_coordinator_restart(access_settings):
+    def responder(*_args, **_kwargs):
+        return "Consulta autorizada"
+
+    first = coordinator(access_settings, responder, prepare=lambda _: None)
+    try:
+        job = terminal(first, first.submit(message="acesse estoque e consulte meu estoque"))
+        conversation_id = job["conversation_id"]
+    finally:
+        first.shutdown()
+    second = coordinator(access_settings, responder, prepare=lambda _: None)
+    try:
+        followup = terminal(
+            second, second.submit(message="consulte meu estoque", conversation_id=conversation_id)
+        )
+        assert followup["status"] == "completed"
+        assert "inventory" in followup["access_modules"]
+        assert "Sem permissão" not in followup["response"]
+    finally:
+        second.shutdown()
+
+
+def test_stock_list_and_movements_use_real_read_tools(access_settings, monkeypatch):
+    import ai.engine as engine
+    import ai.tools as tools
+    import core.inventory as inventory
+
+    service = inventory.InventoryService(
+        settings=access_settings, data_file=access_settings.data_dir / "synthetic-inventory.json"
+    )
+    item = service.adicionar_item("Válvula fictícia", "Teste", 120, 10, 500)
+    for _ in range(31):
+        service.entrada(item.id, 1)
+    service.saida(item.id, 7)
+    monkeypatch.setattr(inventory, "get_inventory_service", lambda: service)
+    monkeypatch.setattr(tools, "get_settings", lambda: access_settings)
+    chat = coordinator(access_settings, engine.gerar_resposta)
+    try:
+        denied = terminal(
+            chat, chat.submit(message="liste os itens suas movimentações e quantidades")
+        )
+        assert "Sem permissão" in denied["response"]
+        result = terminal(
+            chat,
+            chat.submit(message="acesse estoque e liste os itens suas movimentações e quantidades"),
+        )
+        assert result["status"] == "completed"
+        assert result["timings"]["model_state"] == "not_used"
+        text = result["response"]
+        assert "Válvula fictícia" in text and "144 un." in text
+        assert "Historico de movimentacoes (32 registros)" in text
+        assert "apenas as 30 movimentacoes mais recentes" in text
+        assert "SAIDA" in text and "151 -> 144" in text
+        assert "ENTRADA" in text
+        assert service.get_item(item.id).quantidade == 144
+    finally:
+        chat.shutdown()
+
+
+def test_stock_list_with_movements_does_not_drop_other_actions():
+    from ai.react import _try_direct_stock_list
+    from core.direct_actions import inventory_list_with_movements
+    from core.module_access import decide_module_access, parse_module_access
+    from core.turn_routing import plan_turn
+
+    text = "liste os itens suas movimentações e quantidades"
+    assert inventory_list_with_movements(text)
+    assert _try_direct_stock_list(text) is None
+    request = parse_module_access("acesse estoque e " + text)
+    decision = decide_module_access(request, permitted_modules={"inventory"}, scope="test")
+    plan = plan_turn(request.command, access=decision)
+    assert plan.path == "inventory_with_history"
+    assert not plan.skips_model("pesquisador")
+    compound = text + " e dê baixa em 3 unidades"
+    request = parse_module_access("acesse estoque e " + compound)
+    decision = decide_module_access(request, permitted_modules={"inventory"}, scope="test")
+    assert plan_turn(request.command, access=decision).path != "inventory_with_history"
+    assert _try_direct_stock_list(compound) is None
+
+
+def test_conversation_grants_ignore_other_scopes_and_assistant_messages():
+    from core.module_access_context import conversation_modules
+
+    metadata = {"access_policy": 1, "access_scope": "owner:one", "access_modules": ["inventory"]}
+    message = {"role": "user", "content": "acesse ESTOQUE e liste", "metadata": metadata}
+    assert conversation_modules([message], "owner:one") == {"inventory"}
+    assert not conversation_modules([message], "owner:two")
+    assert not conversation_modules([{**message, "role": "assistant"}], "owner:one")
+    assert not conversation_modules([{**message, "metadata": {}}], "owner:one")
+
+
+def test_simple_stock_chart_skips_semantic_selection_but_checks_access(
+    access_settings, monkeypatch
+):
+    import ai.react as react
+    import ai.tools as tools
+    import core.inventory as inventory
+
+    item = SimpleNamespace(
+        nome="Item ficticio", categoria="Teste", quantidade=14, estoque_min=5, estoque_max=20
+    )
+    monkeypatch.setattr(
+        inventory, "get_inventory_service", lambda: SimpleNamespace(get_all_items=lambda: [item])
+    )
+    monkeypatch.setattr(tools, "get_settings", lambda: access_settings)
+    monkeypatch.setattr(react, "_filtrar_ferramentas", forbidden)
+    question = "agora gere um grafico de pizza do estoque"
+    grant = preflight_access("acesse estoque e consulte", settings=access_settings, scope="test")
+    with bind_module_access(grant):
+        result, _ = react.loop_react({"pergunta": question, "agent_mode": "estoque"})
+    assert react._response_has_generated_chart(result)
+    with bind_module_access(preflight_access(question, settings=access_settings, scope="other")):
+        result, _ = react.loop_react({"pergunta": question, "agent_mode": "estoque"})
+    assert "Sem permissão" in result
+    assert not react._is_simple_stock_chart_request(question + " e apague o estoque")
+
+
+@pytest.mark.parametrize("overrides", [{"disable_tools": True}, {"agent_mode": "pesquisador"}])
+def test_fast_chart_does_not_bypass_tool_or_mode_restrictions(
+    access_settings, monkeypatch, overrides
+):
+    import ai.react as react
+
+    class SelectionReachedError(Exception):
+        pass
+
+    def selection(*_args, **_kwargs):
+        raise SelectionReachedError
+
+    monkeypatch.setattr(react, "_try_direct_business_chart", forbidden)
+    monkeypatch.setattr(react, "_filtrar_ferramentas", selection)
+    grant = preflight_access("acesse estoque e consulte", settings=access_settings, scope="test")
+    prompt = {"pergunta": "gere um grafico de pizza do estoque", "agent_mode": "estoque"}
+    prompt.update(overrides)
+    with bind_module_access(grant), pytest.raises(SelectionReachedError):
+        react.loop_react(prompt)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "agora gere um crafico de barras desse estoque",
+        "agora gere um grafico de pizza do estoque",
+    ],
+)
+def test_stock_chart_followup_uses_conversation_grant(access_settings, monkeypatch, question):
+    import ai.react as react
+    import core.inventory as inventory
+
+    item = SimpleNamespace(
+        nome="Produto ficticio", categoria="Teste", quantidade=14, estoque_min=5, estoque_max=20
+    )
+    monkeypatch.setattr(
+        inventory, "get_inventory_service", lambda: SimpleNamespace(get_all_items=lambda: [item])
+    )
+
+    def respond(prompt, **_kwargs):
+        if react._is_chart_request(prompt["pergunta"]):
+            return react._try_direct_business_chart(prompt["pergunta"])
+        return "Estoque autorizado"
+
+    chat = coordinator(access_settings, respond, prepare=lambda _: None)
+    try:
+        first = terminal(
+            chat,
+            chat.submit(message="acesse estoque e liste os itens suas movimentações e quantidades"),
+        )
+        second = terminal(
+            chat,
+            chat.submit(
+                message=question,
+                conversation_id=first["conversation_id"],
+            ),
+        )
+        assert second["status"] == "completed"
+        assert "gerado com sucesso" in second["response"]
+        assert len(second["attachments"]) == 1
+        assert chat.outputs.get(second["attachments"][0]["id"]).path.is_file()
     finally:
         chat.shutdown()
 
@@ -550,16 +752,19 @@ def test_inherited_grant_cannot_be_expanded_by_child_message(access_settings):
 
 
 @pytest.mark.parametrize("text", ["acesse ESTOQUE", "TAREFA: acesse MEMÓRIAS"])
-def test_access_only_message_is_not_a_persistent_unlock(access_settings, text):
-    chat = coordinator(access_settings, forbidden)
+def test_access_only_message_grants_only_its_module_in_conversation(access_settings, text):
+    chat = coordinator(
+        access_settings, lambda *_args, **_kwargs: "Consulta autorizada", prepare=lambda _: None
+    )
     try:
         result = chat.submit(message=text)
         assert result["status"] == "completed"
-        assert "somente para este pedido" in result["response"]
-        next_turn = chat.submit(
-            message="Consulte meu estoque", conversation_id=result["conversation_id"]
+        assert "liberado nesta conversa" in result["response"]
+        next_turn = terminal(
+            chat,
+            chat.submit(message="Consulte meu estoque", conversation_id=result["conversation_id"]),
         )
-        assert "Sem permissão" in next_turn["response"]
+        assert ("Sem permissão" in next_turn["response"]) == ("MEMÓRIAS" in text)
     finally:
         chat.shutdown()
 

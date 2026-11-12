@@ -7,10 +7,10 @@ dados, logins, vozes instaladas ou configurações deste computador.
 
 ## 1. Preparar o Windows
 
-Instale Git e Python **64 bits**, versão 3.10 ou superior. Python 3.12 é uma
-opção também compatível com o runtime separado do Kokoro. O código principal
-foi testado localmente com Python 3.14; os mecanismos de voz podem exigir
-outras versões em ambientes separados.
+Instale Git e Python **64 bits**, versão 3.11 ou superior, conforme
+`pyproject.toml`. Python 3.12 é uma opção também compatível com o runtime
+separado do Kokoro. O código principal foi testado localmente com Python 3.14;
+os mecanismos de voz podem exigir outras versões em ambientes separados.
 
 As dependências nativas, especialmente `llama-cpp-python`, podem precisar de
 Visual Studio Build Tools com C++, CMake e SDK Windows quando não houver wheel

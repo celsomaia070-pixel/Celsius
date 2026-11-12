@@ -1337,6 +1337,8 @@ def _tool_historico_movimentacoes(item_id: str | None = None) -> str:
             else f"Nenhuma movimentacao para o item '{item_id}'."
         )
     resultado = f"Historico de movimentacoes ({len(movs)} registros):\n\n"
+    if len(movs) > 30:
+        resultado += "Exibindo apenas as 30 movimentacoes mais recentes.\n\n"
     for mov in reversed(movs[-30:]):
         sinal = "+" if mov.tipo == "entrada" else "-"
         resultado += (

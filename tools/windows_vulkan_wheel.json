@@ -1,0 +1,15 @@
+{
+  "name": "llama-cpp-python",
+  "version": "0.3.36",
+  "backend": "vulkan",
+  "platform": "win_amd64",
+  "asset_name": "llama_cpp_python-0.3.36-py3-none-win_amd64.whl",
+  "release_tag": "v0.3.36-vulkan",
+  "release_url": "https://github.com/abetlen/llama-cpp-python/releases/tag/v0.3.36-vulkan",
+  "download_url": "https://github.com/abetlen/llama-cpp-python/releases/download/v0.3.36-vulkan/llama_cpp_python-0.3.36-py3-none-win_amd64.whl",
+  "sha256": "b3d58d70e9fa6216f3d1919bb6141a98eb22eb889e14a44d080dd250e969fab4",
+  "upstream_sdist_sha256": "832db0699007f1be95a7e41ef12e88926b02ba836461e36a36372db2760c1a2e",
+  "upstream_repository": "abetlen/llama-cpp-python",
+  "verified_at": "2026-11-12",
+  "note": "Pinned official GitHub release asset. This metadata extends the PyPI-source lock for a Windows Vulkan candidate; independent reproducible binary build is not demonstrated."
+}

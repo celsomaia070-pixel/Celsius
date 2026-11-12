@@ -1,4 +1,4 @@
-# Celsius requirements.in sha256: f82f5771302b7a13dac429bff48cbbb13fb99b73f74da349bee999a7591ef97e
+# Celsius requirements.in sha256: 31ae688695d5eee553e2f11b4455e6415d956702f3ca8cad4c959972d132be70
 lock-version = "1.0"
 created-by = "pip"
 
@@ -1618,6 +1618,17 @@ url = "https://files.pythonhosted.org/packages/38/0c/b54a4fdd7f90a3af8b02ebc9ce6
 
 [packages.wheels.hashes]
 sha256 = "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf"
+
+[[packages]]
+name = "websockets"
+version = "16.1.1"
+
+[[packages.wheels]]
+name = "websockets-16.1.1-cp314-cp314-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/bd/dd/1c099d6c0fc5deb6b46ccdbb6981fdb4b12c917869cb3952408409dc18db/websockets-16.1.1-cp314-cp314-win_amd64.whl"
+
+[packages.wheels.hashes]
+sha256 = "4e8d01cc3bcae7bbf8167f944aeafefed590fae5693552bba9794a9df68371cc"
 
 [[packages]]
 name = "yarl"

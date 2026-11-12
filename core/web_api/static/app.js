@@ -4943,6 +4943,34 @@ async function downloadChatAttachment(item) {
   }
 }
 
+function imageMimeType(item) {
+  const match = attachmentName(item).toLowerCase().match(/\.(png|jpe?g|gif|webp)$/);
+  if (!match) return "";
+  return { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[match[1]];
+}
+
+async function renderGeneratedImage(container, attachment, mimeType) {
+  const figure = document.createElement("figure");
+  figure.className = "message-image";
+  const status = document.createElement("figcaption");
+  status.textContent = "Carregando imagem…";
+  figure.append(status);
+  container.append(figure);
+  try {
+    const blob = await apiBinary(`/chat/attachments/${encodeURIComponent(attachment.id)}`);
+    if (!figure.isConnected) return;
+    const url = URL.createObjectURL(new Blob([blob], { type: mimeType }));
+    const img = document.createElement("img");
+    img.alt = attachmentName(attachment);
+    img.onload = () => { URL.revokeObjectURL(url); status.remove(); };
+    img.onerror = () => { URL.revokeObjectURL(url); status.textContent = "Não foi possível exibir a imagem."; };
+    img.src = url;
+    figure.prepend(img);
+  } catch (_error) {
+    status.textContent = "Não foi possível carregar a imagem.";
+  }
+}
+
 function renderMessageAttachments(container, attachments = [], downloadable = false) {
   if (!attachments.length) return;
   const list = document.createElement("div");
@@ -4951,6 +4979,11 @@ function renderMessageAttachments(container, attachments = [], downloadable = fa
     // Only files the assistant produced survive the turn; the user's own uploads
     // are deleted once the answer is stored, so those stay as plain labels.
     const canDownload = downloadable && Boolean(attachment.id);
+    const mimeType = canDownload && imageMimeType(attachment);
+    if (mimeType) {
+      renderGeneratedImage(list, attachment, mimeType);
+      continue;
+    }
     const item = document.createElement(canDownload ? "a" : "span");
     item.className = "message-file";
     if (canDownload) {
