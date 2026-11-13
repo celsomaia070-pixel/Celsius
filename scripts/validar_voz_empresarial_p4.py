@@ -195,13 +195,80 @@ def run(profile: str) -> dict:
                 item.wait_for(state="visible", timeout=12000)
                 assert "17 un." in item.inner_text(), "Voice changed the stock quantity"
                 report["steps"]["spoken_write_cancel_does_not_modify_stock"] = "passed"
+
+                # Current P3 reports must all stop for a human review before any
+                # chat request. STT is mocked, the actual browser controls are not.
+                page.locator("#home-conversations").click()
+                page.locator("#message-input").wait_for(state="visible", timeout=12000)
+                for scope, phrase in (
+                    ("customers", "acesse clientes e gere um relatorio de clientes em excel"),
+                    ("quotes", "acesse orcamentos e gere um relatorio de orcamentos em excel"),
+                    (
+                        "suppliers",
+                        "acesse fornecedores e gere um relatorio de fornecedores em excel",
+                    ),
+                ):
+                    before = len(post_urls)
+                    preview = simulated_speech(page, phrase)
+                    assert preview["review"] and preview["draft"] == phrase, preview
+                    assert len(post_urls) == before, f"{scope} report auto-submitted by voice"
+                    page.locator("#voice-review-cancel").click()
+                    assert page.locator("#voice-review").is_hidden()
+                    assert not page.locator("#message-input").input_value()
+                    assert len(post_urls) == before, f"{scope} report transmitted after discard"
+                    report["steps"][f"{scope}_report_requires_explicit_review"] = "passed"
+
+                # Simulate an authenticated work card with a pending inventory
+                # approval. Recognized "autorizo" is not final authorization:
+                # the card must remain actionable if the operator discards.
+                page.evaluate("""() => {
+                    window.__qaPreviousWorkMode = state.workMode;
+                    window.__qaPreviousWorkTask = state.workTask;
+                    state.workMode = true;
+                    state.workTask = {steps: [{
+                      approval_code: 'ABC12345', tool: 'saida_estoque',
+                      status: 'awaiting_approval'
+                    }]};
+                    const card = document.createElement('section');
+                    card.className = 'work-approval';
+                    card.dataset.code = 'ABC12345';
+                    card.dataset.inventory = 'true';
+                    card.dataset.direction = 'saida';
+                    card.id = 'qa-voice-approval-card';
+                    elements.messages.append(card);
+                }""")
+                try:
+                    before = len(post_urls)
+                    preview = simulated_speech(page, "autorizo a baixa do estoque")
+                    assert preview["review"] and preview["draft"] == "AUTORIZAR ABC12345", preview
+                    assert len(post_urls) == before, "Spoken authorization auto-submitted!"
+                    assert (
+                        page.locator("#qa-voice-approval-card").get_attribute("data-resolved")
+                        != "true"
+                    )
+                    page.locator("#voice-review-cancel").click()
+                    assert len(post_urls) == before, "Discarded approval reached backend"
+                    assert not page.locator("#message-input").input_value()
+                    assert (
+                        page.locator("#qa-voice-approval-card").get_attribute("data-resolved")
+                        != "true"
+                    )
+                    report["steps"]["spoken_inventory_approval_waits_for_manual_review"] = "passed"
+                finally:
+                    page.evaluate("""() => {
+                      document.querySelector('#qa-voice-approval-card')?.remove();
+                      state.workMode = window.__qaPreviousWorkMode;
+                      state.workTask = window.__qaPreviousWorkTask;
+                      delete window.__qaPreviousWorkMode;
+                      delete window.__qaPreviousWorkTask;
+                    }""")
             finally:
                 browser.close()
     except Exception as exc:
         report["errors"].append(type(exc).__name__ + ": " + str(exc).splitlines()[0][:250])
     finally:
         server.stop(timeout=10)
-    report["status"] = "pass" if len(report["steps"]) == 7 and not report["errors"] else "failed"
+    report["status"] = "pass" if len(report["steps"]) == 11 and not report["errors"] else "failed"
     report["timestamp"] = datetime.now().isoformat()
     (folder / "p4_voice_review_e2e_report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"

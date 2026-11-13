@@ -45,6 +45,39 @@ test("business reads and exports require review, including accents", () => {
   }
 });
 
+test("new P3 commercial reports require explicit review before chat submit", () => {
+  const { context: c } = setup();
+  for (const phrase of [
+    "Acesse clientes e gere um relatório de clientes em Excel",
+    "Acesse orçamentos e gere o relatório das propostas comerciais em XLSX",
+    "Acesse fornecedores e gere um relatório dos meus fornecedores em Excel",
+    "Quero a relação dos contratos e dos processos com prazos",
+    "Mostre o catálogo de produtos e serviços",
+    "Quantos leads e pedidos de venda temos?",
+    "Preciso da lista de contas a pagar e cobranças",
+  ]) {
+    assert.equal(c.voiceCommandRequiresReview(phrase), true, phrase);
+  }
+});
+
+test("operational speech waits for manual approval even without a module name", () => {
+  const { context: c } = setup();
+  for (const phrase of [
+    "Agende uma visita para segunda",
+    "Reagende a reunião para amanhã",
+    "Aprove esta proposta",
+    "Pague o boleto",
+    "Transfira o saldo",
+    "Configure o aplicativo",
+    "Desative esse recurso",
+    "Formate o disco",
+    "Compartilhe esse arquivo",
+    "Cancele a operação",
+  ]) {
+    assert.equal(c.voiceCommandRequiresReview(phrase), true, phrase);
+  }
+});
+
 test("normal voice conversation remains hands-free", () => {
   const { context: c } = setup();
   assert.equal(c.voiceCommandRequiresReview("Bom dia Celsius, tudo bem?"), false);

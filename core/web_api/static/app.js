@@ -5450,7 +5450,12 @@ function voiceCommandRequiresReview(transcript) {
   const words = String(transcript || "").normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9]+/g, " ").trim();
-  return /\b(agenda|compromissos?|estoque|inventario|planilhas?|xlsx|excel|clientes?|fornecedores?|orcamentos?|relatorios?|produtos?|pedidos?|financeir[oa]s?|pagamentos?|cadastrar|cadastre|registrar|registre|entrada|baixa|saida|remover|remova|excluir|exclua|apagar|apague|deletar|delete|atualizar|atualize|alterar|altere|enviar|envie|autorizar|autorizo|confirmo|executar|execute|rodar|rode|instalar|instale|desligar|desligue|reiniciar|reinicie|renomear|renomeie|cancelar|cancele|mover|mova|salvar|salve)\b/.test(words);
+  // Cover all current commercial modules and operational requests. A missed
+  // keyword must never be taken as backend permission to write: server checks
+  // still apply even when a transcription is sent to chat.
+  const business = /\b(agenda|agendas|compromissos?|tarefas?|lembretes?|estoque|inventarios?|planilhas?|xlsx|excel|clientes?|fornecedores?|orcamentos?|propostas?|cotacoes?|relatorios?|produtos?|servicos?|catalogos?|pedidos?|processos?|prazos?|contratos?|financeir[oa]s?|pagamentos?|cobrancas?|faturas?|notas? fiscais?|transacoes?|receitas?|despesas?|faturamento|vendas?|compras?|caixa|saldos?|movimentacoes?|leads?|crm)\b/.test(words);
+  const operation = /\b(cadastrar|cadastre|registrar|registre|agendar|agende|reagendar|reagende|entrada|baixa|saida|remover|remova|excluir|exclua|apagar|apague|deletar|delete|atualizar|atualize|alterar|altere|enviar|envie|compartilhar|compartilhe|autorizar|autorizo|confirmo|executar|execute|rodar|rode|instalar|instale|desinstalar|desinstale|desligar|desligue|reiniciar|reinicie|renomear|renomeie|cancelar|cancele|mover|mova|salvar|salve|pagar|pague|transferir|transfira|aprovar|aprove|reprovar|reprove|ativar|ative|desativar|desative|configurar|configure|formatar|formate)\b/.test(words);
+  return business || operation;
 }
 
 function hideVoiceReview({ discard = false } = {}) {
@@ -5595,7 +5600,8 @@ function spokenInventoryDecision(transcript) {
     showToast("Nao ha confirmacao pendente para essa movimentacao.", "error");
     return false;
   }
-  pending[0].dataset.resolved = "true";
+  // Speech recognition is not final user approval. Keep the card actionable
+  // until a person explicitly confirms on screen or uses its buttons.
   return (matched[1] === "recuso" || matched[1] === "cancelo" ? "CANCELAR " : "AUTORIZAR ") +
     pending[0].dataset.code;
 }
@@ -5659,7 +5665,7 @@ async function stopVoiceInput({ send = true } = {}) {
     setVoiceInputStatus(`Entendido: ${data.transcript}`);
     state.voiceInputBusy = false;
     updateSendState();
-    if (decision === null && voiceCommandRequiresReview(data.transcript)) {
+    if (decision !== null || voiceCommandRequiresReview(data.transcript)) {
       pauseJarvisConversation();
       showVoiceReview();
       return;
@@ -5799,8 +5805,8 @@ async function startVoiceInput({ jarvis = false, continuous = false, bargeIn = f
     state.voiceInputRecording = true;
     if (!bargeIn) setJarvisMode("listening");
     elements.voiceInputButton.classList.add("recording");
-    elements.voiceInputButton.setAttribute("aria-label", "Parar e enviar pergunta por audio");
-    elements.voiceInputButton.title = "Parar e enviar";
+    elements.voiceInputButton.setAttribute("aria-label", "Parar e transcrever fala");
+    elements.voiceInputButton.title = "Parar e transcrever";
     if (!bargeIn) setVoiceInputStatus("Ouvindo... fale e aguarde, ou toque novamente para enviar.");
     if (!continuous) state.voiceInputTimer = window.setTimeout(() => stopVoiceInput(), 20000);
   } catch (error) {

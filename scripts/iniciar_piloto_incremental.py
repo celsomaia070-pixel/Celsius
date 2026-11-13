@@ -108,7 +108,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", default="piloto-001")
     parser.add_argument("--smoke", action="store_true", help="Verifica /app e encerra.")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--qa-explicit-access",
+        action="store_true",
+        help="Exige permissao explicita por modulo, somente em perfil qa-*.",
+    )
     args = parser.parse_args(argv)
+    if args.qa_explicit_access and not args.profile.startswith("qa-"):
+        parser.error("--qa-explicit-access requer perfil qa-* isolado.")
     try:
         scratch = profile_path(args.profile)
     except ValueError as exc:
@@ -117,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     audit: dict = {}
     offline_controls(audit)
     cfg = config(scratch)
+    if args.qa_explicit_access:
+        cfg.agent.explicit_module_access = True
     registry._settings = cfg
     server = LocalWebApiServer(settings=cfg, host="127.0.0.1", port=available_port())
     if not server.start(timeout=30):

@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from scripts.iniciar_piloto_incremental import profile_path
+from scripts.iniciar_piloto_incremental import main, profile_path
+
+
+def test_explicit_module_access_switch_is_restricted_to_qa_profiles():
+    with pytest.raises(SystemExit) as exc:
+        main(["--profile", "piloto-001", "--qa-explicit-access", "--smoke"])
+    assert exc.value.code == 2
 
 
 @pytest.mark.parametrize(
