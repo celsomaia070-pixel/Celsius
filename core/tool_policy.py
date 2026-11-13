@@ -157,6 +157,11 @@ _POLICIES: dict[str, ToolPolicy] = {
         "Gera relatório privado XLSX com propostas autorizadas sem alterá-las.",
         semantic_guard=False,
     ),
+    "gerar_relatorio_fornecedores_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Gera XLSX privado com fornecedores autorizados sem modificar cadastros.",
+        semantic_guard=False,
+    ),
     "gerar_documento_local": ToolPolicy(
         Risk.DERIVED, "Gera um documento novo sem sobrescrever o arquivo de origem."
     ),

@@ -97,6 +97,7 @@ READ_BUSINESS = (
     "exportar_agenda_excel",
     "gerar_relatorio_clientes_excel",
     "gerar_relatorio_orcamentos_excel",
+    "gerar_relatorio_fornecedores_excel",
 )
 WRITE_BUSINESS = (
     "cadastrar_cliente",

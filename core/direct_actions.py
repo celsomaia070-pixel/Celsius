@@ -225,6 +225,19 @@ def agenda_excel_arguments(text: str) -> dict | None:
     return {} if any(re.fullmatch(pattern, words) for pattern in patterns) else None
 
 
+def suppliers_report_excel_arguments(text: str) -> dict | None:
+    """Only explicit full supplier reports in Excel; no hidden filters or actions."""
+    words = _read_words(text)
+    pattern = (
+        r"(?:gere|gerar|crie|criar|faca|produza|emita) "
+        r"(?:(?:um|o) )?relatorio (?:(?:geral|executivo|completo) )?"
+        r"(?:(?:de|dos|sobre) )?(?:(?:meus|os|todos os) )?"
+        r"fornecedores(?: cadastrados)? "
+        r"(?:(?:em|no formato|para) )?(?:excel|xlsx)"
+    )
+    return {} if re.fullmatch(pattern, words) else None
+
+
 def quotes_report_excel_arguments(text: str) -> dict | None:
     """Only explicit, unfiltered quote exports in Excel; never compound commands."""
     words = _read_words(text)

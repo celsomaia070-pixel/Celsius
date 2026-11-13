@@ -788,6 +788,66 @@ def _abrir_url(target_url: str) -> str | ToolResult:
 # ── Estoque tool functions ────────────────────────────────────
 
 
+def _tool_gerar_relatorio_fornecedores_excel() -> ToolResult:
+    """Export the complete authorized supplier list with private chat delivery."""
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.module_access_context import remember_output
+    from core.relationships import get_relationship_service
+    from core.suppliers_xlsx import MAX_SUPPLIERS, write_suppliers_workbook
+
+    tool = "gerar_relatorio_fornecedores_excel"
+    filename = "relatorio-fornecedores-celsius.xlsx"
+    check_control()
+    suppliers = get_relationship_service().list_suppliers()
+    if not suppliers:
+        return ToolResult.success(
+            tool,
+            "Não há fornecedores cadastrados na base local. Não gerei relatório vazio.",
+        )
+    if len(suppliers) > MAX_SUPPLIERS:
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_SUPPLIERS} fornecedores; exportação parcial recusada.",
+        )
+    root = Path(get_settings().data_dir)
+    cache = root / "cache"
+    directory = cache / "supplier_reports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (root, cache, directory)
+    ):
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.PERMISSION,
+            "Pasta de relatórios com redirecionamento não autorizado.",
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / f"fornecedores-{uuid.uuid4().hex}.xlsx"
+    count = write_suppliers_workbook(suppliers, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, filename)
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            tool,
+            f"Relatório Excel de fornecedores gerado com {count} cadastro(s) autorizado(s). "
+            f"Anexo privado disponível no chat: {filename}.",
+        )
+    if output_delivery_active():
+        output.unlink(missing_ok=True)
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.EXECUTION,
+            "O relatório foi gerado, mas não foi possível anexá-lo ao chat.",
+        )
+    return ToolResult.success(
+        tool, f"Relatório de fornecedores com {count} cadastro(s) salvo localmente: {output}"
+    )
+
+
 def _tool_gerar_relatorio_orcamentos_excel() -> ToolResult:
     """Export complete authorized quotes into a private business XLSX."""
     from core.chat_outputs import output_delivery_active, register_output
@@ -2252,6 +2312,16 @@ REGISTRO_FERRAMENTAS = [
         funcao=_tool_abrir_no_navegador,
     ),
     # ── Estoque ────────────────────────────────────────────────
+    Ferramenta(
+        nome="gerar_relatorio_fornecedores_excel",
+        descricao=(
+            "Gera relatório privado XLSX de fornecedores autorizados, com "
+            "situação, categorias e dados comerciais selecionados. "
+            "Não modifica fornecedores nem inventa registros."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_relatorio_fornecedores_excel,
+    ),
     Ferramenta(
         nome="gerar_relatorio_orcamentos_excel",
         descricao=(

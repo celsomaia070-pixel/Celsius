@@ -18,6 +18,7 @@ from core.direct_actions import (
     simple_memory_lookup,
     simple_news_query,
     student_report_arguments,
+    suppliers_report_excel_arguments,
     youtube_open_arguments,
 )
 from core.message_intent import MessageIntent, classify_intent
@@ -131,6 +132,13 @@ def plan_turn(
         intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
         return TurnPlan(
             intent, sources, "read", "gerar_relatorio_orcamentos_excel", source="quotes"
+        )
+    if suppliers_report_excel_arguments(text) is not None and (
+        "suppliers" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "read", "gerar_relatorio_fornecedores_excel", source="suppliers"
         )
     if (
         not intent.explicit_task

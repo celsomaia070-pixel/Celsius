@@ -138,7 +138,11 @@ _SOURCE_TOOLS = {
         "consultar_totais_clientes",
         "gerar_relatorio_clientes_excel",
     },
-    "suppliers": {"listar_fornecedores", "cadastrar_fornecedor"},
+    "suppliers": {
+        "listar_fornecedores",
+        "cadastrar_fornecedor",
+        "gerar_relatorio_fornecedores_excel",
+    },
     "products_services": {"listar_produtos_servicos", "cadastrar_produto_servico"},
     "quotes": {
         "listar_orcamentos",
@@ -251,6 +255,7 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
                 "gerar_resumo_estoque_excel",
                 "gerar_relatorio_clientes_excel",
                 "gerar_relatorio_orcamentos_excel",
+                "gerar_relatorio_fornecedores_excel",
             }
         )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")
