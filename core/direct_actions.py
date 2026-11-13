@@ -209,6 +209,22 @@ def inventory_list_with_movements(text: str) -> bool:
     )
 
 
+def agenda_excel_arguments(text: str) -> dict | None:
+    """Only exact requests to export the user's agenda, never compound writes."""
+    words = _read_words(text)
+    patterns = (
+        r"(?:gere|gerar|crie|criar|monte|montar|faca|fazer) "
+        r"(?:(?:um|uma|a) )?planilha(?: (?:excel|xlsx))? "
+        r"(?:da|de|dos|com os|com) (?:(?:minha|meus) )?"
+        r"(?:agenda|compromissos)(?: (?:da|de) (?:minha )?agenda)?",
+        r"(?:exporte|exportar) (?:(?:a|minha) )?agenda "
+        r"(?:para|em|como) (?:excel|xlsx|planilha(?: excel)?)",
+        r"(?:gere|crie|faca) (?:um )?arquivo (?:excel|xlsx) "
+        r"(?:da|de|com os|com) (?:(?:minha|meus) )?(?:agenda|compromissos)",
+    )
+    return {} if any(re.fullmatch(pattern, words) for pattern in patterns) else None
+
+
 def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
     if re.fullmatch(
@@ -248,7 +264,7 @@ def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     listing = r"(?:liste|listar|mostre|mostrar|exiba|exibir|consulte|consultar|veja|traga)"
     for source, tool, target in targets:
         if re.fullmatch(
-            rf"(?:{listing} (?:(?:todos|todas) )?(?:(?:os|as) )?(?:(?:meus|minhas|meu) )?"
+            rf"(?:{listing} (?:(?:todos|todas) )?(?:(?:o|a|os|as) )?(?:(?:meus|minhas|meu) )?"
             rf"(?:{target})|quais (?:sao )?(?:(?:os|as) )?(?:(?:meus|minhas) )?(?:{target}))"
             r"(?: (?:eu )?tenho| (?:estao )?(?:cadastrados|cadastradas|registrados|registradas|disponiveis))?",
             words,

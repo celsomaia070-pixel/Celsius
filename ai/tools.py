@@ -1036,6 +1036,65 @@ def _tool_gerar_relatorio_local(
     )
 
 
+def _tool_exportar_agenda_excel() -> ToolResult:
+    """Export all authorized agenda records into a downloadable workbook."""
+    from core.agenda import get_agenda_service
+    from core.agenda_xlsx import MAX_EVENTS, write_agenda_workbook
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.module_access_context import remember_output
+
+    check_control()
+    events = get_agenda_service().list_events(include_done=True)
+    if not events:
+        return ToolResult.success(
+            "exportar_agenda_excel",
+            "Nenhum compromisso cadastrado na agenda local. Não gerei planilha vazia.",
+        )
+    if len(events) > MAX_EVENTS:
+        return ToolResult.failure(
+            "exportar_agenda_excel",
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_EVENTS} compromissos; exportação integral não realizada.",
+        )
+
+    data_root = Path(get_settings().data_dir)
+    cache_root = data_root / "cache"
+    output_root = cache_root / "agenda_exports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (data_root, cache_root, output_root)
+    ):
+        return ToolResult.failure(
+            "exportar_agenda_excel",
+            ToolErrorCode.PERMISSION,
+            "A pasta da agenda contém um redirecionamento não autorizado.",
+        )
+    output_root.mkdir(parents=True, exist_ok=True)
+    output = output_root / f"agenda-{uuid.uuid4().hex}.xlsx"
+    total = write_agenda_workbook(events, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, "agenda-celsius.xlsx")
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            "exportar_agenda_excel",
+            f"Planilha Excel da agenda gerada com {total} compromisso(s) reais "
+            "da agenda local. Arquivo anexado à conversa: agenda-celsius.xlsx.",
+        )
+    if output_delivery_active():
+        return ToolResult.failure(
+            "exportar_agenda_excel",
+            ToolErrorCode.EXECUTION,
+            "Não foi possível anexar a planilha ao chat. Nenhum download foi anunciado.",
+        )
+    return ToolResult.success(
+        "exportar_agenda_excel",
+        f"Planilha da agenda com {total} compromisso(s) gerada localmente: {output}",
+    )
+
+
 def _tool_listar_agenda(
     dias: int = 14,
     todos: bool = False,
@@ -2257,6 +2316,15 @@ REGISTRO_FERRAMENTAS = [
             },
         },
         funcao=_tool_listar_agenda,
+    ),
+    Ferramenta(
+        nome="exportar_agenda_excel",
+        descricao=(
+            "Exporta todos os compromissos autorizados da agenda local "
+            "para planilha XLSX real e anexável ao chat, sem alterar registros."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_exportar_agenda_excel,
     ),
     Ferramenta(
         nome="criar_compromisso_agenda",

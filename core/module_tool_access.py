@@ -135,7 +135,12 @@ _SOURCE_TOOLS = {
     "products_services": {"listar_produtos_servicos", "cadastrar_produto_servico"},
     "quotes": {"listar_orcamentos", "cadastrar_orcamento", "consultar_totais_orcamentos"},
     "cases_deadlines": {"listar_processos_prazos", "cadastrar_processo_prazo"},
-    "agenda": {"listar_agenda", "criar_compromisso_agenda", "marcar_lembrete_agenda"},
+    "agenda": {
+        "listar_agenda",
+        "exportar_agenda_excel",
+        "criar_compromisso_agenda",
+        "marcar_lembrete_agenda",
+    },
     "memory": {"salvar_memoria", "buscar_memoria"},
     "knowledge": {
         "indexar_documento",
@@ -226,7 +231,7 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
     if name in _TOOL_SOURCES:
         # O relatório cria só uma saída derivada; não modifica a biblioteca consultada.
         read = name.startswith(("listar_", "buscar_", "itens_", "historico_", "consultar_")) or (
-            name == "gerar_relatorio_alunos_documentos"
+            name in {"gerar_relatorio_alunos_documentos", "exportar_agenda_excel"}
         )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")
     elif name in {"executar_codigo", "criar_editar_arquivo", "abrir_no_navegador"}:

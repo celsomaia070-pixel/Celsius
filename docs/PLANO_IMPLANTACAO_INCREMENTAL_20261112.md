@@ -24,8 +24,8 @@ Entregar funcionalidades utilizáveis do Celsius com frequência, sem esperar a 
 | --- | --- | --- | --- |
 | P0 | Inventário e plano retomável; separação de ambiente e dados | Caminhos, branch, riscos e retomada registrados | Concluído |
 | P1 | **Celsius Piloto** aberto em navegador na mesma interface web, com base local persistente e isolada | HTTP 200, login, agenda, clientes e orçamento navegáveis, reinício sem perder dados fictícios, ausência de erro JS relevante | Validado localmente (piloto; não produção) |
-| P2 | Chat aciona consultas reais a agenda e estoque | Resposta extraída de registros fictícios; permissões; contagens corretas; sem LLM falsamente alegado | Pendente |
-| P3 | Planilhas/relatórios a partir dos módulos | Arquivo .xlsx real e verificável, aparecendo no chat e baixável; sem link fictício; vínculo à conta | Pendente |
+| P2 | Chat aciona consultas reais a agenda e estoque | Resposta extraída de registros fictícios; permissões; contagens corretas; sem LLM falsamente alegado | **Validado no piloto Chrome com e sem autorização** |
+| P3 | Planilhas/relatórios a partir dos módulos | Arquivo .xlsx real e verificável, aparecendo no chat e baixável; sem link fictício; vínculo à conta | **Agenda XLSX validada no piloto; outros relatórios pendentes** |
 | P4 | Voz integrada aos fluxos empresariais | Transcrição e confirmação na interface, dados fictícios, sem escrita silenciosa, testes no hardware | Pendente |
 | P5 | Promoção gradual para instalação principal | Backup verificável, cherry-pick somente do pacote homologado no piloto, teste de regressão e rollback | Bloqueada pelos riscos da árvore principal |
 | P6 | Homologação para produção e clientes | CI Windows/Ubuntu, segurança de dependências, distribuição repetível, restauração e cancelamento nativo | Bloqueada |
@@ -46,10 +46,13 @@ Entregar funcionalidades utilizáveis do Celsius com frequência, sem esperar a 
 - Árvore principal: `E:\PythonProjectCELSIUS`, branch `agent/consolida-web-seguranca`, HEAD `db5f8ac`, com vários arquivos modificados/não rastreados. **NÃO alterar nem limpar**.
 - `main` remota conferida em `c536c4f5a6ecb1886f9b2463521ca8ab8924442a`.
 - PR #18: aberto, em rascunho; PR #17 aberto; nenhum merge realizado nesta trilha.
-- Conclusão: **P0 concluído, P1 validado em navegador e após reinício** com dados fictícios; P2 pendente. O piloto **não** substitui a versão principal instalada.
+- Conclusão: **P0 e P1 concluídos; P2 validada no Chrome real; P3 exportação XLSX da agenda validada no Chrome real**, incluindo arquivo baixado e conferido com openpyxl. Outros relatórios de P3 ainda pendentes. O piloto **não** substitui a versão principal instalada.
 - Atalho de execução: `ABRIR_CELSIUS_PILOTO.cmd` no worktree comercial; abre `scripts/iniciar_piloto_incremental.py` com perfil persistente `piloto-001`, IP `127.0.0.1`, segurança de ensaio offline e módulos empresariais habilitados.
 - Base QA separada: `.tmp/implantacao-incremental/qa-gestao-001` (criada pelo teste em Chrome); base inicial do usuário: `.tmp/implantacao-incremental/piloto-001`.
 - O ensaio QA registrou login, cliente, compromisso, orçamento e persistência em recarga. O verificador `scripts/validar_retomada_piloto.py` reabriu a mesma base com o **novo launcher** e confirmou novamente os quatro registros na interface após reinício do servidor. Nenhum dado real foi utilizado.
+- Execução P2/P3 reproduzida em dois perfis QA sintéticos: `qa-chat-p2-004` e `qa-chat-p2-005`. No segundo perfil, **P2=pass e P3=pass**, sem carregar modelo. O arquivo XLSX da agenda foi obtido por download autenticado e conferido com openpyxl após o reinício do servidor.
+- Regressão ampliada local: 478 aprovados/1 falhou (teste legado de entrega de modelo DOCX); a falha permanece aberta e não foi ocultada. Cinco contratos de fonte, Ruff, compilações e verificadores requirements/lock passaram. CI hospedado continua dependente de liberação de cobrança.
+- Commit(s) do pacote P2/P3: registrar `git log -1` ao retomar; verificar branch remota antes de qualquer novo push.
 
 ## Comandos de retomada (PowerShell no Windows)
 
@@ -66,6 +69,24 @@ E:\PythonProjectCELSIUS\.venv\Scripts\python.exe scripts\iniciar_piloto_incremen
 
 O perfil `piloto-001` fica em `.tmp/implantacao-incremental/piloto-001`; usar o mesmo perfil retoma seus dados fictícios, sem tocar em `E:\PythonProjectCELSIUS\data`. Para iniciar outro cenário, usar outro identificador, por exemplo `piloto-002`. Sem reiniciar o servidor antigo na mesma base.
 
+## Uso das novas funcionalidades no piloto
+
+1. Iniciar `ABRIR_CELSIUS_PILOTO.cmd` no diretório comercial e entrar com **conta fictícia**.
+2. Registrar um compromisso futuro na área Tarefas/Agenda e um produto de teste no Estoque.
+3. Na conversa, pedir `acesse agenda e liste meus compromissos` ou `acesse estoque e liste o estoque`; conferir os registros reais da base de teste. Sem acesso, deve negar a consulta.
+4. Pedir `acesse agenda e gere uma planilha de minha agenda`; o chat deverá anexar `agenda-celsius.xlsx` com os compromissos armazenados, sem precisar do LLM. Uma agenda vazia resulta em aviso honesto sem arquivo vazio.
+5. O arquivo é oferecido pelo sistema de anexos privados do Celsius. A permissão de receber arquivos XLSX **não** habilita upload de XLSX; as permissões de módulos e de proprietário seguem necessárias.
+
+Reexecutar as verificações de navegador usando uma base **QA nova** para a P2 e a mesma para a P3:
+
+```powershell
+cd E:\PythonProjectCELSIUS\Celsius-comercial-20261106
+E:\PythonProjectCELSIUS\.venv\Scripts\python.exe scripts\validar_chat_empresarial_p2.py --profile qa-chat-p2-005
+E:\PythonProjectCELSIUS\.venv\Scripts\python.exe scripts\validar_agenda_excel_p3.py --profile qa-chat-p2-005
+```
+
+Usar outro identificador novo em execuções futuras: o script P2 rejeita perfis QA já preenchidos para evitar confusão com dados anteriores. Nenhum teste deve ser executado na pasta principal `data` do Celsius.
+
 ## Evidências e diário
 
 | Momento | Implementação | Testes realizados | Resultado | Próxima ação |
@@ -75,6 +96,10 @@ O perfil `piloto-001` fica em `.tmp/implantacao-incremental/piloto-001`; usar o 
 | 12/11 P1 UI | Cliente, agenda, orçamento e login na interface Chrome real | `validacao_ui_20261112.json`, seis passos, nenhum erro JS | Aprovado; registros após reload | Verificar reinício do servidor |
 | 12/11 P1 reinício | Retomar o mesmo perfil QA no novo launcher | `validacao_retomada.json`, login e 3 registros conferidos no navegador após restart | Aprovado; quatro passos sem erro | P2: chat consulta agenda e estoque com permissões |
 | 12/11 regressão | Piloto, agenda e roteamento; requisitos e lock | 252/252 pytest; Ruff; formatação; geradores `--check`; `git diff --check` | Aprovados localmente, sem substituir CI Ubuntu | Commit/push do pacote P1 |
+| 12/11 P2 UI | Comandos de agenda e estoque com autorização; negação sem acesso; respostas reais no chat | `.tmp/implantacao-incremental/qa-chat-p2-004/p2_chat_e2e_report.json`; Chrome + 10 testes de contratos | Sete verificações, sem erros; nenhuma das quatro consultas precisou de LLM | P3 XLSX real da agenda |
+| 12/11 P3 UI | `exportar_agenda_excel`, validação de dados, anexo do chat, download autenticado | `.tmp/implantacao-incremental/qa-chat-p2-004/p3_xlsx_e2e_report.json`; 6 etapas Chrome; testes `test_agenda_excel_p3.py` | Aprovado; 1 compromisso fictício lido da base e conferido no XLSX; acesso sem permissão negado; uploads não foram liberados para XLSX | Expandir P3 para estoque e relatórios |
+| 12/11 P2/P3 repetição | Nova base de teste `qa-chat-p2-005` | `p2_chat_e2e_report.json` e `p3_xlsx_e2e_report.json` na mesma base QA; Chrome e download HTTP | **P2=pass, P3=pass**, sem erros; 1 linha de compromisso existente no Excel | Registrar commits, ampliar planilhas e voz |
+| 12/11 regressão ampliada | P2/P3 + testes legados de chat, políticas, agenda, download e ferramentas | 479 testes coletados: **478 aprovados e 1 falhou** (`test_template_request_delivers_download_even_when_model_only_drafts_in_chat`); repetição isolada também falhou/travou | **Não homologar suíte geral**. O ensaio usou cargas de embedding demoradas; alteração experimental do timeout no teste foi revertida. Falha permanece para diagnóstico separado | Rodar gates de fonte, registrar pendência e manter produção bloqueada |
 
 ## Checklist ao encerrar cada sessão
 
@@ -87,4 +112,4 @@ O perfil `piloto-001` fica em `.tmp/implantacao-incremental/piloto-001`; usar o 
 
 ## Próxima ação concreta
 
-**P2**: verificar a solicitação real pelo chat de leitura de compromissos, com autorização explícita do módulo agenda e teste de resposta que reflita os registros da conta fictícia; repetir com conta sem permissão e confirmar recusa. Depois validar estoque e vínculo entre resposta e módulo. O pedido `gere planilha da minha agenda` ficará em P3: deve produzir XLSX baixável com os registros da agenda, sem fingir que uma planilha vazia representa exportação. Não promover à árvore principal antes de isolar suas alterações locais.
+**Próxima implementação:** ampliar P3 para planilhas de estoque e relatórios empresariais, reaproveitando a entrega autenticada e validando com dados fictícios. A seguir P4: comandos de voz para as mesmas consultas e exportações, sem escrita silenciosa. Em paralelo, investigar isoladamente o teste legado `tests/test_chat_outputs.py::test_template_request_delivers_download_even_when_model_only_drafts_in_chat` que não concluiu dentro do prazo da regressão; não confundir com a exportação XLSX que passou no Chrome. A promoção P5 ao Celsius principal depende de preservar e isolar suas alterações locais, não de um merge amplo dos PRs.

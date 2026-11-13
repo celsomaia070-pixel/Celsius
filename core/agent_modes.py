@@ -92,6 +92,7 @@ READ_BUSINESS = (
     "listar_processos_prazos",
     "listar_produtos_servicos",
     "listar_agenda",
+    "exportar_agenda_excel",
 )
 WRITE_BUSINESS = (
     "cadastrar_cliente",

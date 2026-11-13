@@ -132,6 +132,11 @@ _POLICIES: dict[str, ToolPolicy] = {
     "gerar_relatorio_local": ToolPolicy(
         Risk.DERIVED, "Gera um relatorio novo na pasta de relatorios; nao sobrescreve nada."
     ),
+    "exportar_agenda_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Lê compromissos autorizados e gera XLSX novo sem modificar a agenda.",
+        semantic_guard=False,
+    ),
     "gerar_documento_local": ToolPolicy(
         Risk.DERIVED, "Gera um documento novo sem sobrescrever o arquivo de origem."
     ),

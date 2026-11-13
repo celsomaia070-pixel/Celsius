@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from core.direct_actions import (
+    agenda_excel_arguments,
     direct_tool_allowed,
     inventory_list_with_movements,
     inventory_report_arguments,
@@ -100,6 +101,9 @@ def plan_turn(
             return TurnPlan(intent, sources, path, tool, tuple(args.items()), source)
     if has_attachment:
         return TurnPlan(intent, sources)
+    if agenda_excel_arguments(text) is not None and ("agenda" in sources or allow_unscoped_reads):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(intent, sources, "read", "exportar_agenda_excel", source="agenda")
     if (
         not intent.explicit_task
         and inventory_list_with_movements(text)

@@ -180,7 +180,9 @@ class ChatCoordinator:
         # da conversa, ao contrário dos envios temporários acima.
         self.outputs = OutputAttachmentStore(
             root=Path(settings.data_dir) / "chat_outputs",
-            allowed_extensions=set(settings.all_extensions),
+            # Generated XLSX files are validated independently. Do not widen
+            # the allowed extensions for uploads from the browser.
+            allowed_extensions=set(settings.all_extensions) | {".xlsx"},
             max_bytes=max(1, int(settings.max_file_size_mb)) * 1024 * 1024,
         )
         self._responder = responder or self._default_responder
