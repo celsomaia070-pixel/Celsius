@@ -200,6 +200,9 @@ const elements = {
   sendButton: document.querySelector("#send-button"),
   voiceInputButton: document.querySelector("#voice-input-button"),
   voiceInputStatus: document.querySelector("#voice-input-status"),
+  voiceReview: document.querySelector("#voice-review"),
+  voiceReviewConfirm: document.querySelector("#voice-review-confirm"),
+  voiceReviewCancel: document.querySelector("#voice-review-cancel"),
   composerDefaultNote: document.querySelector("#composer-default-note"),
   attachButton: document.querySelector("#attach-button"),
   fileInput: document.querySelector("#file-input"),
@@ -5232,6 +5235,9 @@ function resumeBackgroundChat(conversationId) {
 
 function resetConversation() {
   if (!parkActiveChat()) return;
+  // A voice draft belongs to the original turn; do not carry unconfirmed
+  // transcriptions into a fresh conversation.
+  if (elements.voiceReview && !elements.voiceReview.hidden) hideVoiceReview({ discard: true });
   state.chatNavigationSequence += 1;
   stopSpeech();
   state.conversationId = "";
@@ -5438,6 +5444,31 @@ function setVoiceInputStatus(text = "") {
   elements.composerDefaultNote.hidden = Boolean(text);
 }
 
+function voiceCommandRequiresReview(transcript) {
+  // Business reads, exports and possible writes require visual confirmation.
+  // Do not interpret speech as authorization for any operation.
+  const words = String(transcript || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ").trim();
+  return /\b(agenda|compromissos?|estoque|inventario|planilhas?|xlsx|excel|clientes?|fornecedores?|orcamentos?|relatorios?|produtos?|pedidos?|financeir[oa]s?|pagamentos?|cadastrar|cadastre|registrar|registre|entrada|baixa|saida|remover|remova|excluir|exclua|apagar|apague|deletar|delete|atualizar|atualize|alterar|altere|enviar|envie|autorizar|autorizo|confirmo|executar|execute|rodar|rode|instalar|instale|desligar|desligue|reiniciar|reinicie|renomear|renomeie|cancelar|cancele|mover|mova|salvar|salve)\b/.test(words);
+}
+
+function hideVoiceReview({ discard = false } = {}) {
+  elements.voiceReview.hidden = true;
+  if (discard) {
+    elements.input.value = "";
+    autoResizeInput();
+    updateSendState();
+    setVoiceInputStatus("Transcrição descartada. Nada foi enviado.");
+  }
+}
+
+function showVoiceReview() {
+  elements.voiceReview.hidden = false;
+  setVoiceInputStatus("Transcrição pendente. Revise e confirme o envio.");
+  elements.input.focus();
+}
+
 function voiceInputRms(samples) {
   let sum = 0;
   for (let index = 0; index < samples.length; index += 1) sum += samples[index] ** 2;
@@ -5618,7 +5649,9 @@ async function stopVoiceInput({ send = true } = {}) {
       pauseJarvisConversation();
       elements.input.value += data.transcript ? `\n${data.transcript}` : "";
       autoResizeInput();
-      setVoiceInputStatus("Sua fala foi acrescentada ao rascunho. Revise e envie quando desejar.");
+      state.voiceInputBusy = false;
+      showVoiceReview();
+      updateSendState();
       return;
     }
     elements.input.value = decision || data.transcript || "";
@@ -5626,6 +5659,12 @@ async function stopVoiceInput({ send = true } = {}) {
     setVoiceInputStatus(`Entendido: ${data.transcript}`);
     state.voiceInputBusy = false;
     updateSendState();
+    if (decision === null && voiceCommandRequiresReview(data.transcript)) {
+      pauseJarvisConversation();
+      showVoiceReview();
+      return;
+    }
+    hideVoiceReview();
     if (elements.input.value.trim()) {
       if (interruptedTurn && state.busy) {
         // Esperar o cancelamento do turno anterior antes de enviar o novo.
@@ -5788,6 +5827,8 @@ async function sendMessage() {
   }
   const typedMessage = elements.input.value.trim();
   if (!typedMessage && !state.files.length) return;
+  // Click/Enter from a visible preview is deliberate user confirmation.
+  hideVoiceReview();
   state.jarvisSuppressSpeechUntilNextTurn = false;
   if (state.jarvisMicrophoneOwned && state.voiceInputBusy) cancelVoiceInput();
   const message = typedMessage || "Analise o arquivo anexado.";
@@ -6352,6 +6393,8 @@ function bindEvents() {
   elements.jarvisToggle.addEventListener("change", () => setJarvisEnabled(elements.jarvisToggle.checked));
   elements.sendButton.addEventListener("click", sendMessage);
   elements.voiceInputButton.addEventListener("click", startVoiceInput);
+  elements.voiceReviewConfirm.addEventListener("click", () => void sendMessage());
+  elements.voiceReviewCancel.addEventListener("click", () => hideVoiceReview({ discard: true }));
   elements.input.addEventListener("input", autoResizeInput);
   elements.input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

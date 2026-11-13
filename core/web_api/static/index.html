@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="/app/assets/app.css?v=20261018.jarvis-background-2">
     <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261018.welcome-centered-1">
     <link rel="stylesheet" href="/app/assets/appearance.css?v=20261015.1">
-    <link rel="stylesheet" href="/app/assets/composer.css?v=20261015.1">
+    <link rel="stylesheet" href="/app/assets/composer.css?v=20261113.p4-voice-review-1">
     <link rel="stylesheet" href="/app/assets/response-actions.css?v=20261015.2">
     <link rel="stylesheet" href="/app/assets/jarvis-orb.css?v=20261018.theme-adaptive-1">
   </head>
@@ -823,6 +823,14 @@
               </button>
               <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Mais opções: modelo e voz" title="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
             </div>
+            <div class="voice-review" id="voice-review" role="group"
+                 aria-label="Revisar comando transcrito antes de enviar" hidden>
+              <span class="voice-review-hint">Comando reconhecido. Confira o texto acima antes de enviar.</span>
+              <div class="voice-review-actions">
+                <button type="button" id="voice-review-cancel" class="voice-review-cancel">Descartar</button>
+                <button type="button" id="voice-review-confirm" class="voice-review-confirm">Confirmar envio</button>
+              </div>
+            </div>
               <details class="work-autonomy" id="work-autonomy" hidden>
                 <summary class="work-autonomy-summary">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
@@ -1603,7 +1611,7 @@
     <script src="/app/assets/jarvis-orb.js?v=20261018.theme-adaptive-1" defer></script>
     <script src="/app/assets/home-waves.js?v=20261018.1" defer></script>
     <script src="/app/assets/voice-turn.js?v=20261018.2" defer></script>
-    <script src="/app/assets/app.js?v=20261027.document-completion-1" defer></script>
+    <script src="/app/assets/app.js?v=20261113.p4-voice-review-1" defer></script>
     <script src="/app/assets/response-actions.js?v=20261018.jarvis-barge-meteors-1" defer></script>
     <script src="/app/assets/celsius-home.js?v=20261018.welcome-dynamic-1" defer></script>
   </body>

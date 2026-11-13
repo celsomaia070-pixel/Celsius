@@ -26,7 +26,7 @@ Entregar funcionalidades utilizáveis do Celsius com frequência, sem esperar a 
 | P1 | **Celsius Piloto** aberto em navegador na mesma interface web, com base local persistente e isolada | HTTP 200, login, agenda, clientes e orçamento navegáveis, reinício sem perder dados fictícios, ausência de erro JS relevante | Validado localmente (piloto; não produção) |
 | P2 | Chat aciona consultas reais a agenda e estoque | Resposta extraída de registros fictícios; permissões; contagens corretas; sem LLM falsamente alegado | **Validado no piloto Chrome com e sem autorização** |
 | P3 | Planilhas/relatórios a partir dos módulos | Arquivo .xlsx real e verificável, aparecendo no chat e baixável; sem link fictício; vínculo à conta | **Agenda e estoque XLSX validados no piloto; relatórios adicionais pendentes** |
-| P4 | Voz integrada aos fluxos empresariais | Transcrição e confirmação na interface, dados fictícios, sem escrita silenciosa, testes no hardware | Pendente |
+| P4 | Voz integrada aos fluxos empresariais | Transcrição e confirmação na interface, dados fictícios, sem escrita silenciosa, testes no hardware | **Interface e módulos validados no Chrome com transcrição simulada; microfone/STT reais pendentes** |
 | P5 | Promoção gradual para instalação principal | Backup verificável, cherry-pick somente do pacote homologado no piloto, teste de regressão e rollback | Bloqueada pelos riscos da árvore principal |
 | P6 | Homologação para produção e clientes | CI Windows/Ubuntu, segurança de dependências, distribuição repetível, restauração e cancelamento nativo | Bloqueada |
 
@@ -46,13 +46,15 @@ Entregar funcionalidades utilizáveis do Celsius com frequência, sem esperar a 
 - Árvore principal: `E:\PythonProjectCELSIUS`, branch `agent/consolida-web-seguranca`, HEAD `db5f8ac`, com vários arquivos modificados/não rastreados. **NÃO alterar nem limpar**.
 - `main` remota conferida em `c536c4f5a6ecb1886f9b2463521ca8ab8924442a`.
 - PR #18: aberto, em rascunho; PR #17 aberto; nenhum merge realizado nesta trilha.
-- Conclusão: **P0/P1 concluídos; P2 validada no Chrome; P3 agenda e estoque em XLSX validados no Chrome**, incluindo downloads reais conferidos com openpyxl. A nova verificação de estoque também recusou download de outra conta (HTTP 404). Os relatórios complementares de P3 ainda não foram implementados; P4 voz continua pendente. O piloto **não** substitui a versão principal instalada.
+- Conclusão: **P0/P1 concluídos; P2 validada no Chrome; P3 agenda e estoque em XLSX validados no Chrome**, incluindo downloads reais conferidos com openpyxl. A nova verificação de estoque também recusou download de outra conta (HTTP 404). Os relatórios complementares de P3 ainda não foram implementados. **P4: revisão visual antes do envio de solicitações empresariais por voz implementada e testada em Chrome com transcrição simulada**; falta validar microfone físico e transcrição acústica real, e verificar as garantias de confirmação do fluxo de escrita com hardware. O piloto **não** substitui a versão principal instalada.
 - Atalho de execução: `ABRIR_CELSIUS_PILOTO.cmd` no worktree comercial; abre `scripts/iniciar_piloto_incremental.py` com perfil persistente `piloto-001`, IP `127.0.0.1`, segurança de ensaio offline e módulos empresariais habilitados.
 - Base QA separada: `.tmp/implantacao-incremental/qa-gestao-001` (criada pelo teste em Chrome); base inicial do usuário: `.tmp/implantacao-incremental/piloto-001`.
 - O ensaio QA registrou login, cliente, compromisso, orçamento e persistência em recarga. O verificador `scripts/validar_retomada_piloto.py` reabriu a mesma base com o **novo launcher** e confirmou novamente os quatro registros na interface após reinício do servidor. Nenhum dado real foi utilizado.
 - Execução P2/P3 reproduzida em três perfis QA sintéticos: `qa-chat-p2-004`, `qa-chat-p2-005` e `qa-chat-p2-006`. No perfil novo `qa-chat-p2-006`, **P2=pass, P3 agenda=pass e P3 estoque=pass**, sem carregar modelo. Ambos os XLSX foram obtidos por download autenticado e conferidos com openpyxl após reinícios independentes do servidor. A conta secundária criada pelo administrador não conseguiu baixar o XLSX do proprietário (HTTP 404).
 - Regressão ampliada local anterior: 478 aprovados/1 falhou (teste legado de entrega de modelo DOCX); a falha permanece aberta e não foi ocultada. Na retomada de 13/11, uma suíte direcionada de agenda, estoque, ferramentas, autorização, chat e roteamento aprovou **462/462 testes**, além dos cinco contratos de fonte. Os verificadores de requisitos e lock já haviam passado na etapa anterior. CI hospedado permanece dependente da liberação de cobrança.
-- Commit(s) do pacote P2/P3: registrar `git log -1` ao retomar; verificar branch remota antes de qualquer novo push.
+- Último commit P3 antes da retomada P4: `010207599c5d7db87c321c7268f86575c9806e5c`; conferir `git log -1` e remoto ao retomar. O commit P4 deve ser registrado ao concluir a sessão.
+- P4 Chrome: `.tmp/implantacao-incremental/qa-chat-p2-006/p4_voice_review_e2e_report.json` (7/7 cenários aprovados; o transcript é simulado no ensaio). Os dados e a entrega do XLSX são reais na base de teste. Nenhuma captura física de áudio foi efetuada.
+- Testes P4 JS: 133/133 aprovados após corrigir o reset de conversa; regressão Python selecionada: 365/367 aprovados, duas falhas reproduzidas também isoladamente por timeout de testes legados de memória/anexos que demoram para inicializar embeddings. **Não declarar suíte geral homologada.**
 
 ## Comandos de retomada (PowerShell no Windows)
 
@@ -89,6 +91,22 @@ E:\PythonProjectCELSIUS\.venv\Scripts\python.exe scripts\validar_estoque_excel_p
 
 Usar outro identificador novo em execuções futuras: o script P2 rejeita perfis QA já preenchidos para evitar confusão com dados anteriores. Nenhum teste deve ser executado na pasta principal `data` do Celsius.
 
+## P4 — Voz com revisão de comandos empresariais (piloto)
+
+Implementação nesta sessão: `core/web_api/static/app.js`, `index.html`, `composer.css`. Comandos transcritos que mencionam agenda, estoque, Excel/planilhas ou verbos potencialmente operacionais **permanecem no campo de texto** e exibem `Confirmar envio` e `Descartar`. A confirmação envia **o texto visível e editável**, permitindo corrigir erros do reconhecimento. O descarte remove o rascunho e não envia requisição. Conversa comum por voz continua com o comportamento automático anterior. A autorização por módulo e as confirmações de operações de escrita são políticas adicionais do backend, não são substituídas por esse painel. A autorização vocal especial de uma movimentação de estoque continua restrita a um código pendente único e ao tipo de operação correspondente.
+
+Verificação de Chrome com `scripts/validar_voz_empresarial_p4.py`: injeta áudio sintético e **simula somente a saída da transcrição**, sem usar microfone ou modelo Whisper real; os botões e estados do navegador, o chat, o roteamento, as permissões, o banco do perfil QA e os downloads Excel são reais. No perfil `qa-chat-p2-006`: **7/7 verificações passaram**, inclusive edição do texto antes do envio, negação sem permissão e descarte de solicitação de baixa sem mudança de saldo. Há também 133/133 testes JS aprovados (incluindo a suíte de aprovação vocal de estoque). Não afirmar homologação do áudio real.
+
+Para reproduzir em dados fictícios após carregar um perfil QA pré-existente:
+
+```powershell
+cd E:\PythonProjectCELSIUS\Celsius-comercial-20261106
+node --test tests/js/*.test.cjs
+E:\PythonProjectCELSIUS\.venv\Scripts\python.exe scripts\validar_voz_empresarial_p4.py --profile qa-chat-p2-006
+```
+
+**Pendência obrigatória antes de concluir P4:** verificar presencialmente no PC autorizado com a pessoa controlando o microfone: permissão de captura do navegador em localhost, reconhecimento acústico local, edição do texto, confirmação, negação, download, interrupção e falhas de transcrição. Não coletar voz nem carregar modelo sem essa ação. Validar no desktop primeiro; acesso em celular por outra rede exige túnel/HTTPS e homologação separada.
+
 ## Evidências e diário
 
 | Momento | Implementação | Testes realizados | Resultado | Próxima ação |
@@ -104,6 +122,9 @@ Usar outro identificador novo em execuções futuras: o script P2 rejeita perfis
 | 13/11 P3 estoque | `inventory_xlsx.py`, `exportar_estoque_excel`, autorização por módulo, bloqueio de fórmulas, saída integral e entrega como anexo | `tests/test_inventory_excel_p3.py`: 15/15; Chrome `.tmp/implantacao-incremental/qa-chat-p2-005/p3_stock_xlsx_e2e_report.json`: 6/6 | XLSX com 17 unidades conferidas; acesso sem permissão e download por outra conta negados | Repetir em perfil novo e avançar P4 |
 | 13/11 QA limpa | P2, P3 agenda e P3 estoque reexecutados sobre perfil `qa-chat-p2-006` | Três JSON em `.tmp/implantacao-incremental/qa-chat-p2-006/`; 7 + 6 + 6 verificações Chrome; pytest regressão 462/462, 5/5 contratos de fonte | **Todos aprovados**; XLSX reais verificados; usuário secundário sem acesso ao download, sem LLM | Commit/push; P4 voz e relatórios complementares |
 | 12/11 regressão ampliada | P2/P3 + testes legados de chat, políticas, agenda, download e ferramentas | 479 testes coletados: **478 aprovados e 1 falhou** (`test_template_request_delivers_download_even_when_model_only_drafts_in_chat`); repetição isolada também falhou/travou | **Não homologar suíte geral**. O ensaio usou cargas de embedding demoradas; alteração experimental do timeout no teste foi revertida. Falha permanece para diagnóstico separado | Rodar gates de fonte, registrar pendência e manter produção bloqueada |
+| 13/11 P4 — voz empresarial | Painel de revisão de transcrição antes do chat, confirmação e descarte, conversa comum preservada | `tests/js/*.test.cjs`: 133/133; Chrome `.tmp/implantacao-incremental/qa-chat-p2-006/p4_voice_review_e2e_report.json`: 7/7; Node syntax | Aprovado com STT **simulado**; consulta da agenda e Excel do estoque reais; baixa descartada não alterou saldo | Validar captura de microfone e transcrição real com intervenção do usuário |
+| 13/11 regressão Python P4 | Suites de estoque, agenda, chat, autorização, roteamento e Jarvis | 367 coletados, **365 aprovados e 2 falharam** (timeouts legados de memória/anexos); ambas as falhas reproduzidas isoladamente; contratos de fonte 5/5 | **Ainda não homologar o conjunto**; inicialização de embeddings foi observada em uma das falhas, mesmo sem alteração Python nesta etapa | Investigar os timeouts antigos sem ajustar o teste para esconder o problema |
+| 13/11 QA P4 limpa | Testes reais de UI e módulos P2/P3/P4 em base sintética recém-criada `qa-chat-p2-008` | `p2_chat_e2e_report.json`, `p3_xlsx_e2e_report.json`, `p3_stock_xlsx_e2e_report.json`, `p4_voice_review_e2e_report.json` em `.tmp/implantacao-incremental/qa-chat-p2-008/` | **26/26 verificações de navegador aprovadas** (7 P2 + 6 P3 agenda + 6 P3 estoque + 7 P4); todos sem modelo LLM; transcrição P4 simulada | Commit/push e teste presencial do microfone real |
 
 ## Checklist ao encerrar cada sessão
 
@@ -116,4 +137,4 @@ Usar outro identificador novo em execuções futuras: o script P2 rejeita perfis
 
 ## Próxima ação concreta
 
-**Próxima implementação:** iniciar **P4 voz**, ligando a transcrição e a confirmação visual aos comandos de leitura e exportação da agenda/estoque, com verificação de que nenhuma operação de escrita ocorre sem confirmação. Terminar, depois, as variantes de relatórios empresariais de P3. Em paralelo, investigar isoladamente o teste legado `tests/test_chat_outputs.py::test_template_request_delivers_download_even_when_model_only_drafts_in_chat`, que não concluiu dentro do prazo da regressão anterior; não confundir com as exportações XLSX aprovadas. A promoção P5 à instalação principal depende de preservar e isolar alterações locais, não de merge amplo dos PRs.
+**Próxima ação de P4:** validar captura de microfone e reconhecimento acústico local no hardware com participação explícita do operador, usando somente dados fictícios; comparar transcrição, revisão humana e resultado no chat, inclusive permissão negada e descarte de baixa. **Não iniciar microfone em segundo plano.** Em paralelo, tratar as três falhas legadas de timeout identificadas nas regressões de chat (duas em `tests/test_chat_service.py` e uma em `tests/test_chat_outputs.py`); nenhuma foi ocultada nem deve bloquear a demonstração supervisionada dos módulos independentes. Depois completar relatórios empresariais de P3. A promoção P5 à instalação principal continua condicionada à preservação da árvore principal suja e a gates de segurança, não a merge amplo dos PRs.
