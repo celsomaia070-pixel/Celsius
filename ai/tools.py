@@ -1095,64 +1095,74 @@ def _tool_exportar_agenda_excel() -> ToolResult:
     )
 
 
-def _tool_exportar_estoque_excel() -> ToolResult:
-    """Export all authorized inventory items into a downloadable workbook."""
+def _tool_inventory_excel(*, report: bool = False) -> ToolResult:
+    """Export authorized inventory as a list or an executive XLSX report."""
     from core.chat_outputs import output_delivery_active, register_output
     from core.inventory import get_inventory_service
     from core.inventory_xlsx import MAX_ITEMS, write_inventory_workbook
     from core.module_access_context import remember_output
 
+    tool = "gerar_resumo_estoque_excel" if report else "exportar_estoque_excel"
+    filename = "relatorio-estoque-celsius.xlsx" if report else "estoque-celsius.xlsx"
     check_control()
     items = get_inventory_service().get_all_items()
     if not items:
         return ToolResult.success(
-            "exportar_estoque_excel",
+            tool,
             "Nenhum item cadastrado no estoque local. Não gerei planilha vazia.",
         )
     if len(items) > MAX_ITEMS:
         return ToolResult.failure(
-            "exportar_estoque_excel",
+            tool,
             ToolErrorCode.VALIDATION,
             f"Há mais de {MAX_ITEMS} itens; exportação integral não realizada.",
         )
 
     data_root = Path(get_settings().data_dir)
     cache_root = data_root / "cache"
-    export_root = cache_root / "inventory_exports"
+    export_root = cache_root / ("inventory_reports" if report else "inventory_exports")
     if any(
         path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
         for path in (data_root, cache_root, export_root)
     ):
         return ToolResult.failure(
-            "exportar_estoque_excel",
+            tool,
             ToolErrorCode.PERMISSION,
             "A pasta de exportação contém um redirecionamento não autorizado.",
         )
     export_root.mkdir(parents=True, exist_ok=True)
     output = export_root / f"estoque-{uuid.uuid4().hex}.xlsx"
-    count = write_inventory_workbook(items, output)
+    count = write_inventory_workbook(items, output, with_summary=report)
     check_control()
     remember_output(output)
-    stored = register_output(output, "estoque-celsius.xlsx")
+    stored = register_output(output, filename)
     if stored is not None:
         remember_output(stored.path)
         output.unlink(missing_ok=True)
         return ToolResult.success(
-            "exportar_estoque_excel",
-            f"Planilha Excel gerada com {count} item(ns) do estoque local autorizado. "
-            "Arquivo anexado à conversa: estoque-celsius.xlsx.",
+            tool,
+            f"{'Relatório' if report else 'Planilha'} Excel com {count} item(ns) do estoque local autorizado. "
+            f"Arquivo anexado à conversa: {filename}.",
         )
     if output_delivery_active():
         output.unlink(missing_ok=True)
         return ToolResult.failure(
-            "exportar_estoque_excel",
+            tool,
             ToolErrorCode.EXECUTION,
             "Não foi possível anexar a planilha ao chat; nenhum download foi anunciado.",
         )
     return ToolResult.success(
-        "exportar_estoque_excel",
-        f"Planilha do estoque com {count} item(ns) gerada localmente: {output}",
+        tool,
+        f"Arquivo de estoque com {count} item(ns) gerado localmente: {output}",
     )
+
+
+def _tool_exportar_estoque_excel() -> ToolResult:
+    return _tool_inventory_excel(report=False)
+
+
+def _tool_gerar_resumo_estoque_excel() -> ToolResult:
+    return _tool_inventory_excel(report=True)
 
 
 def _tool_listar_agenda(
@@ -2439,6 +2449,16 @@ REGISTRO_FERRAMENTAS = [
         ),
         schema={"type": "object", "properties": {}},
         funcao=_tool_exportar_estoque_excel,
+    ),
+    Ferramenta(
+        nome="gerar_resumo_estoque_excel",
+        descricao=(
+            "Gera um relatório Excel do estoque autorizado com indicadores "
+            "de quantidade, itens críticos e a listagem integral. "
+            "Não altera quantidades. Anexa XLSX ao chat."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_resumo_estoque_excel,
     ),
     Ferramenta(
         nome="buscar_item_estoque",

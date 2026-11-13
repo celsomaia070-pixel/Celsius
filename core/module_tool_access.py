@@ -123,6 +123,7 @@ def report_sources(source: str) -> frozenset[str]:
 _SOURCE_TOOLS = {
     "inventory": {
         "exportar_estoque_excel",
+        "gerar_resumo_estoque_excel",
         "listar_estoque",
         "buscar_item_estoque",
         "entrada_estoque",
@@ -237,6 +238,7 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
                 "gerar_relatorio_alunos_documentos",
                 "exportar_agenda_excel",
                 "exportar_estoque_excel",
+                "gerar_resumo_estoque_excel",
             }
         )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")

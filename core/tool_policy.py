@@ -142,6 +142,11 @@ _POLICIES: dict[str, ToolPolicy] = {
         "Lê itens autorizados e cria XLSX sem modificar quantidades.",
         semantic_guard=False,
     ),
+    "gerar_resumo_estoque_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Gera relatório XLSX do estoque autorizado sem alterar saldos.",
+        semantic_guard=False,
+    ),
     "gerar_documento_local": ToolPolicy(
         Risk.DERIVED, "Gera um documento novo sem sobrescrever o arquivo de origem."
     ),
