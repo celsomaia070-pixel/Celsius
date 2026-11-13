@@ -783,7 +783,12 @@ class ChatCoordinator:
                 with phase("classification"):
                     job.agent_mode = resolve_turn_mode(plan, requested=job.agent_mode)
                     if plan.path == "model" and intent.operational and job.access is None:
-                        job.agent_mode = resolve_mode(message, requested=job.agent_mode)
+                        # The submit path already chose a mode without embeddings.
+                        # Re-check lexical hints only: a second semantic cold load
+                        # here delays the chat before its injected responder runs.
+                        job.agent_mode = resolve_mode(
+                            message, requested=job.agent_mode, semantic=False
+                        )
                 check_cancelled()
                 direct = plan.skips_model(job.agent_mode, job.work_agents)
                 if job.lane == "read" and not plan.independent_read(

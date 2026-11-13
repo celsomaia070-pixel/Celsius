@@ -326,6 +326,30 @@ class TestCaching:
         assert "listar_documentos_rag" in seen
         assert not {"saida_estoque", "salvar_memoria", "remover_documento"} & set(seen)
 
+    def test_attached_explicit_template_skips_cold_semantic_encoder(self, monkeypatch):
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("Explicit attached template should not initialize semantic ranking")
+
+        monkeypatch.setattr(ai_react, "_expandir_ferramentas_por_semantica", forbidden)
+        selected = _names(
+            "Preencha modelo.docx com as informações de origem.docx",
+            has_document=True,
+        )
+        assert "preencher_documento_com_fontes" in selected
+        assert "preencher_documento" in selected
+        assert "gerar_documento_local" not in selected
+
+    def test_other_document_requests_still_use_semantic_tool_ranking(self, monkeypatch):
+        seen = []
+
+        def semantic(_text, lexical):
+            seen.append(set(lexical))
+            return set(lexical)
+
+        monkeypatch.setattr(ai_react, "_expandir_ferramentas_por_semantica", semantic)
+        _names("Analise o arquivo anexado e descreva as evidências", has_document=True)
+        assert len(seen) == 1
+
     def test_missing_encoder_degrades_to_the_lexical_path(self, monkeypatch):
         monkeypatch.setattr(tool_retrieval, "get_embedding_model", lambda: None)
         pergunta = "Gere um relatorio do estoque em PDF"

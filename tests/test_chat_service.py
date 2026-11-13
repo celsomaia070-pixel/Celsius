@@ -539,8 +539,14 @@ class TestAttachmentStore:
 
 
 class TestChatCoordinator:
-    def test_uses_injected_memory_service(self, chat_settings, tmp_path):
+    def test_uses_injected_memory_service(self, chat_settings, tmp_path, monkeypatch):
         chat_settings.features.memory = True
+        # Mode selection on the worker must not initialize an embedding model
+        # merely to run an injected memory dependency with a fast responder.
+        monkeypatch.setattr(
+            "core.agent_modes.classify_mode",
+            lambda *_args, **_kwargs: pytest.fail("Cold semantic mode ranking"),
+        )
         captured = {}
 
         class Memories:

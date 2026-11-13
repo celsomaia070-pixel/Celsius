@@ -1632,9 +1632,14 @@ def _filtrar_ferramentas(pergunta: str, *, has_document: bool = False) -> list:
                 }
             )
         return [f for f in REGISTRO_FERRAMENTAS if f.nome in relevant and tool_available(f.nome)]
-    relevant_tools = _expandir_ferramentas_por_semantica(
-        pergunta, _keywords_para_ferramentas(pergunta)
-    )
+    lexical_tools = _keywords_para_ferramentas(pergunta)
+    if has_document and _requires_template_file(pergunta):
+        # Filling an attached template already has an explicit document tool
+        # allowlist below. Cold semantic ranking adds no needed capability,
+        # delays the first response and may suggest unrelated business tools.
+        relevant_tools = set(lexical_tools)
+    else:
+        relevant_tools = _expandir_ferramentas_por_semantica(pergunta, lexical_tools)
 
     if has_document:
         # The attachment is already extracted by AIWorker. Sending every company
