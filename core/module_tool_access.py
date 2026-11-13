@@ -122,6 +122,7 @@ def report_sources(source: str) -> frozenset[str]:
 
 _SOURCE_TOOLS = {
     "inventory": {
+        "exportar_estoque_excel",
         "listar_estoque",
         "buscar_item_estoque",
         "entrada_estoque",
@@ -231,7 +232,12 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
     if name in _TOOL_SOURCES:
         # O relatório cria só uma saída derivada; não modifica a biblioteca consultada.
         read = name.startswith(("listar_", "buscar_", "itens_", "historico_", "consultar_")) or (
-            name in {"gerar_relatorio_alunos_documentos", "exportar_agenda_excel"}
+            name
+            in {
+                "gerar_relatorio_alunos_documentos",
+                "exportar_agenda_excel",
+                "exportar_estoque_excel",
+            }
         )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")
     elif name in {"executar_codigo", "criar_editar_arquivo", "abrir_no_navegador"}:

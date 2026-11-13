@@ -225,6 +225,22 @@ def agenda_excel_arguments(text: str) -> dict | None:
     return {} if any(re.fullmatch(pattern, words) for pattern in patterns) else None
 
 
+def inventory_excel_arguments(text: str) -> dict | None:
+    """Reconhece apenas a exportação inequívoca e isolada do estoque."""
+    words = _read_words(text)
+    patterns = (
+        r"(?:gere|gerar|crie|criar|monte|montar|faca|fazer) "
+        r"(?:(?:um|uma|a) )?planilha(?: (?:excel|xlsx))? "
+        r"(?:(?:do|de|com os|com) (?:(?:meu|os|todos os) )?"
+        r"(?:estoque|inventario|itens do estoque))",
+        r"(?:exporte|exportar) (?:(?:o|meu) )?(?:estoque|inventario) "
+        r"(?:para|em|como) (?:excel|xlsx|planilha(?: excel)?)",
+        r"(?:gere|crie|faca) (?:um )?arquivo (?:excel|xlsx) "
+        r"(?:do|de|com os) (?:(?:meu|os) )?(?:estoque|inventario|itens do estoque)",
+    )
+    return {} if any(re.fullmatch(pattern, words) for pattern in patterns) else None
+
+
 def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
     if re.fullmatch(

@@ -57,6 +57,7 @@ READ_INVENTORY = (
     "buscar_item_estoque",
     "itens_estoque_baixo",
     "historico_movimentacoes",
+    "exportar_estoque_excel",
 )
 WRITE_INVENTORY = ("entrada_estoque", "saida_estoque", "adicionar_item_estoque")
 READ_DOCS = (
