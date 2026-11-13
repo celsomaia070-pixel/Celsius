@@ -788,6 +788,66 @@ def _abrir_url(target_url: str) -> str | ToolResult:
 # ── Estoque tool functions ────────────────────────────────────
 
 
+def _tool_gerar_relatorio_orcamentos_excel() -> ToolResult:
+    """Export complete authorized quotes into a private business XLSX."""
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.module_access_context import remember_output
+    from core.quotes_xlsx import MAX_QUOTES, write_quotes_workbook
+    from core.workflows import get_workflow_service
+
+    tool = "gerar_relatorio_orcamentos_excel"
+    filename = "relatorio-orcamentos-celsius.xlsx"
+    check_control()
+    quotes = get_workflow_service().list_quotes()
+    if not quotes:
+        return ToolResult.success(
+            tool,
+            "Não há orçamentos cadastrados na base local. Não gerei relatório vazio.",
+        )
+    if len(quotes) > MAX_QUOTES:
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_QUOTES} orçamentos; relatório parcial recusado.",
+        )
+    root = Path(get_settings().data_dir)
+    cache = root / "cache"
+    directory = cache / "quote_reports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (root, cache, directory)
+    ):
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.PERMISSION,
+            "A pasta de relatório contém redirecionamento não autorizado.",
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / f"orcamentos-{uuid.uuid4().hex}.xlsx"
+    count = write_quotes_workbook(quotes, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, filename)
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            tool,
+            f"Relatório de orçamentos Excel gerado com {count} proposta(s) autorizada(s). "
+            f"Anexo privado disponível no chat: {filename}.",
+        )
+    if output_delivery_active():
+        output.unlink(missing_ok=True)
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.EXECUTION,
+            "Não foi possível anexar o relatório ao chat; download não anunciado.",
+        )
+    return ToolResult.success(
+        tool, f"Relatório de orçamentos com {count} proposta(s) gerado localmente: {output}"
+    )
+
+
 def _tool_gerar_relatorio_clientes_excel() -> ToolResult:
     """Export authorized customer records with counts and a private attachment."""
     from core.chat_outputs import output_delivery_active, register_output
@@ -2192,6 +2252,16 @@ REGISTRO_FERRAMENTAS = [
         funcao=_tool_abrir_no_navegador,
     ),
     # ── Estoque ────────────────────────────────────────────────
+    Ferramenta(
+        nome="gerar_relatorio_orcamentos_excel",
+        descricao=(
+            "Gera relatório Excel privado de todos os orçamentos autorizados, "
+            "com situação, valores informados, total aprovado e reconciliação. "
+            "Não altera propostas nem preenche valores ausentes."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_relatorio_orcamentos_excel,
+    ),
     Ferramenta(
         nome="gerar_relatorio_clientes_excel",
         descricao=(

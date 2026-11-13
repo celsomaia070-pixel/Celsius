@@ -14,6 +14,7 @@ from core.direct_actions import (
     inventory_report_arguments,
     inventory_report_excel_arguments,
     module_list_action,
+    quotes_report_excel_arguments,
     simple_memory_lookup,
     simple_news_query,
     student_report_arguments,
@@ -123,6 +124,13 @@ def plan_turn(
         intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
         return TurnPlan(
             intent, sources, "read", "gerar_relatorio_clientes_excel", source="customers"
+        )
+    if quotes_report_excel_arguments(text) is not None and (
+        "quotes" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "read", "gerar_relatorio_orcamentos_excel", source="quotes"
         )
     if (
         not intent.explicit_task

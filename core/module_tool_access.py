@@ -140,7 +140,12 @@ _SOURCE_TOOLS = {
     },
     "suppliers": {"listar_fornecedores", "cadastrar_fornecedor"},
     "products_services": {"listar_produtos_servicos", "cadastrar_produto_servico"},
-    "quotes": {"listar_orcamentos", "cadastrar_orcamento", "consultar_totais_orcamentos"},
+    "quotes": {
+        "listar_orcamentos",
+        "cadastrar_orcamento",
+        "consultar_totais_orcamentos",
+        "gerar_relatorio_orcamentos_excel",
+    },
     "cases_deadlines": {"listar_processos_prazos", "cadastrar_processo_prazo"},
     "agenda": {
         "listar_agenda",
@@ -245,6 +250,7 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
                 "exportar_estoque_excel",
                 "gerar_resumo_estoque_excel",
                 "gerar_relatorio_clientes_excel",
+                "gerar_relatorio_orcamentos_excel",
             }
         )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")
