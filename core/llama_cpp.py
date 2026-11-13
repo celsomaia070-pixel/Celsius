@@ -51,6 +51,25 @@ _LOAD_DEFAULTS = {
 }
 
 
+def _reject_llama_cache(llm: Any) -> None:
+    """Fail closed if a native Llama instance enables inference caching.
+
+    llama-cpp-python 0.3.36 initializes cache to None. Its optional
+    diskcache-backed cache can deserialize pickle from disk, so the Celsius
+    runtime does not accept ANY attached completion cache. This is a defense
+    in depth, not a fix for the upstream diskcache dependency.
+    """
+    if getattr(llm, "cache", None) is None:
+        return
+    try:
+        close = getattr(llm, "close", None)
+        if callable(close):
+            close()
+    except Exception:
+        logger.exception("Falha ao liberar o backend com cache de inferencia proibido")
+    raise RuntimeError("Cache de inferencia llama_cpp proibido na instalacao Celsius.")
+
+
 def _system_info_backends() -> list[str] | None:
     """Resumo parcial do binding; alguns builds omitem Vulkan mesmo com offload ativo."""
     try:
@@ -267,6 +286,32 @@ class LlamaManager:
         self._prompt_formatter: Any = None
         self._prompt_formatter_key: tuple[int, str, int, int] | None = None
 
+    def _ensure_uncached_before_inference_unlocked(self) -> None:
+        """Reject a cache attached after loading, while holding the inference lock.
+
+        Only Celsius entry points are covered. This does not sandbox third-party
+        code or remediate the vulnerable upstream diskcache dependency.
+        """
+        native = self._llm
+        if native is None:
+            return
+        try:
+            _reject_llama_cache(native)
+        except RuntimeError:
+            # _reject_llama_cache already attempted native.close(). Never
+            # call _stop_unlocked here: that would close the same object twice.
+            self._llm = None
+            self._chat_handler = None
+            self._started = False
+            self._current_model_id = None
+            self._load_request = None
+            self._runtime_details = {}
+            self._prompt_formatter = None
+            self._prompt_formatter_key = None
+            self._configured_gpu_layers = None
+            self._cpu_fallback = False
+            raise
+
     def runtime_info(self) -> dict:
         return {
             "loaded": self._llm is not None,
@@ -295,6 +340,7 @@ class LlamaManager:
     ):
         """Conta o template GGUF textual conhecido; formatos customizados retornam indisponível."""
         with cancellable_lock(self._inference_lock, should_cancel=should_cancel, deadline=deadline):
+            self._ensure_uncached_before_inference_unlocked()
             native = self._llm
             if (
                 native is None
@@ -606,6 +652,17 @@ class LlamaManager:
             self._cpu_fallback = True
             fallback_reason = "gpu_load_failed"
 
+        # The native binding currently defaults to cache=None. Reject an
+        # unexpected cached instance before serving any prompt (GPU or CPU).
+        # Do not silently fall back to CPU when a security invariant fails.
+        if self._llm is not None:
+            native = self._llm
+            try:
+                _reject_llama_cache(native)
+            except RuntimeError:
+                self._llm = None
+                raise
+
         self._current_model_id = model_id
         self._load_request = request
         self._runtime_details = {
@@ -659,6 +716,7 @@ class LlamaManager:
                 with self._inference_lock:
                     if self._llm is None:
                         return
+                    self._ensure_uncached_before_inference_unlocked()
                     metrics = get_metrics()
                     with metrics.timer(
                         MetricNames.LLM_INFERENCE_SECONDS,
@@ -781,6 +839,7 @@ class LlamaManager:
         try:
             if not self._llm:
                 raise RuntimeError("Model not initialized. Call start() first.")
+            self._ensure_uncached_before_inference_unlocked()
             release = get_release(self._current_model_id)
             if release:
                 call_kwargs["enable_thinking"] = bool(explicit_reasoning and allow_reasoning)
@@ -882,6 +941,7 @@ class LlamaManager:
         try:
             if not self._llm:
                 raise RuntimeError("Model not initialized. Call start() first.")
+            self._ensure_uncached_before_inference_unlocked()
             with phase("model_inference"):
                 result = self._llm.create_completion(
                     prompt=prompt,

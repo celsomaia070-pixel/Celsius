@@ -200,6 +200,9 @@ const elements = {
   sendButton: document.querySelector("#send-button"),
   voiceInputButton: document.querySelector("#voice-input-button"),
   voiceInputStatus: document.querySelector("#voice-input-status"),
+  voiceReview: document.querySelector("#voice-review"),
+  voiceReviewConfirm: document.querySelector("#voice-review-confirm"),
+  voiceReviewCancel: document.querySelector("#voice-review-cancel"),
   composerDefaultNote: document.querySelector("#composer-default-note"),
   attachButton: document.querySelector("#attach-button"),
   fileInput: document.querySelector("#file-input"),
@@ -4943,6 +4946,34 @@ async function downloadChatAttachment(item) {
   }
 }
 
+function imageMimeType(item) {
+  const match = attachmentName(item).toLowerCase().match(/\.(png|jpe?g|gif|webp)$/);
+  if (!match) return "";
+  return { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[match[1]];
+}
+
+async function renderGeneratedImage(container, attachment, mimeType) {
+  const figure = document.createElement("figure");
+  figure.className = "message-image";
+  const status = document.createElement("figcaption");
+  status.textContent = "Carregando imagem…";
+  figure.append(status);
+  container.append(figure);
+  try {
+    const blob = await apiBinary(`/chat/attachments/${encodeURIComponent(attachment.id)}`);
+    if (!figure.isConnected) return;
+    const url = URL.createObjectURL(new Blob([blob], { type: mimeType }));
+    const img = document.createElement("img");
+    img.alt = attachmentName(attachment);
+    img.onload = () => { URL.revokeObjectURL(url); status.remove(); };
+    img.onerror = () => { URL.revokeObjectURL(url); status.textContent = "Não foi possível exibir a imagem."; };
+    img.src = url;
+    figure.prepend(img);
+  } catch (_error) {
+    status.textContent = "Não foi possível carregar a imagem.";
+  }
+}
+
 function renderMessageAttachments(container, attachments = [], downloadable = false) {
   if (!attachments.length) return;
   const list = document.createElement("div");
@@ -4951,6 +4982,11 @@ function renderMessageAttachments(container, attachments = [], downloadable = fa
     // Only files the assistant produced survive the turn; the user's own uploads
     // are deleted once the answer is stored, so those stay as plain labels.
     const canDownload = downloadable && Boolean(attachment.id);
+    const mimeType = canDownload && imageMimeType(attachment);
+    if (mimeType) {
+      renderGeneratedImage(list, attachment, mimeType);
+      continue;
+    }
     const item = document.createElement(canDownload ? "a" : "span");
     item.className = "message-file";
     if (canDownload) {
@@ -5199,6 +5235,9 @@ function resumeBackgroundChat(conversationId) {
 
 function resetConversation() {
   if (!parkActiveChat()) return;
+  // A voice draft belongs to the original turn; do not carry unconfirmed
+  // transcriptions into a fresh conversation.
+  if (elements.voiceReview && !elements.voiceReview.hidden) hideVoiceReview({ discard: true });
   state.chatNavigationSequence += 1;
   stopSpeech();
   state.conversationId = "";
@@ -5405,6 +5444,36 @@ function setVoiceInputStatus(text = "") {
   elements.composerDefaultNote.hidden = Boolean(text);
 }
 
+function voiceCommandRequiresReview(transcript) {
+  // Business reads, exports and possible writes require visual confirmation.
+  // Do not interpret speech as authorization for any operation.
+  const words = String(transcript || "").normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ").trim();
+  // Cover all current commercial modules and operational requests. A missed
+  // keyword must never be taken as backend permission to write: server checks
+  // still apply even when a transcription is sent to chat.
+  const business = /\b(agenda|agendas|compromissos?|tarefas?|lembretes?|estoque|inventarios?|planilhas?|xlsx|excel|clientes?|fornecedores?|orcamentos?|propostas?|cotacoes?|relatorios?|produtos?|servicos?|catalogos?|pedidos?|processos?|prazos?|contratos?|financeir[oa]s?|pagamentos?|cobrancas?|faturas?|notas? fiscais?|transacoes?|receitas?|despesas?|faturamento|vendas?|compras?|caixa|saldos?|movimentacoes?|leads?|crm)\b/.test(words);
+  const operation = /\b(cadastrar|cadastre|registrar|registre|agendar|agende|reagendar|reagende|entrada|baixa|saida|remover|remova|excluir|exclua|apagar|apague|deletar|delete|atualizar|atualize|alterar|altere|enviar|envie|compartilhar|compartilhe|autorizar|autorizo|confirmo|executar|execute|rodar|rode|instalar|instale|desinstalar|desinstale|desligar|desligue|reiniciar|reinicie|renomear|renomeie|cancelar|cancele|mover|mova|salvar|salve|pagar|pague|transferir|transfira|aprovar|aprove|reprovar|reprove|ativar|ative|desativar|desative|configurar|configure|formatar|formate)\b/.test(words);
+  return business || operation;
+}
+
+function hideVoiceReview({ discard = false } = {}) {
+  elements.voiceReview.hidden = true;
+  if (discard) {
+    elements.input.value = "";
+    autoResizeInput();
+    updateSendState();
+    setVoiceInputStatus("Transcrição descartada. Nada foi enviado.");
+  }
+}
+
+function showVoiceReview() {
+  elements.voiceReview.hidden = false;
+  setVoiceInputStatus("Transcrição pendente. Revise e confirme o envio.");
+  elements.input.focus();
+}
+
 function voiceInputRms(samples) {
   let sum = 0;
   for (let index = 0; index < samples.length; index += 1) sum += samples[index] ** 2;
@@ -5531,7 +5600,8 @@ function spokenInventoryDecision(transcript) {
     showToast("Nao ha confirmacao pendente para essa movimentacao.", "error");
     return false;
   }
-  pending[0].dataset.resolved = "true";
+  // Speech recognition is not final user approval. Keep the card actionable
+  // until a person explicitly confirms on screen or uses its buttons.
   return (matched[1] === "recuso" || matched[1] === "cancelo" ? "CANCELAR " : "AUTORIZAR ") +
     pending[0].dataset.code;
 }
@@ -5585,7 +5655,9 @@ async function stopVoiceInput({ send = true } = {}) {
       pauseJarvisConversation();
       elements.input.value += data.transcript ? `\n${data.transcript}` : "";
       autoResizeInput();
-      setVoiceInputStatus("Sua fala foi acrescentada ao rascunho. Revise e envie quando desejar.");
+      state.voiceInputBusy = false;
+      showVoiceReview();
+      updateSendState();
       return;
     }
     elements.input.value = decision || data.transcript || "";
@@ -5593,6 +5665,12 @@ async function stopVoiceInput({ send = true } = {}) {
     setVoiceInputStatus(`Entendido: ${data.transcript}`);
     state.voiceInputBusy = false;
     updateSendState();
+    if (decision !== null || voiceCommandRequiresReview(data.transcript)) {
+      pauseJarvisConversation();
+      showVoiceReview();
+      return;
+    }
+    hideVoiceReview();
     if (elements.input.value.trim()) {
       if (interruptedTurn && state.busy) {
         // Esperar o cancelamento do turno anterior antes de enviar o novo.
@@ -5727,8 +5805,8 @@ async function startVoiceInput({ jarvis = false, continuous = false, bargeIn = f
     state.voiceInputRecording = true;
     if (!bargeIn) setJarvisMode("listening");
     elements.voiceInputButton.classList.add("recording");
-    elements.voiceInputButton.setAttribute("aria-label", "Parar e enviar pergunta por audio");
-    elements.voiceInputButton.title = "Parar e enviar";
+    elements.voiceInputButton.setAttribute("aria-label", "Parar e transcrever fala");
+    elements.voiceInputButton.title = "Parar e transcrever";
     if (!bargeIn) setVoiceInputStatus("Ouvindo... fale e aguarde, ou toque novamente para enviar.");
     if (!continuous) state.voiceInputTimer = window.setTimeout(() => stopVoiceInput(), 20000);
   } catch (error) {
@@ -5755,6 +5833,8 @@ async function sendMessage() {
   }
   const typedMessage = elements.input.value.trim();
   if (!typedMessage && !state.files.length) return;
+  // Click/Enter from a visible preview is deliberate user confirmation.
+  hideVoiceReview();
   state.jarvisSuppressSpeechUntilNextTurn = false;
   if (state.jarvisMicrophoneOwned && state.voiceInputBusy) cancelVoiceInput();
   const message = typedMessage || "Analise o arquivo anexado.";
@@ -6319,6 +6399,8 @@ function bindEvents() {
   elements.jarvisToggle.addEventListener("change", () => setJarvisEnabled(elements.jarvisToggle.checked));
   elements.sendButton.addEventListener("click", sendMessage);
   elements.voiceInputButton.addEventListener("click", startVoiceInput);
+  elements.voiceReviewConfirm.addEventListener("click", () => void sendMessage());
+  elements.voiceReviewCancel.addEventListener("click", () => hideVoiceReview({ discard: true }));
   elements.input.addEventListener("input", autoResizeInput);
   elements.input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

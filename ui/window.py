@@ -1535,12 +1535,23 @@ class ModernChatWindow(QMainWindow):
                 self._new_conversation()
 
             attachments = self.input_area.get_attachments()
-            from core.module_access_context import access_metadata, preflight_access
+            from core.module_access_context import (
+                access_metadata,
+                conversation_modules,
+                permitted_modules,
+                preflight_access,
+            )
+
+            conversation = self.conversation_manager.get_conversation(self._current_conv_id) or {}
+            remembered = conversation_modules(
+                conversation.get("messages", []), self._current_conv_id
+            ) & permitted_modules(self.settings)
 
             preview = preflight_access(
                 text,
                 settings=self.settings,
                 scope=self._current_conv_id,
+                selected_modules=remembered,
                 attached_paths=("selection-pending",) if attachments else (),
             )
             self.conversation_manager.add_message(
@@ -1644,11 +1655,19 @@ class ModernChatWindow(QMainWindow):
         return ""
 
     def _start_ai_response(self, text: str, attachments: list | None = None):
-        from core.module_access_context import access_policy_enabled
+        from core.module_access_context import (
+            access_policy_enabled,
+            conversation_modules,
+            permitted_modules,
+        )
 
+        remembered = frozenset()
         if access_policy_enabled(self.settings):
             conversation = self.conversation_manager.get_conversation(self._current_conv_id) or {}
             history = conversation.get("messages", [])
+            remembered = conversation_modules(history, self._current_conv_id) & permitted_modules(
+                self.settings
+            )
         else:
             history = self.conversation_manager.get_history_for_ai(self._current_conv_id)
 
@@ -1666,6 +1685,7 @@ class ModernChatWindow(QMainWindow):
             work_agents=[],
             load_turn_memory=self._memories_enabled,
             work_mode=getattr(self, "_work_mode_enabled", False),
+            access_modules=list(remembered),
             output_store_factory=(
                 self._mobile_outputs.get_store
                 if getattr(self, "_response_from_mobile", False)

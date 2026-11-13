@@ -48,3 +48,29 @@ body.celsius-design .composer-note:has(.voice-input-status:not([hidden])) { posi
   body.celsius-design .composer-band, body.celsius-design:not(.celsius-home) .composer-band { padding: 8px 12px max(12px, env(safe-area-inset-bottom)); }
   body.celsius-design .composer { padding: 12px; border-radius: 22px; }
 }
+
+/* P4: business voice transcripts require a visible human review before submit. */
+body.celsius-design .voice-review {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 10px; margin: 9px 0 0; padding: 11px 14px; border-radius: 14px;
+  border: 1px solid var(--c-stroke, var(--border));
+  background: var(--c-surface, var(--surface)); color: var(--c-ink, var(--ink));
+  font-size: 12px;
+}
+body.celsius-design .voice-review[hidden] { display: none !important; }
+body.celsius-design .voice-review-hint { flex: 1 1 220px; line-height: 1.45; }
+body.celsius-design .voice-review-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+body.celsius-design .voice-review-actions button {
+  min-height: 36px; padding: 8px 13px; border-radius: 10px;
+  border: 1px solid var(--c-stroke, var(--border)); cursor: pointer;
+  font-size: 12px; font-weight: 650;
+}
+body.celsius-design .voice-review-cancel {
+  color: var(--c-ink, var(--ink)); background: transparent;
+}
+body.celsius-design .voice-review-confirm {
+  color: #fff; background: var(--primary); border-color: var(--primary);
+}
+body.celsius-design .voice-review-actions button:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: 2px;
+}

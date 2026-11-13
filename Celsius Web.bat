@@ -1,15 +1,15 @@
 @echo off
 setlocal
-cd /d "E:\PythonProjectCELSIUS"
-set "PYTHON_EXE=E:\PythonProjectCELSIUS\.venv\Scripts\python.exe"
+cd /d "%~dp0"
+set "PYTHON_EXE=%~dp0.venv\Scripts\python.exe"
 if not exist "%PYTHON_EXE%" (
-    echo Ambiente .venv nao encontrado. Abra o Celsius pelo PyCharm para configurar.
+    echo Ambiente .venv nao encontrado nesta pasta. Consulte docs\INSTALAR_OUTRO_PC.md.
     pause
     exit /b 1
 )
 
 set "SCHEME=http"
-set "MODE=lan"
+set "MODE=loopback"
 if /i "%~1"=="--lan" set "MODE=lan"
 if /i "%~1"=="--loopback" set "MODE=loopback"
 if "%MODE%"=="lan" set "SCHEME=https"
@@ -20,9 +20,9 @@ rem runspaces and makes an already running server look like a dead one.
 powershell -NoProfile -Command "try { $c = New-Object System.Net.Sockets.TcpClient; $c.Connect('127.0.0.1', 8790); $c.Close(); exit 0 } catch { exit 1 }"
 if errorlevel 1 goto :start_server
 
-echo O Celsius Web ja esta ativo em %SCHEME%://127.0.0.1:8790/app
-start "" "%SCHEME%://127.0.0.1:8790/app"
-exit /b 0
+echo A porta 8790 ja esta em uso. Nenhum servidor foi iniciado ou aberto.
+echo Confira a instancia existente antes de tentar novamente.
+exit /b 1
 
 :start_server
 if "%MODE%"=="loopback" (

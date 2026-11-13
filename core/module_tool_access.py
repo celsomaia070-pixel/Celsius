@@ -122,6 +122,8 @@ def report_sources(source: str) -> frozenset[str]:
 
 _SOURCE_TOOLS = {
     "inventory": {
+        "exportar_estoque_excel",
+        "gerar_resumo_estoque_excel",
         "listar_estoque",
         "buscar_item_estoque",
         "entrada_estoque",
@@ -130,12 +132,31 @@ _SOURCE_TOOLS = {
         "itens_estoque_baixo",
         "historico_movimentacoes",
     },
-    "customers": {"listar_clientes", "cadastrar_cliente", "consultar_totais_clientes"},
-    "suppliers": {"listar_fornecedores", "cadastrar_fornecedor"},
+    "customers": {
+        "listar_clientes",
+        "cadastrar_cliente",
+        "consultar_totais_clientes",
+        "gerar_relatorio_clientes_excel",
+    },
+    "suppliers": {
+        "listar_fornecedores",
+        "cadastrar_fornecedor",
+        "gerar_relatorio_fornecedores_excel",
+    },
     "products_services": {"listar_produtos_servicos", "cadastrar_produto_servico"},
-    "quotes": {"listar_orcamentos", "cadastrar_orcamento", "consultar_totais_orcamentos"},
+    "quotes": {
+        "listar_orcamentos",
+        "cadastrar_orcamento",
+        "consultar_totais_orcamentos",
+        "gerar_relatorio_orcamentos_excel",
+    },
     "cases_deadlines": {"listar_processos_prazos", "cadastrar_processo_prazo"},
-    "agenda": {"listar_agenda", "criar_compromisso_agenda", "marcar_lembrete_agenda"},
+    "agenda": {
+        "listar_agenda",
+        "exportar_agenda_excel",
+        "criar_compromisso_agenda",
+        "marcar_lembrete_agenda",
+    },
     "memory": {"salvar_memoria", "buscar_memoria"},
     "knowledge": {
         "indexar_documento",
@@ -226,7 +247,16 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
     if name in _TOOL_SOURCES:
         # O relatório cria só uma saída derivada; não modifica a biblioteca consultada.
         read = name.startswith(("listar_", "buscar_", "itens_", "historico_", "consultar_")) or (
-            name == "gerar_relatorio_alunos_documentos"
+            name
+            in {
+                "gerar_relatorio_alunos_documentos",
+                "exportar_agenda_excel",
+                "exportar_estoque_excel",
+                "gerar_resumo_estoque_excel",
+                "gerar_relatorio_clientes_excel",
+                "gerar_relatorio_orcamentos_excel",
+                "gerar_relatorio_fornecedores_excel",
+            }
         )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")
     elif name in {"executar_codigo", "criar_editar_arquivo", "abrir_no_navegador"}:

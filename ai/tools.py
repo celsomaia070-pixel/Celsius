@@ -788,6 +788,184 @@ def _abrir_url(target_url: str) -> str | ToolResult:
 # ── Estoque tool functions ────────────────────────────────────
 
 
+def _tool_gerar_relatorio_fornecedores_excel() -> ToolResult:
+    """Export the complete authorized supplier list with private chat delivery."""
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.module_access_context import remember_output
+    from core.relationships import get_relationship_service
+    from core.suppliers_xlsx import MAX_SUPPLIERS, write_suppliers_workbook
+
+    tool = "gerar_relatorio_fornecedores_excel"
+    filename = "relatorio-fornecedores-celsius.xlsx"
+    check_control()
+    suppliers = get_relationship_service().list_suppliers()
+    if not suppliers:
+        return ToolResult.success(
+            tool,
+            "Não há fornecedores cadastrados na base local. Não gerei relatório vazio.",
+        )
+    if len(suppliers) > MAX_SUPPLIERS:
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_SUPPLIERS} fornecedores; exportação parcial recusada.",
+        )
+    root = Path(get_settings().data_dir)
+    cache = root / "cache"
+    directory = cache / "supplier_reports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (root, cache, directory)
+    ):
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.PERMISSION,
+            "Pasta de relatórios com redirecionamento não autorizado.",
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / f"fornecedores-{uuid.uuid4().hex}.xlsx"
+    count = write_suppliers_workbook(suppliers, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, filename)
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            tool,
+            f"Relatório Excel de fornecedores gerado com {count} cadastro(s) autorizado(s). "
+            f"Anexo privado disponível no chat: {filename}.",
+        )
+    if output_delivery_active():
+        output.unlink(missing_ok=True)
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.EXECUTION,
+            "O relatório foi gerado, mas não foi possível anexá-lo ao chat.",
+        )
+    return ToolResult.success(
+        tool, f"Relatório de fornecedores com {count} cadastro(s) salvo localmente: {output}"
+    )
+
+
+def _tool_gerar_relatorio_orcamentos_excel() -> ToolResult:
+    """Export complete authorized quotes into a private business XLSX."""
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.module_access_context import remember_output
+    from core.quotes_xlsx import MAX_QUOTES, write_quotes_workbook
+    from core.workflows import get_workflow_service
+
+    tool = "gerar_relatorio_orcamentos_excel"
+    filename = "relatorio-orcamentos-celsius.xlsx"
+    check_control()
+    quotes = get_workflow_service().list_quotes()
+    if not quotes:
+        return ToolResult.success(
+            tool,
+            "Não há orçamentos cadastrados na base local. Não gerei relatório vazio.",
+        )
+    if len(quotes) > MAX_QUOTES:
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_QUOTES} orçamentos; relatório parcial recusado.",
+        )
+    root = Path(get_settings().data_dir)
+    cache = root / "cache"
+    directory = cache / "quote_reports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (root, cache, directory)
+    ):
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.PERMISSION,
+            "A pasta de relatório contém redirecionamento não autorizado.",
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / f"orcamentos-{uuid.uuid4().hex}.xlsx"
+    count = write_quotes_workbook(quotes, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, filename)
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            tool,
+            f"Relatório de orçamentos Excel gerado com {count} proposta(s) autorizada(s). "
+            f"Anexo privado disponível no chat: {filename}.",
+        )
+    if output_delivery_active():
+        output.unlink(missing_ok=True)
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.EXECUTION,
+            "Não foi possível anexar o relatório ao chat; download não anunciado.",
+        )
+    return ToolResult.success(
+        tool, f"Relatório de orçamentos com {count} proposta(s) gerado localmente: {output}"
+    )
+
+
+def _tool_gerar_relatorio_clientes_excel() -> ToolResult:
+    """Export authorized customer records with counts and a private attachment."""
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.customers_xlsx import MAX_CUSTOMERS, write_customers_workbook
+    from core.module_access_context import remember_output
+    from core.relationships import get_relationship_service
+
+    name = "gerar_relatorio_clientes_excel"
+    filename = "relatorio-clientes-celsius.xlsx"
+    check_control()
+    customers = get_relationship_service().list_customers()
+    if not customers:
+        return ToolResult.success(
+            name,
+            "Não há clientes cadastrados na base local. Não gerei relatório vazio.",
+        )
+    if len(customers) > MAX_CUSTOMERS:
+        return ToolResult.failure(
+            name,
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_CUSTOMERS} clientes; exportação integral recusada.",
+        )
+    root = Path(get_settings().data_dir)
+    cache = root / "cache"
+    directory = cache / "customer_reports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (root, cache, directory)
+    ):
+        return ToolResult.failure(
+            name, ToolErrorCode.PERMISSION, "Pasta de relatório com redirecionamento inválido."
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / f"clientes-{uuid.uuid4().hex}.xlsx"
+    count = write_customers_workbook(customers, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, filename)
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            name,
+            f"Relatório Excel de clientes com {count} cadastro(s) autorizado(s). "
+            f"Arquivo anexado à conversa: {filename}.",
+        )
+    if output_delivery_active():
+        output.unlink(missing_ok=True)
+        return ToolResult.failure(
+            name,
+            ToolErrorCode.EXECUTION,
+            "O relatório foi gerado, mas o anexo não pôde ser entregue ao chat.",
+        )
+    return ToolResult.success(
+        name, f"Relatório de clientes com {count} cadastro(s) gerado localmente: {output}"
+    )
+
+
 def _tool_listar_clientes(
     filtro: str = "",
     limite: int = 50,
@@ -1034,6 +1212,135 @@ def _tool_gerar_relatorio_local(
         f"Relatorio gerado localmente. ID: {item['id']} | Arquivo: {path}\n"
         f"[Baixar relatorio](/api/v1/reports/{item['id']}/download)"
     )
+
+
+def _tool_exportar_agenda_excel() -> ToolResult:
+    """Export all authorized agenda records into a downloadable workbook."""
+    from core.agenda import get_agenda_service
+    from core.agenda_xlsx import MAX_EVENTS, write_agenda_workbook
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.module_access_context import remember_output
+
+    check_control()
+    events = get_agenda_service().list_events(include_done=True)
+    if not events:
+        return ToolResult.success(
+            "exportar_agenda_excel",
+            "Nenhum compromisso cadastrado na agenda local. Não gerei planilha vazia.",
+        )
+    if len(events) > MAX_EVENTS:
+        return ToolResult.failure(
+            "exportar_agenda_excel",
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_EVENTS} compromissos; exportação integral não realizada.",
+        )
+
+    data_root = Path(get_settings().data_dir)
+    cache_root = data_root / "cache"
+    output_root = cache_root / "agenda_exports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (data_root, cache_root, output_root)
+    ):
+        return ToolResult.failure(
+            "exportar_agenda_excel",
+            ToolErrorCode.PERMISSION,
+            "A pasta da agenda contém um redirecionamento não autorizado.",
+        )
+    output_root.mkdir(parents=True, exist_ok=True)
+    output = output_root / f"agenda-{uuid.uuid4().hex}.xlsx"
+    total = write_agenda_workbook(events, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, "agenda-celsius.xlsx")
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            "exportar_agenda_excel",
+            f"Planilha Excel da agenda gerada com {total} compromisso(s) reais "
+            "da agenda local. Arquivo anexado à conversa: agenda-celsius.xlsx.",
+        )
+    if output_delivery_active():
+        return ToolResult.failure(
+            "exportar_agenda_excel",
+            ToolErrorCode.EXECUTION,
+            "Não foi possível anexar a planilha ao chat. Nenhum download foi anunciado.",
+        )
+    return ToolResult.success(
+        "exportar_agenda_excel",
+        f"Planilha da agenda com {total} compromisso(s) gerada localmente: {output}",
+    )
+
+
+def _tool_inventory_excel(*, report: bool = False) -> ToolResult:
+    """Export authorized inventory as a list or an executive XLSX report."""
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.inventory import get_inventory_service
+    from core.inventory_xlsx import MAX_ITEMS, write_inventory_workbook
+    from core.module_access_context import remember_output
+
+    tool = "gerar_resumo_estoque_excel" if report else "exportar_estoque_excel"
+    filename = "relatorio-estoque-celsius.xlsx" if report else "estoque-celsius.xlsx"
+    check_control()
+    items = get_inventory_service().get_all_items()
+    if not items:
+        return ToolResult.success(
+            tool,
+            "Nenhum item cadastrado no estoque local. Não gerei planilha vazia.",
+        )
+    if len(items) > MAX_ITEMS:
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_ITEMS} itens; exportação integral não realizada.",
+        )
+
+    data_root = Path(get_settings().data_dir)
+    cache_root = data_root / "cache"
+    export_root = cache_root / ("inventory_reports" if report else "inventory_exports")
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (data_root, cache_root, export_root)
+    ):
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.PERMISSION,
+            "A pasta de exportação contém um redirecionamento não autorizado.",
+        )
+    export_root.mkdir(parents=True, exist_ok=True)
+    output = export_root / f"estoque-{uuid.uuid4().hex}.xlsx"
+    count = write_inventory_workbook(items, output, with_summary=report)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, filename)
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            tool,
+            f"{'Relatório' if report else 'Planilha'} Excel com {count} item(ns) do estoque local autorizado. "
+            f"Arquivo anexado à conversa: {filename}.",
+        )
+    if output_delivery_active():
+        output.unlink(missing_ok=True)
+        return ToolResult.failure(
+            tool,
+            ToolErrorCode.EXECUTION,
+            "Não foi possível anexar a planilha ao chat; nenhum download foi anunciado.",
+        )
+    return ToolResult.success(
+        tool,
+        f"Arquivo de estoque com {count} item(ns) gerado localmente: {output}",
+    )
+
+
+def _tool_exportar_estoque_excel() -> ToolResult:
+    return _tool_inventory_excel(report=False)
+
+
+def _tool_gerar_resumo_estoque_excel() -> ToolResult:
+    return _tool_inventory_excel(report=True)
 
 
 def _tool_listar_agenda(
@@ -1337,6 +1644,8 @@ def _tool_historico_movimentacoes(item_id: str | None = None) -> str:
             else f"Nenhuma movimentacao para o item '{item_id}'."
         )
     resultado = f"Historico de movimentacoes ({len(movs)} registros):\n\n"
+    if len(movs) > 30:
+        resultado += "Exibindo apenas as 30 movimentacoes mais recentes.\n\n"
     for mov in reversed(movs[-30:]):
         sinal = "+" if mov.tipo == "entrada" else "-"
         resultado += (
@@ -2004,6 +2313,35 @@ REGISTRO_FERRAMENTAS = [
     ),
     # ── Estoque ────────────────────────────────────────────────
     Ferramenta(
+        nome="gerar_relatorio_fornecedores_excel",
+        descricao=(
+            "Gera relatório privado XLSX de fornecedores autorizados, com "
+            "situação, categorias e dados comerciais selecionados. "
+            "Não modifica fornecedores nem inventa registros."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_relatorio_fornecedores_excel,
+    ),
+    Ferramenta(
+        nome="gerar_relatorio_orcamentos_excel",
+        descricao=(
+            "Gera relatório Excel privado de todos os orçamentos autorizados, "
+            "com situação, valores informados, total aprovado e reconciliação. "
+            "Não altera propostas nem preenche valores ausentes."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_relatorio_orcamentos_excel,
+    ),
+    Ferramenta(
+        nome="gerar_relatorio_clientes_excel",
+        descricao=(
+            "Gera relatório XLSX privado com resumo e listagem integral dos "
+            "clientes autorizados, sem modificar cadastros e sem consultar LLM."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_relatorio_clientes_excel,
+    ),
+    Ferramenta(
         nome="listar_clientes",
         descricao="Lista uma página de clientes reais. Se houver mais resultados, incremente inicio pelo limite, mantendo os filtros; não declare a página como cadastro completo.",
         schema={
@@ -2257,6 +2595,15 @@ REGISTRO_FERRAMENTAS = [
         funcao=_tool_listar_agenda,
     ),
     Ferramenta(
+        nome="exportar_agenda_excel",
+        descricao=(
+            "Exporta todos os compromissos autorizados da agenda local "
+            "para planilha XLSX real e anexável ao chat, sem alterar registros."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_exportar_agenda_excel,
+    ),
+    Ferramenta(
         nome="criar_compromisso_agenda",
         descricao="Cria um compromisso ou lembrete na agenda local do usuario. Use quando o usuario pedir para marcar, agendar ou lembrar de algo.",
         schema={
@@ -2300,6 +2647,25 @@ REGISTRO_FERRAMENTAS = [
         descricao="Lista todos os itens do estoque com quantidade, minimo, maximo e coluna Kanban. Use quando o usuario perguntar sobre o estoque, quais itens tem, ou pedir um resumo geral.",
         schema={"type": "object", "properties": {}},
         funcao=_tool_listar_estoque,
+    ),
+    Ferramenta(
+        nome="exportar_estoque_excel",
+        descricao=(
+            "Exporta todos os itens autorizados do estoque local para uma "
+            "planilha XLSX real, sem alterar os saldos. Anexa o arquivo ao chat."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_exportar_estoque_excel,
+    ),
+    Ferramenta(
+        nome="gerar_resumo_estoque_excel",
+        descricao=(
+            "Gera um relatório Excel do estoque autorizado com indicadores "
+            "de quantidade, itens críticos e a listagem integral. "
+            "Não altera quantidades. Anexa XLSX ao chat."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_resumo_estoque_excel,
     ),
     Ferramenta(
         nome="buscar_item_estoque",

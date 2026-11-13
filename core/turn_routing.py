@@ -6,12 +6,19 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from core.direct_actions import (
+    agenda_excel_arguments,
+    customers_report_excel_arguments,
     direct_tool_allowed,
+    inventory_excel_arguments,
+    inventory_list_with_movements,
     inventory_report_arguments,
+    inventory_report_excel_arguments,
     module_list_action,
+    quotes_report_excel_arguments,
     simple_memory_lookup,
     simple_news_query,
     student_report_arguments,
+    suppliers_report_excel_arguments,
     youtube_open_arguments,
 )
 from core.message_intent import MessageIntent, classify_intent
@@ -34,6 +41,11 @@ class TurnPlan:
         return dict(self.parameters)
 
     def skips_model(self, mode: str, agents: list[str] | None = None) -> bool:
+        if self.path == "inventory_with_history":
+            return all(
+                direct_tool_allowed(tool, mode, agents)
+                for tool in ("listar_estoque", "historico_movimentacoes")
+            )
         return self.path in {"quick", "control", "capabilities_report"} or bool(
             self.tool and direct_tool_allowed(self.tool, mode, agents)
         )
@@ -42,7 +54,7 @@ class TurnPlan:
         """Só listagens locais exatas podem passar ao lado da fila do modelo."""
         # Extrair arquivos pode demorar; não ocupa a fila de consultas rápidas da agenda/cadastros.
         return (
-            self.path == "read"
+            self.path in {"read", "inventory_with_history"}
             and self.tool != "listar_alunos_documentos"
             and self.skips_model(mode, agents)
         )
@@ -94,6 +106,49 @@ def plan_turn(
             return TurnPlan(intent, sources, path, tool, tuple(args.items()), source)
     if has_attachment:
         return TurnPlan(intent, sources)
+    if agenda_excel_arguments(text) is not None and ("agenda" in sources or allow_unscoped_reads):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(intent, sources, "read", "exportar_agenda_excel", source="agenda")
+    if inventory_excel_arguments(text) is not None and (
+        "inventory" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(intent, sources, "read", "exportar_estoque_excel", source="inventory")
+    if inventory_report_excel_arguments(text) is not None and (
+        "inventory" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(intent, sources, "read", "gerar_resumo_estoque_excel", source="inventory")
+    if customers_report_excel_arguments(text) is not None and (
+        "customers" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "read", "gerar_relatorio_clientes_excel", source="customers"
+        )
+    if quotes_report_excel_arguments(text) is not None and (
+        "quotes" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "read", "gerar_relatorio_orcamentos_excel", source="quotes"
+        )
+    if suppliers_report_excel_arguments(text) is not None and (
+        "suppliers" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "read", "gerar_relatorio_fornecedores_excel", source="suppliers"
+        )
+    if (
+        not intent.explicit_task
+        and inventory_list_with_movements(text)
+        and ("inventory" in sources or allow_unscoped_reads)
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "inventory_with_history", "listar_estoque", source="inventory"
+        )
     student_report = student_report_arguments(text)
     if student_report is not None and (sources or allow_unscoped_reads):
         intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
@@ -143,7 +198,7 @@ def resolve_turn_mode(
         return get_mode(requested).id
     if plan.intent.kind in {"conversation", "general"} and not plan.intent.explicit_task:
         return "assistente" if work_mode else get_mode(requested).id
-    if plan.path in {"read", "student_report", "attachment_read"}:
+    if plan.path in {"read", "student_report", "attachment_read", "inventory_with_history"}:
         from core.settings import get_settings
 
         # Uma fonte exata tem precedência sobre pistas como «hoje», que sugerem web.

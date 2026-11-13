@@ -132,6 +132,36 @@ _POLICIES: dict[str, ToolPolicy] = {
     "gerar_relatorio_local": ToolPolicy(
         Risk.DERIVED, "Gera um relatorio novo na pasta de relatorios; nao sobrescreve nada."
     ),
+    "exportar_agenda_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Lê compromissos autorizados e gera XLSX novo sem modificar a agenda.",
+        semantic_guard=False,
+    ),
+    "exportar_estoque_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Lê itens autorizados e cria XLSX sem modificar quantidades.",
+        semantic_guard=False,
+    ),
+    "gerar_resumo_estoque_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Gera relatório XLSX do estoque autorizado sem alterar saldos.",
+        semantic_guard=False,
+    ),
+    "gerar_relatorio_clientes_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Gera XLSX privado com clientes autorizados sem modificar cadastros.",
+        semantic_guard=False,
+    ),
+    "gerar_relatorio_orcamentos_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Gera relatório privado XLSX com propostas autorizadas sem alterá-las.",
+        semantic_guard=False,
+    ),
+    "gerar_relatorio_fornecedores_excel": ToolPolicy(
+        Risk.DERIVED,
+        "Gera XLSX privado com fornecedores autorizados sem modificar cadastros.",
+        semantic_guard=False,
+    ),
     "gerar_documento_local": ToolPolicy(
         Risk.DERIVED, "Gera um documento novo sem sobrescrever o arquivo de origem."
     ),

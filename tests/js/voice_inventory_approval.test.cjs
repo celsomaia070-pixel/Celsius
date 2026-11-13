@@ -26,11 +26,11 @@ function setup({ direction = "saida", tool = "saida_estoque", code = "AA7788", s
 }
 function codeSlice() { return code.slice(start, end); }
 
-test("explicit spoken stock exit maps to the bound approval code", () => {
+test("explicit spoken stock exit creates a draft and keeps approval pending", () => {
   const h = setup();
   assert.equal(h.decide("Autorizo a saída do estoque."), "AUTORIZAR AA7788");
-  assert.equal(h.card.dataset.resolved, "true");
-  assert.equal(h.decide("Autorizo a saída do estoque"), false);
+  assert.equal(h.card.dataset.resolved, undefined);
+  assert.equal(h.decide("Autorizo a saída do estoque"), "AUTORIZAR AA7788");
 });
 
 test("spoken refusal cancels, never executes a movement", () => {

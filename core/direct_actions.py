@@ -196,6 +196,103 @@ def student_report_arguments(text: str) -> dict | None:
     return {"formato": "pdf" if (match[1] or match[2]) == "pdf" else "docx"}
 
 
+def inventory_list_with_movements(text: str) -> bool:
+    words = _read_words(text)
+    return bool(
+        re.fullmatch(
+            r"(?:liste|listar|mostre|mostrar|exiba|consulte|traga) "
+            r"(?:(?:todos|todos os|os|meus) )?itens "
+            r"(?:(?:do|de|do meu) estoque )?"
+            r"(?:(?:e )?(?:suas|as) )?movimentacoes e quantidades",
+            words,
+        )
+    )
+
+
+def agenda_excel_arguments(text: str) -> dict | None:
+    """Only exact requests to export the user's agenda, never compound writes."""
+    words = _read_words(text)
+    patterns = (
+        r"(?:gere|gerar|crie|criar|monte|montar|faca|fazer) "
+        r"(?:(?:um|uma|a) )?planilha(?: (?:excel|xlsx))? "
+        r"(?:da|de|dos|com os|com) (?:(?:minha|meus) )?"
+        r"(?:agenda|compromissos)(?: (?:da|de) (?:minha )?agenda)?",
+        r"(?:exporte|exportar) (?:(?:a|minha) )?agenda "
+        r"(?:para|em|como) (?:excel|xlsx|planilha(?: excel)?)",
+        r"(?:gere|crie|faca) (?:um )?arquivo (?:excel|xlsx) "
+        r"(?:da|de|com os|com) (?:(?:minha|meus) )?(?:agenda|compromissos)",
+    )
+    return {} if any(re.fullmatch(pattern, words) for pattern in patterns) else None
+
+
+def suppliers_report_excel_arguments(text: str) -> dict | None:
+    """Only explicit full supplier reports in Excel; no hidden filters or actions."""
+    words = _read_words(text)
+    pattern = (
+        r"(?:gere|gerar|crie|criar|faca|produza|emita) "
+        r"(?:(?:um|o) )?relatorio (?:(?:geral|executivo|completo) )?"
+        r"(?:(?:de|dos|sobre) )?(?:(?:meus|os|todos os) )?"
+        r"fornecedores(?: cadastrados)? "
+        r"(?:(?:em|no formato|para) )?(?:excel|xlsx)"
+    )
+    return {} if re.fullmatch(pattern, words) else None
+
+
+def quotes_report_excel_arguments(text: str) -> dict | None:
+    """Only explicit, unfiltered quote exports in Excel; never compound commands."""
+    words = _read_words(text)
+    pattern = (
+        r"(?:gere|gerar|crie|criar|faca|produza|emita) "
+        r"(?:(?:um|o) )?relatorio (?:(?:geral|executivo|completo) )?"
+        r"(?:(?:de|dos|das|sobre) )?(?:(?:meus|minhas|os|as|todos os|todas as) )?"
+        r"(?:orcamentos|propostas comerciais)(?: cadastrados)? "
+        r"(?:(?:em|no formato|para) )?(?:excel|xlsx)"
+    )
+    return {} if re.fullmatch(pattern, words) else None
+
+
+def customers_report_excel_arguments(text: str) -> dict | None:
+    """Reconhece somente relatório integral de clientes em Excel."""
+    words = _read_words(text)
+    pattern = (
+        r"(?:gere|gerar|crie|criar|faca|produza|emita) "
+        r"(?:(?:um|o) )?relatorio (?:(?:geral|executivo|completo) )?"
+        r"(?:(?:de|dos|sobre) )?(?:(?:meus|os|todos os) )?"
+        r"clientes(?: cadastrados)? "
+        r"(?:(?:em|no formato|para) )?(?:excel|xlsx)"
+    )
+    return {} if re.fullmatch(pattern, words) else None
+
+
+def inventory_report_excel_arguments(text: str) -> dict | None:
+    """Relatório completo em XLSX, somente quando estoque é fonte explícita."""
+    words = _read_words(text)
+    pattern = (
+        r"(?:gere|gerar|crie|criar|faca|produza|emita) "
+        r"(?:(?:um|o) )?relatorio (?:(?:geral|executivo|completo) )?"
+        r"(?:(?:de|do|sobre) )?(?:(?:o|meu) )?"
+        r"(?:estoque|inventario)(?: atual| completo)? "
+        r"(?:(?:em|no formato|para) )?(?:excel|xlsx)"
+    )
+    return {} if re.fullmatch(pattern, words) else None
+
+
+def inventory_excel_arguments(text: str) -> dict | None:
+    """Reconhece apenas a exportação inequívoca e isolada do estoque."""
+    words = _read_words(text)
+    patterns = (
+        r"(?:gere|gerar|crie|criar|monte|montar|faca|fazer) "
+        r"(?:(?:um|uma|a) )?planilha(?: (?:excel|xlsx))? "
+        r"(?:(?:do|de|com os|com) (?:(?:meu|os|todos os) )?"
+        r"(?:estoque|inventario|itens do estoque))",
+        r"(?:exporte|exportar) (?:(?:o|meu) )?(?:estoque|inventario) "
+        r"(?:para|em|como) (?:excel|xlsx|planilha(?: excel)?)",
+        r"(?:gere|crie|faca) (?:um )?arquivo (?:excel|xlsx) "
+        r"(?:do|de|com os) (?:(?:meu|os) )?(?:estoque|inventario|itens do estoque)",
+    )
+    return {} if any(re.fullmatch(pattern, words) for pattern in patterns) else None
+
+
 def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     """Reconhece leituras exatas sem descartar filtro ou segunda ação."""
     if re.fullmatch(
@@ -235,7 +332,7 @@ def module_list_action(text: str, sources=()) -> tuple[str, dict, str] | None:
     listing = r"(?:liste|listar|mostre|mostrar|exiba|exibir|consulte|consultar|veja|traga)"
     for source, tool, target in targets:
         if re.fullmatch(
-            rf"(?:{listing} (?:(?:todos|todas) )?(?:(?:os|as) )?(?:(?:meus|minhas|meu) )?"
+            rf"(?:{listing} (?:(?:todos|todas) )?(?:(?:o|a|os|as) )?(?:(?:meus|minhas|meu) )?"
             rf"(?:{target})|quais (?:sao )?(?:(?:os|as) )?(?:(?:meus|minhas) )?(?:{target}))"
             r"(?: (?:eu )?tenho| (?:estao )?(?:cadastrados|cadastradas|registrados|registradas|disponiveis))?",
             words,

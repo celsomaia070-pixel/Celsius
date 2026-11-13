@@ -57,6 +57,8 @@ READ_INVENTORY = (
     "buscar_item_estoque",
     "itens_estoque_baixo",
     "historico_movimentacoes",
+    "exportar_estoque_excel",
+    "gerar_resumo_estoque_excel",
 )
 WRITE_INVENTORY = ("entrada_estoque", "saida_estoque", "adicionar_item_estoque")
 READ_DOCS = (
@@ -92,6 +94,10 @@ READ_BUSINESS = (
     "listar_processos_prazos",
     "listar_produtos_servicos",
     "listar_agenda",
+    "exportar_agenda_excel",
+    "gerar_relatorio_clientes_excel",
+    "gerar_relatorio_orcamentos_excel",
+    "gerar_relatorio_fornecedores_excel",
 )
 WRITE_BUSINESS = (
     "cadastrar_cliente",

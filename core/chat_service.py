@@ -37,6 +37,7 @@ from core.module_access_context import (
     access_metadata,
     access_reply,
     bind_module_access,
+    conversation_modules,
     current_access,
     filter_access_history,
     memory_learning_candidate,
@@ -179,7 +180,9 @@ class ChatCoordinator:
         # da conversa, ao contrário dos envios temporários acima.
         self.outputs = OutputAttachmentStore(
             root=Path(settings.data_dir) / "chat_outputs",
-            allowed_extensions=set(settings.all_extensions),
+            # Generated XLSX files are validated independently. Do not widen
+            # the allowed extensions for uploads from the browser.
+            allowed_extensions=set(settings.all_extensions) | {".xlsx"},
             max_bytes=max(1, int(settings.max_file_size_mb)) * 1024 * 1024,
         )
         self._responder = responder or self._default_responder
@@ -283,6 +286,17 @@ class ChatCoordinator:
         )
         with bind_metrics(metrics), phase("routing", metrics=metrics):
             requested_modules: Iterable[str] = access_modules or ()
+            if conversation_id:
+                from core.module_access_context import permitted_modules
+
+                conversation = self.get_conversation(conversation_id)
+                scope = (
+                    f"{access_identity}:{conversation_id}" if access_identity else conversation_id
+                )
+                remembered = conversation_modules(conversation.get("messages", []), scope)
+                requested_modules = set(requested_modules) | (
+                    remembered & permitted_modules(self.settings, enabled_module_ids)
+                )
             if work_mode and source == "web" and work_approval_mode == "full_access":
                 from core.module_access_context import permitted_modules
 
@@ -769,7 +783,12 @@ class ChatCoordinator:
                 with phase("classification"):
                     job.agent_mode = resolve_turn_mode(plan, requested=job.agent_mode)
                     if plan.path == "model" and intent.operational and job.access is None:
-                        job.agent_mode = resolve_mode(message, requested=job.agent_mode)
+                        # The submit path already chose a mode without embeddings.
+                        # Re-check lexical hints only: a second semantic cold load
+                        # here delays the chat before its injected responder runs.
+                        job.agent_mode = resolve_mode(
+                            message, requested=job.agent_mode, semantic=False
+                        )
                 check_cancelled()
                 direct = plan.skips_model(job.agent_mode, job.work_agents)
                 if job.lane == "read" and not plan.independent_read(

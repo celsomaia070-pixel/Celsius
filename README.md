@@ -21,7 +21,7 @@ O projeto também contém suporte a integrações externas, incluindo WhatsApp. 
 
 ## Requisitos
 
-- Windows 10 ou 11 e Python 3.10 ou superior.
+- Windows 10 ou 11 e Python 3.11 ou superior (64 bits), conforme `pyproject.toml`.
 - Espaço em disco e memória compatíveis com o modelo GGUF escolhido. O repositório não inclui modelos.
 - FFmpeg para funções de áudio.
 - Git para clonar o código; Chromium do Playwright para navegação automatizada.

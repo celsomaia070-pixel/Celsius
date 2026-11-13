@@ -100,6 +100,26 @@ def current_access() -> ModuleAccessDecision | None:
     return _CURRENT_ACCESS.get()
 
 
+def conversation_modules(messages: list[dict], scope: str) -> frozenset[str]:
+    """Recupera apenas liberações explícitas registradas pela entrada confiável."""
+    result: set[str] = set()
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        metadata = message.get("metadata")
+        if not isinstance(metadata, dict) or metadata.get("access_policy") != 1:
+            continue
+        if metadata.get("access_scope") != scope:
+            continue
+        recorded = metadata.get("access_modules")
+        if not isinstance(recorded, list) or not all(isinstance(item, str) for item in recorded):
+            continue
+        request = parse_module_access(str(message.get("content", "")))
+        if request.has_access_prefix and not request.error:
+            result.update(request.requested_modules & frozenset(recorded))
+    return frozenset(result)
+
+
 @contextmanager
 def bind_module_access(decision: ModuleAccessDecision | None):
     parent = current_access()
@@ -304,10 +324,7 @@ def access_reply(decision: ModuleAccessDecision | None) -> str | None:
     if decision.denial:
         return decision.denial
     if not decision.request.command:
-        return (
-            "A liberação vale somente para este pedido. Inclua a ação na mesma mensagem, "
-            "por exemplo: acesse ESTOQUE e gere um relatório."
-        )
+        return "Acesso liberado nesta conversa. Agora informe o que deseja fazer."
     return None
 
 

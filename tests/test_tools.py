@@ -263,6 +263,7 @@ class TestBusinessDataToolAccess:
     def test_stock_item_named_rosca_is_not_mistaken_for_chart(self):
         assert not _is_chart_request("de baixa em 1 item tranca rosca")
         assert _is_chart_request("gere um grafico de rosca do estoque")
+        assert _is_chart_request("agora gere um crafico de barras desse estoque")
 
     def test_natural_stock_output_resolves_item_before_llm(self, monkeypatch):
         item = type("StockItem", (), {"id": "tr1", "nome": "Tranca rosca"})()
