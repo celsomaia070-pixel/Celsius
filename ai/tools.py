@@ -788,6 +788,64 @@ def _abrir_url(target_url: str) -> str | ToolResult:
 # ── Estoque tool functions ────────────────────────────────────
 
 
+def _tool_gerar_relatorio_clientes_excel() -> ToolResult:
+    """Export authorized customer records with counts and a private attachment."""
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.customers_xlsx import MAX_CUSTOMERS, write_customers_workbook
+    from core.module_access_context import remember_output
+    from core.relationships import get_relationship_service
+
+    name = "gerar_relatorio_clientes_excel"
+    filename = "relatorio-clientes-celsius.xlsx"
+    check_control()
+    customers = get_relationship_service().list_customers()
+    if not customers:
+        return ToolResult.success(
+            name,
+            "Não há clientes cadastrados na base local. Não gerei relatório vazio.",
+        )
+    if len(customers) > MAX_CUSTOMERS:
+        return ToolResult.failure(
+            name,
+            ToolErrorCode.VALIDATION,
+            f"Há mais de {MAX_CUSTOMERS} clientes; exportação integral recusada.",
+        )
+    root = Path(get_settings().data_dir)
+    cache = root / "cache"
+    directory = cache / "customer_reports"
+    if any(
+        path.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(path)
+        for path in (root, cache, directory)
+    ):
+        return ToolResult.failure(
+            name, ToolErrorCode.PERMISSION, "Pasta de relatório com redirecionamento inválido."
+        )
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / f"clientes-{uuid.uuid4().hex}.xlsx"
+    count = write_customers_workbook(customers, output)
+    check_control()
+    remember_output(output)
+    stored = register_output(output, filename)
+    if stored is not None:
+        remember_output(stored.path)
+        output.unlink(missing_ok=True)
+        return ToolResult.success(
+            name,
+            f"Relatório Excel de clientes com {count} cadastro(s) autorizado(s). "
+            f"Arquivo anexado à conversa: {filename}.",
+        )
+    if output_delivery_active():
+        output.unlink(missing_ok=True)
+        return ToolResult.failure(
+            name,
+            ToolErrorCode.EXECUTION,
+            "O relatório foi gerado, mas o anexo não pôde ser entregue ao chat.",
+        )
+    return ToolResult.success(
+        name, f"Relatório de clientes com {count} cadastro(s) gerado localmente: {output}"
+    )
+
+
 def _tool_listar_clientes(
     filtro: str = "",
     limite: int = 50,
@@ -2134,6 +2192,15 @@ REGISTRO_FERRAMENTAS = [
         funcao=_tool_abrir_no_navegador,
     ),
     # ── Estoque ────────────────────────────────────────────────
+    Ferramenta(
+        nome="gerar_relatorio_clientes_excel",
+        descricao=(
+            "Gera relatório XLSX privado com resumo e listagem integral dos "
+            "clientes autorizados, sem modificar cadastros e sem consultar LLM."
+        ),
+        schema={"type": "object", "properties": {}},
+        funcao=_tool_gerar_relatorio_clientes_excel,
+    ),
     Ferramenta(
         nome="listar_clientes",
         descricao="Lista uma página de clientes reais. Se houver mais resultados, incremente inicio pelo limite, mantendo os filtros; não declare a página como cadastro completo.",

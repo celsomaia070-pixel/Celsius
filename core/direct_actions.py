@@ -225,6 +225,19 @@ def agenda_excel_arguments(text: str) -> dict | None:
     return {} if any(re.fullmatch(pattern, words) for pattern in patterns) else None
 
 
+def customers_report_excel_arguments(text: str) -> dict | None:
+    """Reconhece somente relatório integral de clientes em Excel."""
+    words = _read_words(text)
+    pattern = (
+        r"(?:gere|gerar|crie|criar|faca|produza|emita) "
+        r"(?:(?:um|o) )?relatorio (?:(?:geral|executivo|completo) )?"
+        r"(?:(?:de|dos|sobre) )?(?:(?:meus|os|todos os) )?"
+        r"clientes(?: cadastrados)? "
+        r"(?:(?:em|no formato|para) )?(?:excel|xlsx)"
+    )
+    return {} if re.fullmatch(pattern, words) else None
+
+
 def inventory_report_excel_arguments(text: str) -> dict | None:
     """Relatório completo em XLSX, somente quando estoque é fonte explícita."""
     words = _read_words(text)

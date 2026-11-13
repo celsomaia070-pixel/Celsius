@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from core.direct_actions import (
     agenda_excel_arguments,
+    customers_report_excel_arguments,
     direct_tool_allowed,
     inventory_excel_arguments,
     inventory_list_with_movements,
@@ -116,6 +117,13 @@ def plan_turn(
     ):
         intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
         return TurnPlan(intent, sources, "read", "gerar_resumo_estoque_excel", source="inventory")
+    if customers_report_excel_arguments(text) is not None and (
+        "customers" in sources or allow_unscoped_reads
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "read", "gerar_relatorio_clientes_excel", source="customers"
+        )
     if (
         not intent.explicit_task
         and inventory_list_with_movements(text)
