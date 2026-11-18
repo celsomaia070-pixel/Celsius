@@ -84,9 +84,25 @@ quando nao houver correcao compativel ou quando o pacote afetado nao for usado e
 modo servidor/exposto. Essas excecoes devem ficar explicitas no workflow e ser
 revisadas quando Dependabot abrir atualizacoes.
 
-Excecao temporaria atual: `PYSEC-2026-2447` em `diskcache`, dependencia de
-`llama-cpp-python`. Nao existe versao corrigida publicada; o Celsius nao fornece
-caminhos de cache nao confiaveis a essa biblioteca.
+Excecao temporaria do **lockfile generico**: `PYSEC-2026-2447` em
+`diskcache`, dependencia transitiva do `llama-cpp-python` publico. O provedor
+de auditoria pode listar o mesmo ID duas vezes; nao sao duas CVEs distintas.
+
+**O runtime comercial nao pode usar essa excecao como mitigacao.** Ele deve
+instalar `llama-cpp-python==0.3.35+celsius.nocache.1`, sem dependencia de
+`diskcache`, com cache em disco desativado e hash/recibo verificados.
+Antes de distribuir, execute `python scripts/verify_native_release.py` no
+**ambiente que sera entregue**, alem do `pip-audit` desse ambiente **sem**
+`--ignore-vuln`. O wheel personalizado precisa estar disponivel no processo
+de instalacao. Instalacoes a partir de `requirements.txt`/Docker genericos
+podem trazer de volta a dependencia insegura, ate que o empacotamento de
+distribuicao seja validado e ajustado.
+
+O navegador Chromium de pesquisa dinamica esta desabilitado na entrada
+`navegar_web`, apos reproducao de DNS rebinding capaz de acessar loopback.
+Somente o cliente HTTP com DNS fixado ao endereco publico permanece habilitado
+nessa funcao, ate existir isolamento de rede externo ao browser, testado.
+O container Docker ainda nao foi construido: nao divulgar como homologado.
 
 Antes de distribuir builds:
 
@@ -94,5 +110,7 @@ Antes de distribuir builds:
 python -m ruff check .
 python -m pytest -q
 python scripts\security_scan.py
+python scripts\verify_native_release.py
+python scripts\audit_release_environment.py
 python tools\lock_requirements.py --check
 ```

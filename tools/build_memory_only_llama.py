@@ -98,7 +98,7 @@ def build(payload: dict[str, bytes], output: Path) -> tuple[Path, dict]:
             "direct_url.json",
         }:
             continue
-        if not name.startswith(("llama_cpp/", old_dist + "/")):
+        if not name.startswith(("llama_cpp/", "bin/", "include/", "lib/", old_dist + "/")):
             raise ValueError("Unexpected path in native binding wheel")
         original_hashes[name] = hashlib.sha256(body).hexdigest()
         target = new_dist + name[len(old_dist) :] if name.startswith(old_dist + "/") else name
@@ -194,7 +194,9 @@ def main():
         payload = {
             str(name).replace("\\", "/"): Path(dist.locate_file(name)).read_bytes()
             for name in dist.files
-            if str(name).replace("\\", "/").startswith(("llama_cpp/", "llama_cpp_python-"))
+            if str(name).replace("\\", "/").startswith(
+                ("llama_cpp/", "bin/", "include/", "lib/", "llama_cpp_python-")
+            )
         }
     else:
         wheel = validate_managed_path((ROOT / args.source_wheel).resolve(), data_root=ROOT)

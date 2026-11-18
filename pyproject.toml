@@ -29,7 +29,7 @@ dependencies = [
     "llama-cpp-python>=0.2.0,<1.0",
     "huggingface-hub>=1.0,<2.0",
     "structlog>=26.0,<27.0",
-    "opentelemetry-api>=1.45.1,<2.0",
+    "opentelemetry-api>=1.45.2,<2.0",
     "opentelemetry-sdk>=1.45.1,<2.0",
     "opentelemetry-exporter-otlp>=1.45.1,<2.0",
     "pydantic>=2.5,<3.0",
@@ -61,7 +61,7 @@ docker = [
     "docker>=7.0,<10.0",
 ]
 documents = [
-    "pypdf>=6.21.2,<7.0",
+    "pypdf>=6.21.4,<7.0",
     "pdfplumber>=0.11,<1.0",
     "pypdfium2>=4.30,<6.0",
     "rapidocr>=3.8,<4.0",
@@ -94,7 +94,7 @@ web = [
 ]
 all = [
     "docker>=7.0,<10.0",
-    "pypdf>=6.21.2,<7.0",
+    "pypdf>=6.21.4,<7.0",
     "pdfplumber>=0.11,<1.0",
     "pypdfium2>=4.30,<6.0",
     "rapidocr>=3.8,<4.0",

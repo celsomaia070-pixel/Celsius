@@ -26,7 +26,7 @@ from core.file_validation import validate_image_content
 from core.inference_guard import LockedIterator
 from core.metrics import MetricNames, get_metrics
 from core.model_releases import get_release, safe_batch
-from core.network_security import validate_public_http_url
+from core.network_security import open_public_http, validate_public_http_url
 from core.operation_control import (
     OperationCancelled,
     OperationTimeoutError,
@@ -141,25 +141,11 @@ class _PILImageLoaderMixin:
         else:
             validated_url = validate_public_http_url(image_url)
 
-            class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-                def redirect_request(
-                    self,
-                    req: Any,
-                    fp: Any = None,
-                    code: int = 0,
-                    msg: str = "",
-                    headers: Any = None,
-                    newurl: str = "",
-                ) -> Any:
-                    validate_public_http_url(newurl)
-                    return super().redirect_request(req, fp, code, msg, headers, newurl)
-
             request = urllib.request.Request(
                 validated_url,
                 headers={"User-Agent": "Celsius/1.0 image-loader"},
             )
-            opener = urllib.request.build_opener(SafeRedirectHandler())
-            with opener.open(request, timeout=10) as response:
+            with open_public_http(request, timeout=10) as response:
                 content_length = response.headers.get("Content-Length")
                 if content_length and int(content_length) > max_bytes:
                     raise ValueError("Imagem excede o limite de 20 MB.")
