@@ -139,6 +139,7 @@ def _is_chart_request(question: str) -> bool:
     lowered = _normalized_text(question)
     explicit_intent = (
         "grafico",
+        "crafico",
         "chart",
         "plotar",
         "visualizar",
@@ -164,6 +165,16 @@ def _is_chart_request(question: str) -> bool:
     return bool(
         presentation_intent
         and any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", lowered) for term in chart_types)
+    )
+
+
+def _is_simple_stock_chart_request(question: str) -> bool:
+    return bool(
+        re.fullmatch(
+            r"(?:agora )?(?:gere|crie|faca) (?:um )?(?:grafico|crafico) "
+            r"de (?:pizza|barras) (?:do|de|desse|daquele) estoque",
+            _normalized_text(question).strip(" .!?"),
+        )
     )
 
 
@@ -293,6 +304,17 @@ def _weather_evidence_for_task(task: dict[str, Any], question: str) -> str:
 
 def _chart_response_from_tool_result(result: ToolResult | str, title: str) -> str | None:
     result_str = str(result)
+    if (
+        isinstance(result, ToolResult)
+        and result.ok
+        and result.tool == "gerar_grafico"
+        and result_str.startswith("Grafico '")
+        and " gerado e anexado para download: " in result_str
+    ):
+        from core.chat_outputs import output_delivery_active
+
+        if output_delivery_active():
+            return f"Grafico **{title}** gerado com sucesso."
     if not isinstance(result_str, str) or "Arquivo:" not in result_str:
         return None
     path = result_str.partition("Arquivo:")[2].splitlines()[0].strip()
@@ -501,7 +523,9 @@ _LOCAL_DATA_TOOLS = {
 }
 
 
-def _required_local_tools(question: str) -> dict[str, dict[str, Any]]:
+def _required_local_tools(
+    question: str, *, mode_id: str = "", work_agents: list[str] | None = None
+) -> dict[str, dict[str, Any]]:
     """Return mandatory read/derived tools for requests about local records.
 
     This is a safety gate, not a relevance hint.  A local model may omit a
@@ -510,6 +534,17 @@ def _required_local_tools(question: str) -> dict[str, dict[str, Any]]:
     """
     normalized = _normalized_text(question)
     required: dict[str, dict[str, Any]] = {}
+    school_mode = mode_id == "escolar" or any(
+        get_mode(agent_id).id == "escolar" for agent_id in (work_agents or [])
+    )
+    if school_mode and re.search(
+        r"\b(?:aluno|aluna|estudante|educando|educanda)\b", normalized
+    ):
+        required["buscar_registro_escolar"] = {
+            "estudante": _extract_student_search_term(normalized)
+        }
+    if school_mode:
+        return required
     access = current_access()
     if access and access.grant.allows("knowledge") and classify_intent(question).needs_rag:
         required["listar_documentos_rag"] = {}
@@ -554,6 +589,23 @@ def _required_local_tools(question: str) -> dict[str, dict[str, Any]]:
             },
         )
     return required
+
+
+def _extract_student_search_term(question: str) -> str:
+    """Keep the explicit student identifier without sending the whole request as a name."""
+    match = re.search(
+        r"\b(?:aluno|aluna|estudante|educando|educanda)\s+(.+)",
+        question,
+    )
+    target = match.group(1) if match else question
+    target = re.split(
+        r"\s+(?:com base(?: em)?|sobre|considerando|incluindo|destacando)\b"
+        r"|\s+e\s+(?:destaque|inclua|informe|apresente|descreva|resuma|liste|considere)\b",
+        target,
+        maxsplit=1,
+    )[0]
+    target = target.strip(" .,!?:;\"'")
+    return target[:120]
 
 
 _DOCUMENT_FILL_TOOLS = frozenset(
@@ -917,7 +969,7 @@ def _try_direct_stock_list(question: str) -> str | None:
     if not any(keyword in normalized for keyword in list_keywords):
         return None
     # Do not intercept report or chart generation requests handled elsewhere.
-    if "relatorio" in normalized or "grafico" in normalized or "gráfico" in normalized:
+    if "relatorio" in normalized or "moviment" in normalized or _is_chart_request(question):
         return None
     if any(
         k in normalized
@@ -935,7 +987,15 @@ def _try_direct_stock_list(question: str) -> str | None:
     if not items:
         return "O arquivo de estoque esta acessivel, mas nao possui itens cadastrados."
 
-    if any(k in normalized for k in ("baixo", "repor", "critico", "critica", "falta", "zerado")):
+    # Variantes de "necessitam de reposição" também pedem somente itens críticos.
+    # Não use "apenas" isoladamente: "liste apenas o estoque" não é um filtro.
+    needs_restock = bool(
+        re.search(
+            r"\b(?:baix\w*|repor|reposic\w*|critic\w*|falt\w*|zerad\w*|necessit\w*|precis\w*)\b",
+            normalized,
+        )
+    )
+    if needs_restock:
         low_items = [item for item in items if item.precisa_repor]
         if not low_items:
             return "Nenhum item do estoque esta abaixo do minimo."
@@ -1195,7 +1255,9 @@ def _try_direct_business_chart(question: str) -> str | None:
         return None
     try:
         from core.inventory import get_inventory_service
+        from core.module_tool_access import enforce_tool_access
 
+        enforce_tool_access("listar_estoque", {})
         items = get_inventory_service().get_all_items()
         if not items:
             return "Nao ha itens cadastrados para gerar o grafico solicitado."
@@ -1763,6 +1825,13 @@ def _keywords_para_ferramentas(pergunta: str) -> set[str]:
         "informacoes_sistema": ["sistema", "info", "versao", "python", "so"],
         "indexar_documento": ["indexar", "guardar documento", "indexar documento", "rag"],
         "listar_documentos_rag": ["listar documentos", "documentos indexados", "documentos no rag"],
+        "buscar_registro_escolar": [
+            "aluno",
+            "aluna",
+            "estudante",
+            "registro escolar",
+            "cadastro escolar",
+        ],
         "remover_documento": ["remover documento", "deletar documento", "apagar documento"],
         "listar_estoque": [
             "estoque",
@@ -1992,7 +2061,9 @@ def loop_react(
     intent = classify_intent(pergunta, has_attachment=bool(texto_doc or attached_files))
     from core.capabilities import build_capabilities_report, capabilities_report_format
     from core.direct_actions import (
+        business_spreadsheet_arguments,
         direct_tool_allowed,
+        inventory_chart_request,
         inventory_report_arguments,
         same_youtube_open,
         simple_news_query,
@@ -2021,6 +2092,31 @@ def loop_react(
             if fn_passo:
                 fn_passo(step)
             return movement_reply, [step]
+
+    if (
+        inventory_chart_request(pergunta)
+        and not texto_doc
+        and not attached_files
+        and not prompt_dict.get("anexos")
+        and not prompt_dict.get("caminho_documento")
+        and not task_session
+        and not prompt_dict.get("disable_tools")
+        and all(
+            direct_tool_allowed(tool, prompt_dict.get("agent_mode"), prompt_dict.get("work_agents"))
+            for tool in ("listar_estoque", "gerar_grafico")
+        )
+    ):
+        check_control(should_cancel, prompt_dict.get("deadline"))
+        if fn_status:
+            fn_status("Gerando visualizacao local...")
+        chart = _try_direct_business_chart(pergunta)
+        check_control(should_cancel, prompt_dict.get("deadline"))
+        if not chart:
+            chart = "Não foi possível gerar o gráfico com os dados autorizados do estoque. Nenhum gráfico foi criado."
+        step = PassoReact("resposta", chart)
+        if fn_passo:
+            fn_passo(step)
+        return chart, [step]
 
     capabilities_format = capabilities_report_format(pergunta)
     if (
@@ -2218,13 +2314,97 @@ def loop_react(
             fn_chunk(response)
         return response, [PassoReact("resposta", response)]
 
+    if (
+        task_session
+        and inventory_chart_request(pergunta)
+        and not texto_doc
+        and not attached_files
+        and not prompt_dict.get("anexos")
+        and not prompt_dict.get("disable_tools")
+        and all(
+            direct_tool_allowed(tool, prompt_dict.get("agent_mode"), prompt_dict.get("work_agents"))
+            for tool in ("listar_estoque", "gerar_grafico")
+        )
+    ):
+        if fn_status:
+            fn_status("Consultando estoque local...")
+        task_session.queue(
+            [],
+            [
+                {
+                    "id": "stock_chart_read",
+                    "type": "function",
+                    "function": {
+                        "name": "listar_estoque",
+                        "arguments": {},
+                    },
+                }
+            ],
+            {"listar_estoque"},
+        )
+        task_session.drain()
+        if task_session.task["steps"][-1]["status"] != "succeeded":
+            task_session.pause(
+                "Não foi possível consultar o estoque. Nenhum gráfico foi gerado.", "failed"
+            )
+        from core.inventory import get_inventory_service
+        from core.module_tool_access import enforce_tool_access
+
+        enforce_tool_access("listar_estoque", {})
+        items = get_inventory_service().get_all_items()
+        if not items:
+            response = "Não há itens cadastrados no estoque para gerar o gráfico."
+            task_session.finish(response)
+        else:
+            arguments, summary = _inventory_chart_arguments(pergunta, items)
+            arguments = _normalize_chart_arguments(arguments)
+            if fn_status:
+                fn_status("Gerando gráfico local...")
+            task_session.queue(
+                [],
+                [
+                    {
+                        "id": "stock_chart_render",
+                        "type": "function",
+                        "function": {
+                            "name": "gerar_grafico",
+                            "arguments": arguments,
+                        },
+                    }
+                ],
+                {"gerar_grafico"},
+            )
+            task_session.drain()
+            chart_step = task_session.task["steps"][-1]
+            if chart_step["status"] != "succeeded":
+                task_session.pause(
+                    "Não foi possível gerar o gráfico local. " + str(chart_step["result"]), "failed"
+                )
+            from core.chat_outputs import output_delivery_active
+
+            result = str(chart_step["result"])
+            if output_delivery_active() and "gerado e anexado para download:" in result:
+                response = f"**Gráfico do estoque** gerado localmente.\n\n{summary}"
+            else:
+                chart = _chart_response_from_tool_result(result, str(arguments["titulo"]))
+                if not chart:
+                    task_session.pause(
+                        "O gráfico não pôde ser entregue. Tente novamente.", "failed"
+                    )
+                response = f"{chart}\n\n{summary}"
+            task_session.output = response
+            task_session.finish(response)
+        if fn_chunk:
+            fn_chunk(response)
+        return response, [PassoReact("resposta", response)]
+
     report_access = current_access()
-    direct_arguments = inventory_report_arguments(
-        pergunta,
-        source_modules=(
-            report_access.grant.modules if report_access and not report_access.denial else ()
-        ),
+    report_sources_allowed = (
+        report_access.grant.modules if report_access and not report_access.denial else ()
     )
+    direct_arguments = inventory_report_arguments(
+        pergunta, source_modules=report_sources_allowed
+    ) or business_spreadsheet_arguments(pergunta, source_modules=report_sources_allowed)
     if (
         direct_arguments
         and not texto_doc
@@ -2236,7 +2416,7 @@ def loop_react(
         )
     ):
         if fn_status:
-            fn_status("Gerando o relatório com os dados confirmados do estoque...")
+            fn_status("Consultando os módulos autorizados e gerando o Excel...")
         if task_session:
             completed = [
                 step
@@ -2268,7 +2448,20 @@ def loop_react(
             result = executar_ferramenta("gerar_relatorio_local", direct_arguments)
             succeeded = not isinstance(result, ToolResult) or result.ok
         check_control(should_cancel, prompt_dict.get("deadline"))
-        response = _inventory_report_brief() if succeeded else str(result)
+        if str(result).startswith("Nao foi possivel gerar o relatorio:"):
+            succeeded = False
+        if not succeeded:
+            response = str(result)
+        elif direct_arguments["fonte"] == "Estoque":
+            response = _inventory_report_brief()
+        else:
+            source_name = direct_arguments["fonte"]
+            response = (
+                f"**Planilha de {source_name}**\n"
+                f"Consulta ao módulo {source_name} autorizada e exportação concluída. "
+                "A planilha contém os registros cadastrados, inclusive históricos. "
+                "Abra a prévia na conversa ou baixe o Excel completo."
+            )
         if succeeded:
             from core.chat_outputs import output_delivery_active
 
@@ -2287,7 +2480,11 @@ def loop_react(
     has_inline_document = bool(
         prompt_dict.get("documento") or prompt_dict.get("documentos_anexados")
     )
-    required_local = _required_local_tools(pergunta)
+    required_local = _required_local_tools(
+        pergunta,
+        mode_id=str(prompt_dict.get("agent_mode") or ""),
+        work_agents=prompt_dict.get("work_agents"),
+    )
     attachment_only = _attachment_only_question(pergunta, prompt_dict)
     if attachment_only:
         required_local = {}
@@ -2338,7 +2535,16 @@ def loop_react(
 
     data_hora = datetime.now().strftime("%d/%m/%Y as %H:%M")
     settings = get_settings()
-    customer_context = settings.customer_prompt_context if module_context_allowed("memory") else ""
+    selected_mode = get_mode(prompt_dict.get("agent_mode"))
+    work_agents = prompt_dict.get("work_agents", [])
+    school_turn = selected_mode.id == "escolar" or any(
+        get_mode(agent_id).id == "escolar" for agent_id in work_agents
+    )
+    customer_context = (
+        settings.customer_prompt_context
+        if not school_turn and module_context_allowed("memory")
+        else ""
+    )
     response_style_context = settings.response_style_prompt_context
     agenda_context = _agenda_prompt_context() if "agenda" in _normalize(pergunta) else ""
 
@@ -2356,19 +2562,21 @@ def loop_react(
     # Agent mode: an allowlist on top of relevance. The mode can only *remove*
     # tools from this turn, so a mode never widens what the model can reach.
     # Work mode: combine tool allowlists from multiple selected agents.
-    work_agents = prompt_dict.get("work_agents", [])
-    if work_agents and settings.agent.enabled:
+    if work_agents and (settings.agent.enabled or any(get_mode(agent).id == "escolar" for agent in work_agents)):
         # Work mode: combine tool allowlists from all selected agents
         combined_tools: set[str] = set()
-        for agent_id in work_agents:
-            agent_mode = get_mode(agent_id)
-            combined_tools.update(agent_mode.tools)
+        if any(get_mode(agent_id).id == "escolar" for agent_id in work_agents):
+            combined_tools.update(get_mode("escolar").tools)
+        else:
+            for agent_id in work_agents:
+                agent_mode = get_mode(agent_id)
+                combined_tools.update(agent_mode.tools)
         # Filter relevant tools by the combined allowlist
         ferramentas_relevantes = [f for f in ferramentas_relevantes if f.nome in combined_tools]
     else:
         # Single agent mode
         mode = get_mode(prompt_dict.get("agent_mode"))
-        if settings.agent.enabled:
+        if settings.agent.enabled or mode.id == "escolar":
             ferramentas_relevantes = filter_tools(mode.id, ferramentas_relevantes)
 
     # Bound for the whole function: the mode is what the execution budget below
@@ -2400,6 +2608,9 @@ def loop_react(
         system_content = build_general_prompt(
             settings.assistant.name, settings.assistant.profile, data_hora
         )
+    if school_turn and (not intent.operational or work_agents):
+        school_mode = get_mode("escolar")
+        system_content += f"\n## Modo de trabalho: {school_mode.label}\n{school_mode.prompt}\n"
     if is_local_memory_read(pergunta) and not texto_doc and not attached_files:
         system_content += (
             "\nO usuario pediu uma consulta as memorias locais. Responda com base nos "
@@ -2410,7 +2621,7 @@ def loop_react(
             "Nao acrescente afiliacoes, identidades ou explicacoes factuais ausentes nos registros. "
             "Ausencia de registro nao comprova ausencia de relacao.\n"
         )
-    if settings.agent.enabled and intent.operational and not is_local_memory_read(pergunta):
+    if (settings.agent.enabled or school_turn) and intent.operational and not is_local_memory_read(pergunta):
         if work_agents:
             # Work mode: show all active agents
             agent_labels = {
@@ -2420,6 +2631,7 @@ def loop_react(
                 "pesquisador": "Pesquisador",
                 "desenvolvedor": "Desenvolvedor",
                 "assistente": "Assistente",
+                "escolar": "Educacao",
             }
             active_agents = [agent_labels.get(a, a) for a in work_agents]
             system_content += (
@@ -2570,6 +2782,15 @@ def loop_react(
         if agent_prompt:
             system_content += f"\n## Modo Agente: {agente.nome}\n{agent_prompt}\n"
 
+    effort = prompt_dict.get("reasoning_effort", "medium")
+    if effort == "low":
+        system_content += "\nDê uma resposta direta e breve, cobrindo o que foi pedido."
+    if effort in {"high", "ultra"}:
+        system_content += (
+            "\nDesenvolva a resposta e cubra os pontos centrais com justificativas úteis."
+        )
+    if effort == "ultra":
+        system_content += "\nConfira a consistência dos dados e indique limitações relevantes."
     mensagens: list[dict[str, Any]] = [{"role": "system", "content": system_content}]
 
     if history:
@@ -2966,6 +3187,7 @@ def loop_react(
             has_document=has_document,
             has_image=has_image,
             est_tokens=est_tokens,
+            requested_model_id=str(prompt_dict.get("modelo_solicitado") or ""),
         )
     check_control(should_cancel, prompt_dict.get("deadline"))
     decision = multi_manager.get_last_decision()
@@ -3080,7 +3302,9 @@ def loop_react(
         from ai.response_continuation import complete_response_stream
         from core.response_budget import agent_response_tokens, continuation_token_limit
 
-        requested_output = agent_response_tokens(pergunta, settings, task=bool(task_session))
+        requested_output = agent_response_tokens(
+            pergunta, settings, task=bool(task_session), effort=effort
+        )
         model_deadline = prompt_dict.get("deadline")
         if task_session:
             model_deadline = (
@@ -3143,8 +3367,10 @@ def loop_react(
                 elif task_session is None:
                     from core.message_intent import prefers_brief_answer
 
-                    if prefers_brief_answer(pergunta):
+                    if effort == "low" or prefers_brief_answer(pergunta):
                         kwargs["allow_reasoning"] = False
+                    elif effort in {"high", "ultra"}:
+                        kwargs["allow_reasoning"] = True
 
                 kwargs["should_cancel"] = should_cancel
                 kwargs["deadline"] = model_deadline
@@ -3965,32 +4191,21 @@ def _fallback_grafico(pergunta: str, resposta: str) -> str:
     if _response_has_generated_chart(resposta):
         return resposta
 
+    if re.search(r"\b(?:estoque|inventario)\b", _normalized_text(pergunta)):
+        direct_result = _try_direct_business_chart(pergunta)
+        return direct_result or (
+            "Não foi possível gerar o gráfico com os dados autorizados do estoque. "
+            "Nenhum gráfico foi criado."
+        )
+
     textual_result = _execute_textual_chart_call(resposta)
     if textual_result:
-        logger.info("[FallbackGrafico] Chamada textual recuperada e executada")
         return textual_result
-
-    direct_result = _try_direct_business_chart(pergunta)
-    if direct_result:
-        logger.info("[FallbackGrafico] Grafico empresarial gerado sem depender do LLM")
-        return direct_result
-
-    text_result = _try_chart_from_text(pergunta, f"{pergunta}\n{resposta}")
+    text_result = _try_chart_from_text(pergunta, pergunta)
     if text_result:
-        logger.info("[FallbackGrafico] Dados tabulares recuperados e renderizados")
         return text_result
 
-    cleaned_response = re.sub(
-        r"!\[[^\]]*\]\((?:https?://|data:)[^)]+\)",
-        "",
-        resposta,
-    ).strip()
-    if cleaned_response and "example.com" not in cleaned_response:
-        cleaned_response += "\n\n"
-    else:
-        cleaned_response = ""
     return (
-        f"{cleaned_response}"
         "Nao encontrei dados numericos suficientes para criar um grafico confiavel. "
         "Informe os valores, anexe uma tabela ou indique qual modulo empresarial "
         "contem os dados. O Celsius nao cria links ou indicadores ficticios."

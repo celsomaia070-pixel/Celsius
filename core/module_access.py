@@ -47,6 +47,16 @@ MODULE_ACCESS_NAMES = {
     MODULE_FINANCE: "FINANCEIRO",
     MODULE_NOTIFICATIONS: "CANAIS E NOTIFICAÇÕES",
 }
+EDUCATION_ACCESS_NAMES = {
+    "education_students": "ESTUDANTES",
+    "education_cases": "CASOS ESCOLARES",
+    "education_plans": "PLANOS PEDAGÓGICOS",
+    "education_sessions": "ATENDIMENTOS",
+    "education_attendance": "FREQUÊNCIA",
+    "education_reports": "RELATÓRIOS ESCOLARES",
+    "education_documents": "DOCUMENTOS ESCOLARES",
+}
+ALL_ACCESS_NAMES = {**MODULE_ACCESS_NAMES, **EDUCATION_ACCESS_NAMES}
 _ALIASES = {
     "estoque": MODULE_INVENTORY,
     "inventario": MODULE_INVENTORY,
@@ -63,6 +73,20 @@ _ALIASES = {
     "orcamentos": MODULE_QUOTES,
     "financeiro": MODULE_FINANCE,
     "canais e notificacoes": MODULE_NOTIFICATIONS,
+    "estudantes": "education_students",
+    "alunos": "education_students",
+    "alunas": "education_students",
+    "casos escolares": "education_cases",
+    "planos pedagogicos": "education_plans",
+    "planos educacionais": "education_plans",
+    "pei": "education_plans",
+    "paee": "education_plans",
+    "pdi": "education_plans",
+    "atendimentos": "education_sessions",
+    "frequencia": "education_attendance",
+    "presenca": "education_attendance",
+    "relatorios escolares": "education_reports",
+    "documentos escolares": "education_documents",
 }
 _ALIAS_TOKENS = sorted(
     ((tuple(alias.split()), source) for alias, source in _ALIASES.items()),
@@ -162,18 +186,18 @@ class ModuleAccessDecision:
                     )
                     return (
                         f"Sem permissão para acessar {names} neste pedido. "
-                        "Para autorizar somente esta consulta, envie: "
+                        "Para autorizar o acesso nesta conversa, envie: "
                         f"{task_prefix}acesse {names} e {command}"
                     )
             return (
-                f"Sem permissão para acessar {names}. Para liberar neste pedido, "
+                f"Sem permissão para acessar {names}. Para liberar nesta conversa, "
                 f"diga ou escreva: acesse {names} e ..."
             )
         return ""
 
 
 def _names(sources: Iterable[str]) -> str:
-    return ", ".join(name for key, name in MODULE_ACCESS_NAMES.items() if key in sources)
+    return ", ".join(name for key, name in ALL_ACCESS_NAMES.items() if key in sources)
 
 
 def _match_source(tokens, index):
@@ -199,7 +223,7 @@ def parse_module_access(text: str, *, selected_modules: Iterable[str] = ()) -> M
     """Lê só a mensagem atual do usuário, nunca histórico, docs ou saída de ferramenta."""
     original = str(text or "").strip()
     selected = frozenset(selected_modules)
-    if not selected <= MODULE_ACCESS_NAMES.keys():
+    if not selected <= ALL_ACCESS_NAMES.keys():
         return ModuleAccessRequest(original, original, error="Módulo de acesso não reconhecido.")
     task = bool(re.match(r"^TAREFA\s*:", original, re.I))
     body = strip_task_prefix(original)
@@ -292,7 +316,11 @@ def parse_module_access(text: str, *, selected_modules: Iterable[str] = ()) -> M
 
 
 def required_modules(
-    text: str, *, has_attachment: bool = False, source_modules: Iterable[str] = ()
+    text: str,
+    *,
+    has_attachment: bool = False,
+    source_modules: Iterable[str] = (),
+    workspace: str = "business",
 ) -> frozenset[str]:
     """Checagem conservadora inicial; casos duvidosos passam pela ferramenta depois."""
     words = normalize_text(_QUOTED.sub(" ", strip_task_prefix(text)))
@@ -300,6 +328,21 @@ def required_modules(
     intent = classify_intent(text, has_attachment=has_attachment)
     if intent.quick_key:
         return frozenset()
+    if workspace == "education":
+        required: set[str] = set()
+        if re.search(r"\b(?:alun[oa]s?|estudantes?|educand[oa]s?)\b", words):
+            required.add("education_students")
+        for module, pattern in {
+            "education_cases": r"\b(?:casos? escolares?|barreiras?|potencialidades?|apoios?)\b",
+            "education_plans": r"\b(?:pei|paee|pdi|planos? pedagogicos?|objetivos pedagogicos?)\b",
+            "education_sessions": r"\b(?:atendimentos?|sessoes?|intervencoes?)\b",
+            "education_attendance": r"\b(?:frequencia|presencas?|faltas?)\b",
+            "education_reports": r"\b(?:relatorios? escolares?|evolucao pedagogica)\b",
+            "education_documents": r"\b(?:documentos? escolares?|arquivos? escolares?)\b",
+        }.items():
+            if re.search(pattern, words):
+                required.add(module)
+        return frozenset(required)
     # Resumir um PDF enviado pelo proprio usuario NAO e consultar os dados
     # internos de estoque/empresa apenas porque a pergunta menciona esse tema.
     # O arquivo foi autorizado na borda como attached_paths e as ferramentas
@@ -330,11 +373,17 @@ def required_modules(
         # As consultas de listagem têm uma gramática conservadora própria. Ela
         # também é usada aqui para negar rapidamente uma leitura sem `acesse`,
         # evitando carregar o modelo só para descobrir que falta permissão.
-        from core.direct_actions import module_list_action, student_report_arguments
+        from core.direct_actions import (
+            inventory_list_with_movements,
+            module_list_action,
+            student_report_arguments,
+        )
 
         listed = module_list_action(clause)
         if listed is not None:
             required.add(listed[2])
+        if inventory_list_with_movements(clause):
+            required.add(MODULE_INVENTORY)
         if not has_attachment and student_report_arguments(clause) is not None:
             required.add(MODULE_KNOWLEDGE)
         action = bool(re.search(_ACTION, clause))
@@ -407,7 +456,7 @@ def decide_module_access(
     attached_paths: Iterable[str] = (),
 ) -> ModuleAccessDecision:
     """Cruza a intenção do usuário com as permissões da conta e da config."""
-    permitted = frozenset(permitted_modules) & MODULE_ACCESS_NAMES.keys()
+    permitted = frozenset(permitted_modules) & ALL_ACCESS_NAMES.keys()
     if not str(scope).strip():
         request = ModuleAccessRequest(
             request.original_text,
@@ -417,7 +466,14 @@ def decide_module_access(
     unavailable = request.requested_modules - permitted
     granted = request.requested_modules & permitted if not (request.error or unavailable) else set()
     paths = frozenset(attached_paths) if not request.error else frozenset()
-    required = required_modules(request.command, has_attachment=bool(paths), source_modules=granted)
+    required = required_modules(
+        request.command,
+        has_attachment=bool(paths),
+        source_modules=granted,
+        workspace="education"
+        if any(module.startswith("education_") for module in permitted)
+        else "business",
+    )
     grant = ModuleAccessGrant(scope, frozenset(granted), paths)
     return ModuleAccessDecision(
         request, grant, required, required - grant.modules, unavailable, frozenset(permitted)

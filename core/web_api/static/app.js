@@ -5,6 +5,7 @@ const state = {
   activeJobId: "",
   backgroundJobs: new Map(),
   chatNavigationSequence: 0,
+  conversationListRequestSequence: 0,
   streamingText: "",
   busy: false,
   sendPending: false,
@@ -56,6 +57,8 @@ const state = {
   voiceInputBargeDetector: null,
   voiceInputInterrupted: false,
   activeView: "chat",
+  productMode: "education",
+  educationKind: "students",
   chatTitle: "Nova conversa",
   sidebarCollapsed: false,
   sidebarPreferences: {},
@@ -124,14 +127,14 @@ const state = {
   voiceInputTurn: null,
   // Work Mode
   workMode: localStorage.getItem("celsius-work-mode") === "true",
-  workApprovalMode: ["ask", "approve_for_me", "full_access"].includes(sessionStorage.getItem("celsius-work-approvals"))
-    ? sessionStorage.getItem("celsius-work-approvals") : "ask",
-  workAccessModules: (sessionStorage.getItem("celsius-work-modules") || "").split(",").filter(Boolean),
+  workApprovalMode: "ask",
+  workAccessModules: [],
   workAvailableModules: [],
+  workModuleRequestSequence: 0,
   workAgents: [],
   workActivity: [],
   // Agent activity stays compact until the user explicitly opens it.
-  workActivityExpanded: false,
+  workActivityExpanded: true,
   workStartedAt: 0,
   workTaskId: "",
   workTask: null,
@@ -158,6 +161,10 @@ const elements = {
   sidebarCollapse: document.querySelector("#sidebar-collapse"),
   newChat: document.querySelector("#new-chat"),
   chatButton: document.querySelector("#chat-button"),
+  educationView: document.querySelector("#education-view"),
+  educationNavGroup: document.querySelector("#education-nav-group"),
+  educationNavItems: [...document.querySelectorAll("[data-education-kind]")],
+  sidebarModuleLabel: document.querySelector("#sidebar-module-label"),
   agendaButton: document.querySelector("#agenda-button"),
   documentsButton: document.querySelector("#documents-button"),
   customersButton: document.querySelector("#customers-button"),
@@ -205,6 +212,7 @@ const elements = {
   fileInput: document.querySelector("#file-input"),
   attachmentList: document.querySelector("#attachment-list"),
   modelSelect: document.querySelector("#model-select"),
+  reasoningEffort: document.querySelector("#reasoning-effort"),
   modeSelect: document.querySelector("#mode-select"),
   modeHealth: document.querySelector("#mode-health"),
   workModeToggle: document.querySelector("#work-mode-toggle"),
@@ -220,6 +228,7 @@ const elements = {
   workActivityLabel: document.querySelector("#work-activity-label"),
   workActivitySummary: document.querySelector("#work-activity-summary"),
   workActivityToggle: document.querySelector("#work-activity-toggle"),
+  workApprovalNotice: document.querySelector("#work-approval-notice"),
   workAgentList: document.querySelector("#work-agent-list"),
   workTimeline: document.querySelector("#work-timeline"),
   workStop: document.querySelector("#work-stop"),
@@ -283,6 +292,9 @@ const elements = {
   documentsAdd: document.querySelector("#documents-add"),
   documentsFilter: document.querySelector("#documents-filter"),
   documentsStatusFilter: document.querySelector("#documents-status-filter"),
+  documentsUnavailableNote: document.querySelector("#documents-unavailable-note"),
+  documentsUnavailableCount: document.querySelector("#documents-unavailable-count"),
+  documentsShowUnavailable: document.querySelector("#documents-show-unavailable"),
   documentsList: document.querySelector("#documents-list"),
   documentsPagination: document.querySelector("#documents-pagination"),
   documentsPageLabel: document.querySelector("#documents-page-label"),
@@ -638,6 +650,8 @@ const elements = {
   "settingsCancel": document.querySelector("#settings-cancel"),
   "settingsSuggestModules": document.querySelector("#settings-suggest-modules"),
   "settingsStorageInfo": document.querySelector("#settings-storage-info"),
+  "settingsProductMode": document.querySelector("#settings-product-mode"),
+  "settingsProductModeApply": document.querySelector("#settings-product-mode-apply"),
   profileSave: document.querySelector("#profile-save"),
   profilePasswordForm: document.querySelector("#profile-password-form"),
   profileOldPassword: document.querySelector("#profile-old-password"),
@@ -699,7 +713,7 @@ async function api(path, options = {}) {
     if (response.status === 401 && retryAuth && mayRefresh && await refreshAccessSession()) {
       return api(path, { ...options, retryAuth: false });
     }
-    if (response.status === 401) showLoginScreen();
+    if (response.status === 401 && mayRefresh) showLoginScreen();
     const error = new Error(data.error || data.detail || `Erro HTTP ${response.status}`);
     error.status = response.status;
     throw error;
@@ -973,8 +987,11 @@ async function saveMemory(event) {
   }
 }
 
-function showView(view) {
+function showView(view, educationKind = "") {
   const previousView = state.activeView;
+  const educationActive = view === "education" && state.productMode === "education";
+  const educationKinds = new Set(["students", "cases", "plans", "sessions", "attendance", "reports", "documents"]);
+  if (educationActive && educationKinds.has(educationKind)) state.educationKind = educationKind;
   const agendaActive = view === "agenda" && state.agendaVisible;
   const documentsActive = view === "documents" && state.documentsVisible;
   const customersActive = view === "customers" && state.customersVisible;
@@ -1005,7 +1022,9 @@ function showView(view) {
                   ? "cases_deadlines"
                   : adminActive
                     ? "admin"
-                    : "chat";
+                    : educationActive
+                      ? "education"
+                      : "chat";
   if (state.activeView !== "chat" && state.jarvisEnabled) setJarvisEnabled(false);
   if (previousView !== state.activeView &&
       (relationshipsActive || ["customers", "suppliers"].includes(previousView))) {
@@ -1018,9 +1037,10 @@ function showView(view) {
     state.quoteLoadSequence += 1;
     state.quoteItems = [];
   }
-  const moduleActive = agendaActive || documentsActive || relationshipsActive || inventoryActive || productsActive || quotesActive || reportsActive || casesActive;
+  const moduleActive = educationActive || agendaActive || documentsActive || relationshipsActive || inventoryActive || productsActive || quotesActive || reportsActive || casesActive;
   elements.chatStage.hidden = moduleActive || adminActive;
   elements.composerBand.hidden = moduleActive || adminActive;
+  elements.educationView.hidden = !educationActive;
   elements.agendaView.hidden = !agendaActive;
   elements.documentsView.hidden = !documentsActive;
   elements.relationshipsView.hidden = !relationshipsActive;
@@ -1031,6 +1051,11 @@ function showView(view) {
   elements.casesView.hidden = !casesActive;
   elements.adminView.hidden = !adminActive;
   elements.chatButton.classList.toggle("active", !moduleActive && !adminActive);
+  elements.educationNavItems.forEach((button) => {
+    const active = educationActive && button.dataset.educationKind === state.educationKind;
+    button.classList.toggle("active", active);
+    button.toggleAttribute("aria-current", active);
+  });
   elements.agendaButton.classList.toggle("active", agendaActive);
   elements.documentsButton.classList.toggle("active", documentsActive);
   elements.customersButton.classList.toggle("active", customersActive);
@@ -1052,7 +1077,9 @@ function showView(view) {
   elements.reportsButton.toggleAttribute("aria-current", reportsActive);
   elements.casesButton.toggleAttribute("aria-current", casesActive);
   elements.adminButton.toggleAttribute("aria-current", adminActive);
-  elements.conversationTitle.textContent = agendaActive
+  elements.conversationTitle.textContent = educationActive
+    ? "Celsius Educação"
+    : agendaActive
     ? "Agenda"
     : documentsActive
       ? "Documentos"
@@ -1083,9 +1110,111 @@ function showView(view) {
   if (reportsActive) loadReports();
   if (casesActive) loadCases();
   if (adminActive) loadAdminDashboard();
+  if (educationActive) window.CelsiusEducation?.activate(state.educationKind);
+}
+
+function productModeStorageKey() {
+  return `celsius-product-mode:v2:${state.currentUser?.id || "local"}`;
+}
+
+function chatWorkspace() {
+  return state.productMode === "education" ? "education" : "business";
+}
+
+function workApprovalStorageKey(workspace = chatWorkspace(), userId = state.currentUser?.id || "local") {
+  return `celsius-work-approvals:${userId}:${workspace}`;
+}
+
+function workModulesStorageKey(workspace = chatWorkspace(), userId = state.currentUser?.id || "local") {
+  return `celsius-work-modules:${userId}:${workspace}`;
+}
+
+function loadWorkspaceAutonomyPreferences() {
+  const approval = sessionStorage.getItem(workApprovalStorageKey());
+  state.workApprovalMode = ["ask", "approve_for_me", "full_access"].includes(approval) ? approval : "ask";
+  state.workAccessModules = (sessionStorage.getItem(workModulesStorageKey()) || "").split(",").filter(Boolean);
+  syncWorkAutonomy();
+}
+
+function clearWorkspaceAutonomyPreferences(userId) {
+  for (const workspace of ["business", "education"]) {
+    sessionStorage.removeItem(workApprovalStorageKey(workspace, userId));
+    sessionStorage.removeItem(workModulesStorageKey(workspace, userId));
+  }
+  sessionStorage.removeItem("celsius-work-approvals");
+  sessionStorage.removeItem("celsius-work-modules");
+  state.workModuleRequestSequence += 1;
+  state.workAvailableModules = [];
+}
+
+function agentModeStorageKey(workspace = chatWorkspace()) {
+  return `celsius-agent-mode:${state.currentUser?.id || "local"}:${workspace}`;
+}
+
+function setProductMode(mode, persist = true) {
+  const previousWorkspace = chatWorkspace();
+  const previousProductMode = state.productMode;
+  const nextProductMode = mode === "education" ? "education" : "business";
+  if (previousProductMode !== nextProductMode && !parkActiveChat()) return false;
+  if (nextProductMode === "education" && previousWorkspace === "business") {
+    localStorage.setItem(agentModeStorageKey("business"), state.agentMode || "assistente");
+  }
+  state.productMode = nextProductMode;
+  if (nextProductMode === "education") {
+    state.agentMode = "escolar";
+  } else if (previousProductMode === "education" && state.agentMode === "escolar") {
+    const savedBusinessMode = localStorage.getItem(agentModeStorageKey("business"));
+    const legacyMode = localStorage.getItem("celsius-agent-mode");
+    state.agentMode = savedBusinessMode && savedBusinessMode !== "escolar"
+      ? savedBusinessMode
+      : legacyMode && legacyMode !== "escolar" ? legacyMode : "assistente";
+  }
+  if (previousWorkspace !== chatWorkspace()) state.workModuleRequestSequence += 1;
+  loadWorkspaceAutonomyPreferences();
+  elements.body.dataset.productMode = state.productMode;
+  const education = state.productMode === "education";
+  if (elements.modeSelect) elements.modeSelect.value = state.agentMode;
+  localStorage.setItem("celsius-agent-mode", state.agentMode || "assistente");
+  localStorage.setItem(agentModeStorageKey(), state.agentMode || "assistente");
+  if (previousWorkspace !== chatWorkspace()) resetConversation();
+  elements.educationNavGroup.hidden = !education;
+  elements.sidebarModuleLabel.textContent = education ? "Ferramentas de Educação" : "Seu espaço";
+  if (education) {
+    elements.body.classList.add("celsius-modules-expanded");
+    document.querySelector("#home-tools")?.setAttribute("aria-expanded", "true");
+  }
+  if (persist) localStorage.setItem(productModeStorageKey(), state.productMode);
+  showView(education ? "education" : "chat");
+  activateProductWorkspace();
+  if (state.workMode) void loadWorkAutonomyModules();
+  return true;
+}
+
+function activateProductWorkspace() {
+  if (chatWorkspace() === "education") {
+    state.reminderItems.clear();
+    renderAgendaReminder();
+    state.notificationItems = [];
+    state.notificationCount = 0;
+    elements.notificationBadge.hidden = true;
+    elements.notificationsPanel.hidden = true;
+    loadConversations();
+    return;
+  }
+  void Promise.all([
+    loadNavigation(),
+    loadConversations(),
+    loadAgenda(),
+    loadDueReminders(),
+    loadDocuments(),
+    loadInventory(),
+    loadProducts(),
+    loadNotifications(),
+  ]);
 }
 
 async function loadNavigation() {
+  if (chatWorkspace() !== "business") return;
   try {
     const [data, catalog] = await Promise.all([api("/navigation"), api("/modules")]);
     state.sidebarPreferences = data.preferences || {};
@@ -1223,6 +1352,10 @@ async function saveSidebarPreferences(event) {
   event.preventDefault();
   const save = document.querySelector("#sidebar-preferences-save");
   save.disabled = true;
+  if (chatWorkspace() !== "business") {
+    save.disabled = false;
+    return;
+  }
   const json = {
     enabled: state.sidebarModuleDraft.filter(item => item.enabled || item.mandatory).map(item => item.id),
     sidebar_visible: Object.fromEntries(state.sidebarModuleDraft.map(item => [item.id, item.sidebar_visible !== false])),
@@ -1275,6 +1408,11 @@ async function refreshWhatsAppConnection() {
       connected:data.welcome_sent ? "Conectado. A mensagem inicial foi enviada à conversa com seu próprio número (Você)." : "Conectado. Preparando sua conversa com o Celsius…",
       reconnecting:"Reconectando ao WhatsApp…", error:"Não foi possível conectar. Tente novamente."};
     status.textContent = data.error || data.welcome_error || labels[data.state] || "Verificando conexão…";
+    const educationContacts = document.querySelector("#whatsapp-education-contacts");
+    const phones = Array.isArray(data.education_contacts) ? data.education_contacts : [];
+    educationContacts.textContent = phones.length
+      ? `Telefones escolares autorizados: ${phones.map(phone => `+${phone}`).join(", ")}`
+      : "Nenhum telefone escolar autorizado.";
     if (data.delivery?.uncertain) {
       status.textContent += " Há resultados sem confirmação de entrega. Confira sua conversa e envie REENVIAR RESULTADO se necessário.";
     } else if (data.delivery?.queued) {
@@ -1723,7 +1861,7 @@ function showAgendaReminders(items) {
 }
 
 async function loadDueReminders() {
-  if (!state.agendaVisible) return;
+  if (chatWorkspace() !== "business" || !state.agendaVisible) return;
   try {
     const data = await api("/agenda/reminders/due");
     showAgendaReminders(data.items || []);
@@ -1766,7 +1904,14 @@ function documentStatusClass(status) {
   return "";
 }
 
+function documentSourceAvailable(item) {
+  // Fail closed: unknown and missing sources are not active documents.
+  // The authenticated API reports file_available for every catalog entry.
+  return item.file_available === true;
+}
+
 function matchesDocumentFilters(item) {
+  if (!documentSourceAvailable(item) && !elements.documentsShowUnavailable?.checked) return false;
   const query = elements.documentsFilter.value.trim().toLocaleLowerCase("pt-BR");
   const status = elements.documentsStatusFilter.value;
   const haystack = [item.title, item.filename, item.category, item.origin, item.responsible]
@@ -1776,11 +1921,19 @@ function matchesDocumentFilters(item) {
 }
 
 function renderDocumentMetrics() {
-  const indexed = state.documentItems.filter((item) => item.status === "Indexado").length;
-  const processing = state.documentItems.filter((item) => item.status === "Processando").length;
-  const chunks = state.documentItems.reduce((total, item) => total + (Number(item.chunk_count) || 0), 0);
-  const bytes = state.documentItems.reduce((total, item) => total + (Number(item.size) || 0), 0);
-  elements.documentsTotal.textContent = String(state.documentItems.length);
+  const available = state.documentItems.filter(documentSourceAvailable);
+  const missing = state.documentItems.length - available.length;
+  const indexed = available.filter((item) => item.status === "Indexado").length;
+  const processing = available.filter((item) => item.status === "Processando").length;
+  const chunks = available.reduce((total, item) => total + (Number(item.chunk_count) || 0), 0);
+  const bytes = available.reduce((total, item) => total + (Number(item.size) || 0), 0);
+  if (elements.documentsUnavailableNote) elements.documentsUnavailableNote.hidden = missing === 0;
+  if (elements.documentsUnavailableCount) {
+    elements.documentsUnavailableCount.textContent = missing === 1
+      ? "1 registro sem arquivo original — não disponível para consulta."
+      : `${missing} registros sem arquivo original — não disponíveis para consulta.`;
+  }
+  elements.documentsTotal.textContent = String(available.length);
   elements.documentsIndexed.textContent = String(indexed);
   elements.documentsProcessing.textContent = String(processing);
   elements.documentsChunks.textContent = String(chunks);
@@ -1916,9 +2069,13 @@ function renderDocuments() {
 
     const statusCell = document.createElement("td");
     const status = document.createElement("span");
-    status.className = `document-status ${item.processing_unconfirmed ? "review" : documentStatusClass(item.status)}`;
-    status.textContent = item.processing_unconfirmed ? "Situação não confirmada" : item.status;
-    if (item.processing_unconfirmed) {
+    const sourceMissing = !documentSourceAvailable(item);
+    status.className = `document-status ${sourceMissing || item.processing_unconfirmed ? "review" : documentStatusClass(item.status)}`;
+    status.textContent = sourceMissing ? "Arquivo ausente"
+      : item.processing_unconfirmed ? "Situação não confirmada" : item.status;
+    if (sourceMissing) {
+      status.title = "O registro foi preservado, mas o arquivo original não está disponível. Não é possível consultá-lo como fonte válida.";
+    } else if (item.processing_unconfirmed) {
       status.title = "Esta instância não consegue confirmar se a indexação está ativa em outro processo ou foi interrompida.";
     } else if (item.error || item.processing?.error) status.title = item.error || item.processing.error;
     statusCell.append(status);
@@ -1928,7 +2085,9 @@ function renderDocuments() {
     const chunks = document.createElement("strong");
     chunks.textContent = `${item.chunk_count || 0} trechos`;
     const updated = document.createElement("span");
-    updated.textContent = documentProcessingText(item) || item.updated_at || (item.managed ? "Aguardando indexacao" : "Indice existente");
+    updated.textContent = sourceMissing
+      ? "Arquivo de origem indisponível · histórico preservado"
+      : documentProcessingText(item) || item.updated_at || (item.managed ? "Aguardando indexacao" : "Indice existente");
     indexCell.append(chunks, updated);
 
     const actionsCell = document.createElement("td");
@@ -3888,18 +4047,28 @@ async function loadAgentModes() {
   try {
     const data = await api("/agents/modes");
     state.agentModes = data.items || [];
-    const saved = localStorage.getItem("celsius-agent-mode") || data.default || "";
+    const workspace = state.productMode === "education" ? "education" : "business";
+    const saved = workspace === "education"
+      ? "escolar"
+      : localStorage.getItem(agentModeStorageKey("business")) || localStorage.getItem("celsius-agent-mode") || data.default || "";
+    const availableModes = state.agentModes.filter((item) => workspace === "education"
+      ? item.id === "escolar" : item.id !== "escolar");
     elements.modeSelect.replaceChildren();
-    for (const mode of state.agentModes) {
+    for (const mode of availableModes) {
       const option = document.createElement("option");
       option.value = mode.id;
       option.textContent = mode.label;
       option.title = mode.summary;
       elements.modeSelect.append(option);
     }
-    const known = state.agentModes.some((mode) => mode.id === saved);
-    state.agentMode = known ? saved : data.default || "";
+    const known = availableModes.some((mode) => mode.id === saved);
+    state.agentMode = known ? saved : workspace === "education" ? "escolar" : data.default || "assistente";
+    if (workspace === "education" && state.agentModes.some((mode) => mode.id === "escolar")) {
+      state.agentMode = "escolar";
+    }
     elements.modeSelect.value = state.agentMode;
+    localStorage.setItem(agentModeStorageKey(), state.agentMode || "assistente");
+    loadConversations();
   } catch (error) {
     elements.modeSelect.disabled = true;
     showToast(`Modos: ${error.message}`, "error");
@@ -3932,20 +4101,23 @@ async function loadAgentHealth() {
 async function loadWorkAutonomyModules() {
   const container = elements.workAutonomyModules;
   if (!container) return;
+  const workspace = chatWorkspace();
+  const sequence = ++state.workModuleRequestSequence;
   try {
-    const data = await api("/chat/access-modules");
+    const data = await api(`/chat/access-modules?workspace=${encodeURIComponent(workspace)}`);
+    if (sequence !== state.workModuleRequestSequence || workspace !== chatWorkspace()) return;
     container.replaceChildren();
     if (!data.enabled || !(data.items || []).length) {
       state.workAvailableModules = [];
       container.textContent = "Arquivos anexados disponíveis. Acesso à biblioteca depende da configuração da conta.";
       state.workAccessModules = [];
-      sessionStorage.removeItem("celsius-work-modules");
+      sessionStorage.removeItem(workModulesStorageKey(workspace));
       return;
     }
     const allowed = new Set((data.items || []).map(item => item.id));
     state.workAvailableModules = [...allowed];
     state.workAccessModules = state.workAccessModules.filter(id => allowed.has(id));
-    sessionStorage.setItem("celsius-work-modules", state.workAccessModules.join(","));
+    sessionStorage.setItem(workModulesStorageKey(workspace), state.workAccessModules.join(","));
     syncWorkAutonomy();
     for (const item of data.items) {
       const label = document.createElement("label");
@@ -3957,7 +4129,7 @@ async function loadWorkAutonomyModules() {
       checkbox.addEventListener("change", () => {
         if (checkbox.checked && !state.workAccessModules.includes(item.id)) state.workAccessModules.push(item.id);
         else if (!checkbox.checked) state.workAccessModules = state.workAccessModules.filter(value => value !== item.id);
-        sessionStorage.setItem("celsius-work-modules", state.workAccessModules.join(","));
+        sessionStorage.setItem(workModulesStorageKey(workspace), state.workAccessModules.join(","));
         syncWorkAutonomy();
       });
       const caption = document.createElement("span");
@@ -3967,10 +4139,11 @@ async function loadWorkAutonomyModules() {
     }
     syncWorkAutonomy();
   } catch (_error) {
+    if (sequence !== state.workModuleRequestSequence || workspace !== chatWorkspace()) return;
     state.workAvailableModules = [];
     container.textContent = "Não foi possível consultar os módulos. Nenhum acesso adicional será enviado.";
     state.workAccessModules = [];
-    sessionStorage.removeItem("celsius-work-modules");
+    sessionStorage.removeItem(workModulesStorageKey(workspace));
   }
 }
 
@@ -4000,7 +4173,9 @@ function syncWorkAutonomy() {
   const descriptions = {
     ask: "Acesso aos anexos sem confirmação; alterações continuam pedindo aprovação.",
     approve_for_me: "Preenchimento de cópias de documentos sem interrupção. Ações críticas continuam protegidas.",
-    full_access: "Autoriza leitura de todos os módulos empresariais e memórias disponíveis à conta, além de algumas alterações reversíveis. Ações críticas continuam protegidas.",
+    full_access: chatWorkspace() === "education"
+      ? "Autoriza leitura dos módulos educacionais desta conta. Dados empresariais permanecem fora do espaço escolar."
+      : "Autoriza leitura de todos os módulos empresariais e memórias disponíveis à conta, além de algumas alterações reversíveis. Ações críticas continuam protegidas.",
   };
   elements.workAutonomyDescription.textContent = descriptions[state.workApprovalMode];
 }
@@ -4008,8 +4183,8 @@ function syncWorkAutonomy() {
 async function revokeWorkAutonomy() {
   state.workApprovalMode = "ask";
   state.workAccessModules = [];
-  sessionStorage.removeItem("celsius-work-approvals");
-  sessionStorage.removeItem("celsius-work-modules");
+  sessionStorage.setItem(workApprovalStorageKey(), state.workApprovalMode);
+  sessionStorage.removeItem(workModulesStorageKey());
   syncWorkAutonomy();
   for (const checkbox of elements.workAutonomyModules?.querySelectorAll("input[type=checkbox]") || []) {
     checkbox.checked = false;
@@ -4127,13 +4302,13 @@ function resetWorkActivity() {
   state.workTaskId = "";
   state.workTask = null;
   state.workStartedAt = Date.now();
-  state.workActivityExpanded = false;
-  elements.workActivity.classList.remove("done", "failed");
-  elements.workActivity.classList.add("collapsed");
-  elements.workActivityToggle.setAttribute("aria-expanded", "false");
-  elements.workActivityToggle.setAttribute("aria-label", "Expandir atividade");
-  elements.workActivityToggle.title = "Expandir atividade";
-  elements.workActivityLabel.textContent = "Agentes trabalhando";
+  state.workActivityExpanded = true;
+  elements.workActivity.classList.remove("done", "failed", "collapsed", "approval-pending");
+  elements.workActivityToggle.setAttribute("aria-expanded", "true");
+  elements.workActivityToggle.setAttribute("aria-label", "Ocultar painel de execução");
+  elements.workActivityToggle.title = "Ocultar painel de execução";
+  elements.workActivityLabel.textContent = "Execução da tarefa";
+  elements.workApprovalNotice.hidden = true;
   elements.workActivitySummary.textContent = "Preparando a tarefa";
   elements.workStop.hidden = false;
   elements.workDetailsButton.hidden = true;
@@ -4269,7 +4444,7 @@ function renderWorkActivity() {
     const title = document.createElement("strong");
     title.textContent = item.label;
     const meta = document.createElement("span");
-    meta.textContent = item.detail || (item.status === "running" ? "Em andamento" : "Concluido");
+    meta.textContent = item.detail || (item.status === "running" ? "Em andamento" : item.status === "failed" ? "Com erro" : item.status === "cancelled" ? "Interrompida" : "Concluída");
     copy.append(title, meta);
     row.append(copy);
     elements.workTimeline.append(row);
@@ -4283,10 +4458,10 @@ function finishWorkActivity(status) {
   const failed = status === "failed";
   const cancelled = status === "cancelled";
   const label = failed ? "A tarefa encontrou um problema" : cancelled ? "Tarefa interrompida" : "Pronto para revisar";
-  if (state.workActivity.at(-1)?.status === "running") state.workActivity.at(-1).status = failed ? "failed" : "completed";
-  state.workActivity.push({ label, status: failed ? "failed" : "completed", detail: "", at: Date.now() });
+  if (state.workActivity.at(-1)?.status === "running") state.workActivity.at(-1).status = failed ? "failed" : cancelled ? "cancelled" : "completed";
+  state.workActivity.push({ label, status: failed ? "failed" : cancelled ? "cancelled" : "completed", detail: "", at: Date.now() });
   elements.workActivity.classList.toggle("failed", failed);
-  elements.workActivity.classList.toggle("done", !failed);
+  elements.workActivity.classList.toggle("done", !failed && !cancelled);
   elements.workActivityLabel.textContent = label;
   const seconds = Math.max(1, Math.round((Date.now() - state.workStartedAt) / 1000));
   elements.workStop.hidden = true;
@@ -4299,8 +4474,8 @@ function toggleWorkActivity() {
   state.workActivityExpanded = !state.workActivityExpanded;
   elements.workActivity.classList.toggle("collapsed", !state.workActivityExpanded);
   elements.workActivityToggle.setAttribute("aria-expanded", String(state.workActivityExpanded));
-  elements.workActivityToggle.setAttribute("aria-label", state.workActivityExpanded ? "Recolher atividade" : "Expandir atividade");
-  elements.workActivityToggle.title = state.workActivityExpanded ? "Recolher atividade" : "Expandir atividade";
+  elements.workActivityToggle.setAttribute("aria-label", state.workActivityExpanded ? "Ocultar painel de execução" : "Abrir painel de execução");
+  elements.workActivityToggle.title = state.workActivityExpanded ? "Ocultar painel de execução" : "Abrir painel de execução";
 }
 
 function syncJarvisControls() {
@@ -4943,6 +5118,154 @@ async function downloadChatAttachment(item) {
   }
 }
 
+function imageMimeType(item) {
+  const match = attachmentName(item).toLowerCase().match(/\.(png|jpe?g|gif|webp)$/);
+  if (!match) return "";
+  return { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[match[1]];
+}
+
+async function renderGeneratedImage(container, attachment, mimeType) {
+  const figure = document.createElement("figure");
+  figure.className = "message-image";
+  const status = document.createElement("figcaption");
+  status.textContent = "Carregando imagem…";
+  figure.append(status);
+  const download = document.createElement("button");
+  download.type = "button";
+  download.className = "message-image-download";
+  download.textContent = "Baixar imagem";
+  download.setAttribute("aria-label", `Baixar ${attachmentName(attachment)}`);
+  download.addEventListener("click", () => downloadChatAttachment(attachment));
+  figure.append(download);
+  container.append(figure);
+  try {
+    const blob = await apiBinary(`/chat/attachments/${encodeURIComponent(attachment.id)}`);
+    if (!figure.isConnected) return;
+    const url = URL.createObjectURL(new Blob([blob], { type: mimeType }));
+    const img = document.createElement("img");
+    img.alt = attachmentName(attachment);
+    img.onload = () => { URL.revokeObjectURL(url); status.remove(); };
+    img.onerror = () => { URL.revokeObjectURL(url); status.textContent = "Não foi possível exibir a imagem."; };
+    img.src = url;
+    figure.prepend(img);
+  } catch (_error) {
+    status.textContent = "Não foi possível carregar a imagem.";
+  }
+}
+
+function isSpreadsheetAttachment(item) {
+  return /\.xlsx$/i.test(attachmentName(item));
+}
+
+async function renderGeneratedSpreadsheet(container, attachment) {
+  // The server returns bounded, authenticated JSON. Never inject workbook
+  // values into HTML: cell contents are always assigned using textContent.
+  const panel = document.createElement("section");
+  panel.className = "message-spreadsheet";
+  panel.setAttribute("aria-label", "Prévia da planilha " + attachmentName(attachment));
+
+  const heading = document.createElement("header");
+  heading.className = "message-spreadsheet-heading";
+  const title = document.createElement("div");
+  title.className = "message-spreadsheet-title";
+  title.textContent = "Prévia da planilha";
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "message-spreadsheet-toggle";
+  toggle.textContent = "Recolher";
+  toggle.setAttribute("aria-expanded", "true");
+  heading.append(title, toggle);
+
+  const content = document.createElement("div");
+  content.className = "message-spreadsheet-body";
+  const status = document.createElement("p");
+  status.className = "message-spreadsheet-status";
+  status.setAttribute("role", "status");
+  status.textContent = "Abrindo planilha…";
+  content.append(status);
+  panel.append(heading, content);
+  container.append(panel);
+
+  toggle.addEventListener("click", () => {
+    content.hidden = !content.hidden;
+    toggle.textContent = content.hidden ? "Abrir prévia" : "Recolher";
+    toggle.setAttribute("aria-expanded", String(!content.hidden));
+  });
+
+  function renderSheet(sheet, tabs, sheetIndex, sheetList) {
+    const view = document.createElement("div");
+    view.className = "message-spreadsheet-table-scroll";
+    view.setAttribute("tabindex", "0");
+    view.setAttribute("aria-label", "Tabela da aba " + String(sheet.name || ""));
+    const table = document.createElement("table");
+    const head = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    for (const item of (Array.isArray(sheet.headers) ? sheet.headers : []).slice(0, 16)) {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = String(item ?? "");
+      headRow.append(cell);
+    }
+    head.append(headRow);
+    table.append(head);
+    const body = document.createElement("tbody");
+    for (const values of (Array.isArray(sheet.rows) ? sheet.rows : []).slice(0, 100)) {
+      const row = document.createElement("tr");
+      for (const value of (Array.isArray(values) ? values : []).slice(0, 16)) {
+        const cell = document.createElement("td");
+        cell.textContent = String(value ?? "");
+        row.append(cell);
+      }
+      body.append(row);
+    }
+    table.append(body);
+    view.append(table);
+
+    const footer = document.createElement("p");
+    footer.className = "message-spreadsheet-footnote";
+    const displayed = Math.min(100, Array.isArray(sheet.rows) ? sheet.rows.length : 0);
+    const total = Number(sheet.row_count) || 0;
+    footer.textContent = sheet.truncated
+      ? `Exibindo ${displayed} de ${total} linhas. Baixe o Excel para visualizar tudo.`
+      : `${total} linha(s) na aba. O arquivo completo continua disponível para download.`;
+    sheetList.replaceChildren(view, footer);
+    for (const [index, tab] of [...tabs.children].entries()) {
+      tab.setAttribute("aria-selected", String(index === sheetIndex));
+      tab.classList.toggle("active", index === sheetIndex);
+    }
+  }
+
+  try {
+    const response = await api(
+      `/chat/attachments/${encodeURIComponent(attachment.id)}/preview`
+    );
+    if (!panel.isConnected) return;
+    const sheets = Array.isArray(response.sheets) ? response.sheets.slice(0, 4) : [];
+    if (!sheets.length) {
+      status.textContent = "A planilha não contém abas visíveis para prévia.";
+      return;
+    }
+    const tabs = document.createElement("div");
+    tabs.className = "message-spreadsheet-tabs";
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Abas da planilha");
+    const sheetList = document.createElement("div");
+    sheetList.className = "message-spreadsheet-content";
+    sheets.forEach((sheet, index) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.setAttribute("role", "tab");
+      tab.textContent = String(sheet.name || `Aba ${index + 1}`);
+      tab.addEventListener("click", () => renderSheet(sheet, tabs, index, sheetList));
+      tabs.append(tab);
+    });
+    content.replaceChildren(tabs, sheetList);
+    renderSheet(sheets[0], tabs, 0, sheetList);
+  } catch (error) {
+    status.textContent = "Não foi possível abrir a prévia. O arquivo permanece disponível para download.";
+  }
+}
+
 function renderMessageAttachments(container, attachments = [], downloadable = false) {
   if (!attachments.length) return;
   const list = document.createElement("div");
@@ -4951,6 +5274,11 @@ function renderMessageAttachments(container, attachments = [], downloadable = fa
     // Only files the assistant produced survive the turn; the user's own uploads
     // are deleted once the answer is stored, so those stay as plain labels.
     const canDownload = downloadable && Boolean(attachment.id);
+    const mimeType = canDownload && imageMimeType(attachment);
+    if (mimeType) {
+      renderGeneratedImage(list, attachment, mimeType);
+      continue;
+    }
     const item = document.createElement(canDownload ? "a" : "span");
     item.className = "message-file";
     if (canDownload) {
@@ -4972,6 +5300,9 @@ function renderMessageAttachments(container, attachments = [], downloadable = fa
       item.append(size);
     }
     list.append(item);
+    if (canDownload && isSpreadsheetAttachment(attachment)) {
+      renderGeneratedSpreadsheet(list, attachment);
+    }
   }
   container.append(list);
 }
@@ -4999,6 +5330,7 @@ function createMessage(role, content = "", attachments = [], options = {}) {
   // Only the assistant's files are still on disk at this point, so only its
   // attachments are offered for download.
   const view = { article, column, status, body, role };
+  view.workspace = chatWorkspace();
   view.setAttachments = (items = []) => appendMessageAttachments(view, items);
   if (attachments && attachments.length) view.setAttachments(attachments);
   window.CelsiusResponseActions?.attach(view, content, options);
@@ -5015,10 +5347,11 @@ function appendMessageAttachments(view, attachments = []) {
 }
 
 function submitWorkCommand(command) {
-  if (!command || state.busy) return;
+  if (!command || state.busy) return false;
   elements.input.value = command;
   autoResizeInput();
   sendMessage();
+  return true;
 }
 
 function renderWorkApproval(container, text) {
@@ -5044,15 +5377,17 @@ function renderWorkApproval(container, text) {
   reject.type = "button";
   reject.className = "work-secondary-button";
   reject.textContent = "Recusar";
-  reject.addEventListener("click", () => { card.dataset.resolved = "true"; submitWorkCommand(`CANCELAR ${code}`); });
+  reject.addEventListener("click", () => { if (submitWorkCommand(`CANCELAR ${code}`)) { card.dataset.resolved = "true"; elements.workApprovalNotice.hidden = true; elements.workActivity.classList.remove("approval-pending"); } });
   const approve = document.createElement("button");
   approve.type = "button";
   approve.className = "work-primary-button";
   approve.textContent = "Autorizar e continuar";
-  approve.addEventListener("click", () => { card.dataset.resolved = "true"; submitWorkCommand(`AUTORIZAR ${code}`); });
+  approve.addEventListener("click", () => { if (submitWorkCommand(`AUTORIZAR ${code}`)) { card.dataset.resolved = "true"; elements.workApprovalNotice.hidden = true; elements.workActivity.classList.remove("approval-pending"); } });
   actions.append(reject, approve);
   card.append(icon, copy, actions);
   container.append(card);
+  elements.workApprovalNotice.hidden = false;
+  elements.workActivity.classList.add("approval-pending");
   void loadLatestWorkTask();
 }
 
@@ -5107,7 +5442,7 @@ function finishStream(text, status = "completed", attachments = [], messageId = 
   }
   renderMarkdown(state.streamMessage.body, state.streamingText);
   window.CelsiusResponseActions?.attach(state.streamMessage, state.streamingText, {
-    conversationId: state.conversationId, messageId,
+    conversationId: state.conversationId, messageId, workspace: chatWorkspace(),
   });
   renderWorkApproval(state.streamMessage.column || state.streamMessage.body.parentElement, state.streamingText);
   if (attachments && attachments.length) {
@@ -5211,6 +5546,8 @@ function resetConversation() {
   elements.workDetailsButton.hidden = true;
   elements.workDetails.hidden = true;
   elements.workActivity.hidden = true;
+  elements.workApprovalNotice.hidden = true;
+  elements.workActivity.classList.remove("approval-pending");
   updateWorkIndicator();
   elements.messages.replaceChildren(elements.emptyState);
   elements.emptyState.hidden = false;
@@ -5263,22 +5600,25 @@ async function deleteConversation(conversation) {
     showToast("Interrompa a resposta atual antes de excluir esta conversa.", "error");
     return;
   }
-  if (!window.confirm(`Excluir definitivamente a conversa "${conversation.title || "Nova conversa"}"?`)) return;
+  if (!window.confirm(`Excluir "${conversation.title || "Nova conversa"}" apenas do espaço ${chatWorkspace() === "education" ? "Educação" : "Empresarial"}? O conteúdo do outro espaço será mantido.`)) return;
   try {
-    await api(`/chat/conversations/${encodeURIComponent(conversation.id)}`, {
+    await api(`/chat/conversations/${encodeURIComponent(conversation.id)}?workspace=${encodeURIComponent(chatWorkspace())}`, {
       method: "DELETE",
     });
     if (state.conversationId === conversation.id) resetConversation();
     await loadConversations();
-    showToast("Conversa excluida.");
+    showToast("Conversa excluída deste espaço.");
   } catch (error) {
     showToast(error.message, "error");
   }
 }
 
 async function loadConversations() {
+  const workspace = chatWorkspace();
+  const sequence = ++state.conversationListRequestSequence;
   try {
-    const data = await api("/chat/conversations");
+    const data = await api(`/chat/conversations?workspace=${encodeURIComponent(workspace)}`);
+    if (sequence !== state.conversationListRequestSequence || workspace !== chatWorkspace()) return;
     renderConversationList(data.items || []);
   } catch (error) {
     showToast(error.message, "error");
@@ -5288,9 +5628,10 @@ async function loadConversations() {
 async function loadConversation(conversationId) {
   if (!parkActiveChat()) return;
   const sequence = ++state.chatNavigationSequence;
+  const workspace = chatWorkspace();
   try {
-    const data = await api(`/chat/conversations/${encodeURIComponent(conversationId)}`);
-    if (sequence !== state.chatNavigationSequence) return;
+    const data = await api(`/chat/conversations/${encodeURIComponent(conversationId)}?workspace=${encodeURIComponent(workspace)}`);
+    if (sequence !== state.chatNavigationSequence || workspace !== chatWorkspace()) return;
     const conversation = data.conversation;
     stopSpeech();
     state.conversationId = conversation.id;
@@ -5298,6 +5639,10 @@ async function loadConversation(conversationId) {
     state.streamingText = "";
     state.workTask = null;
     state.workTaskId = "";
+    state.workActivity = [];
+    elements.workActivity.hidden = true;
+    elements.workApprovalNotice.hidden = true;
+    elements.workActivity.classList.remove("approval-pending");
     elements.messages.replaceChildren();
     for (const message of conversation.messages || []) {
       createMessage(
@@ -5760,6 +6105,7 @@ async function sendMessage() {
   const message = typedMessage || "Analise o arquivo anexado.";
   // The server classifies intent once; Work also supports normal conversation.
   const submittedMessage = message;
+  const reasoningEffort = elements.reasoningEffort?.value || "medium";
   // A single HTTP submit has one opaque key even if auth refresh retries it.
   // A new intentional send gets a new key, even when the text is identical.
   const submissionId = window.crypto?.randomUUID?.() || `submit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
@@ -5815,6 +6161,7 @@ async function sendMessage() {
         conversation_id: state.conversationId,
         attachment_ids: attachmentIds,
         model_id: state.modelId,
+        reasoning_effort: reasoningEffort,
         agent_mode: state.agentMode,
         work_mode: state.workMode,
         work_approval_mode: state.workMode ? state.workApprovalMode : "ask",
@@ -5860,12 +6207,16 @@ async function cancelResponse() {
 function handleChatEvent(event) {
   const payload = event.payload || {};
   if (event.type === "sidebar.updated" && payload.user_id === state.currentUser?.id) {
-    loadNavigation();
+    if (chatWorkspace() === "business") loadNavigation();
     return;
   }
   const jobId = payload.job_id || "";
   const messageSource = payload.message?.metadata?.source || "";
   if (event.type === "chat.accepted" && ["mobile", "whatsapp"].includes(messageSource) && !state.sendPending) {
+    const messageMetadata = payload.message?.metadata || {};
+    const messageWorkspace = messageMetadata.agent_mode === "escolar"
+      || (messageMetadata.work_agents || []).includes("escolar") ? "education" : "business";
+    if (messageWorkspace !== chatWorkspace()) return;
     const origin = messageSource === "whatsapp" ? "WhatsApp" : "celular";
     stopSpeech();
     state.conversationId = payload.conversation_id || "";
@@ -5909,36 +6260,44 @@ function handleChatEvent(event) {
 }
 
 function handleServerEvent(event) {
+  if (event.type === "conversation.workspace_deleted") {
+    if (event.payload?.workspace === chatWorkspace()) {
+      if (event.payload?.conversation_id === state.conversationId) resetConversation();
+      loadConversations();
+    }
+    return;
+  }
   if (event.type === "conversation.deleted") {
     if (event.payload?.conversation_id === state.conversationId) resetConversation();
     loadConversations();
     return;
   }
   if (event.type === "inventory.changed") {
-    loadInventory();
+    if (chatWorkspace() === "business") loadInventory();
     return;
   }
   if (event.type === "catalog.changed") {
-    loadProducts();
+    if (chatWorkspace() === "business") loadProducts();
     return;
   }
   if (event.type === "quotes.changed") {
-    if (state.activeView === "quotes") loadQuotes();
+    if (chatWorkspace() === "business" && state.activeView === "quotes") loadQuotes();
     return;
   }
   if (event.type === "reports.changed") {
-    if (state.activeView === "reports") loadReports();
+    if (chatWorkspace() === "business" && state.activeView === "reports") loadReports();
     return;
   }
   if (event.type === "cases.changed") {
-    if (state.activeView === "cases_deadlines") loadCases();
+    if (chatWorkspace() === "business" && state.activeView === "cases_deadlines") loadCases();
     return;
   }
   if (event.type === "relationships.changed") {
-    if (event.payload?.kind === state.relationshipKind) loadRelationships();
+    if (chatWorkspace() === "business" && event.payload?.kind === state.relationshipKind) loadRelationships();
     return;
   }
   if (event.type === "documents.job") {
+    if (chatWorkspace() !== "business") return;
     const job = event.payload?.job;
     const item = state.documentItems.find((document) => document.id === job?.document_id);
     if (!job || !item) {
@@ -5955,19 +6314,21 @@ function handleServerEvent(event) {
     return;
   }
   if (event.type === "documents.changed") {
-    loadDocuments();
+    if (chatWorkspace() === "business") loadDocuments();
     return;
   }
   if (event.type === "agenda.reminder" && event.payload?.event) {
-    showAgendaReminders([event.payload.event]);
+    if (chatWorkspace() === "business") showAgendaReminders([event.payload.event]);
     return;
   }
   if (event.type === "agenda.reminder.acknowledged") {
+    if (chatWorkspace() !== "business") return;
     state.reminderItems.delete(event.payload?.event_id);
     renderAgendaReminder();
     return;
   }
   if (event.type === "agenda.changed") {
+    if (chatWorkspace() !== "business") return;
     if (state.activeView === "agenda") loadAgenda();
     loadDueReminders();
     return;
@@ -6014,6 +6375,15 @@ async function loadSession() {
 }
 
 function bindEvents() {
+  window.CelsiusEducation?.init(api, showToast);
+  elements.educationNavItems.forEach((button) => {
+    button.addEventListener("click", () => showView("education", button.dataset.educationKind));
+  });
+  elements.settingsProductModeApply.addEventListener("click", () => {
+    if (!setProductMode(elements.settingsProductMode.value)) return;
+    closeSettingsDialog();
+    showToast(state.productMode === "education" ? "Celsius Educação ativado." : "Celsius Empresarial ativado.");
+  });
   document.querySelector("#whatsapp-button").addEventListener("click", openWhatsAppDialog);
   document.querySelector("#whatsapp-close").addEventListener("click", () => document.querySelector("#whatsapp-dialog").close());
   document.querySelector("#whatsapp-dialog").addEventListener("close", () => {
@@ -6033,6 +6403,24 @@ function bindEvents() {
       document.querySelector("#whatsapp-status").textContent = error.message;
     } finally { button.disabled = false; }
   });
+  for (const [id, enabled] of [["whatsapp-education-add", true], ["whatsapp-education-remove", false]]) {
+    document.querySelector(`#${id}`).addEventListener("click", async () => {
+      const button = document.querySelector(`#${id}`);
+      const phone = document.querySelector("#whatsapp-education-phone").value.trim();
+      button.disabled = true;
+      try {
+        await api("/whatsapp/education-contact", {
+          method: "POST",
+          json: {phone, enabled},
+        });
+        await refreshWhatsAppConnection();
+      } catch (error) {
+        document.querySelector("#whatsapp-status").textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
   document.querySelector("#sidebar-customize").addEventListener("click", openSidebarPreferences);
   const sidebarPreferencesDialog = document.querySelector("#sidebar-preferences-dialog");
   for (const id of ["sidebar-preferences-close", "sidebar-preferences-cancel"]) {
@@ -6148,6 +6536,7 @@ function bindEvents() {
   elements.documentsAdd.addEventListener("click", openDocumentsDialog);
   elements.documentsFilter.addEventListener("input", filterDocuments);
   elements.documentsStatusFilter.addEventListener("change", filterDocuments);
+  elements.documentsShowUnavailable?.addEventListener("change", filterDocuments);
   elements.documentsPrevious.addEventListener("click", () => moveDocumentsPage(-1));
   elements.documentsNext.addEventListener("click", () => moveDocumentsPage(1));
   elements.knowledgeSearchForm.addEventListener("submit", searchKnowledge);
@@ -6284,14 +6673,43 @@ function bindEvents() {
   elements.fileInput.addEventListener("change", () => selectFiles(elements.fileInput.files));
   // Detecta novos GGUF copiados ou baixados desde a abertura da página.
   elements.modelSelect.addEventListener("focus", () => { void loadModels(); });
+  if (elements.reasoningEffort) {
+    const savedEffort = sessionStorage.getItem("celsius-reasoning-effort");
+    if (Array.from(elements.reasoningEffort.options).some(option => option.value === savedEffort)) {
+      elements.reasoningEffort.value = savedEffort;
+    }
+    elements.reasoningEffort.addEventListener("change", () => {
+      sessionStorage.setItem("celsius-reasoning-effort", elements.reasoningEffort.value);
+    });
+  }
   elements.modelSelect.addEventListener("change", () => {
     state.modelId = elements.modelSelect.value;
     localStorage.setItem("celsius-model-id", state.modelId);
   });
   if (elements.modeSelect) {
     elements.modeSelect.addEventListener("change", () => {
-      state.agentMode = elements.modeSelect.value;
+      const previousWorkspace = chatWorkspace();
+      const previousMode = state.agentMode;
+      const nextMode = elements.modeSelect.value;
+      if (state.productMode === "education" && nextMode !== "escolar") {
+        state.agentMode = "escolar";
+        elements.modeSelect.value = "escolar";
+        showToast("No espaço Educação, use o modo Educação.", "error");
+        return;
+      }
+      if (!parkActiveChat()) {
+        elements.modeSelect.value = state.agentMode;
+        return;
+      }
+      state.agentMode = nextMode;
+      if (previousWorkspace === "business" && chatWorkspace() === "education") {
+        localStorage.setItem(agentModeStorageKey("business"), previousMode || "assistente");
+      }
       localStorage.setItem("celsius-agent-mode", state.agentMode);
+      localStorage.setItem(agentModeStorageKey(), state.agentMode);
+      if (previousWorkspace !== chatWorkspace()) resetConversation();
+      if (state.workMode) void loadWorkAutonomyModules();
+      loadConversations();
     });
   }
   if (elements.workModeToggle) {
@@ -6301,11 +6719,16 @@ function bindEvents() {
     const selected = event.target.closest('input[name="work-approval-mode"]');
     if (!selected) return;
     state.workApprovalMode = selected.value;
-    sessionStorage.setItem("celsius-work-approvals", state.workApprovalMode);
+    sessionStorage.setItem(workApprovalStorageKey(), state.workApprovalMode);
     syncWorkAutonomy();
   });
   elements.workAutonomyRevoke?.addEventListener("click", revokeWorkAutonomy);
   // Permission discovery waits until the signed-in account is known.
+  elements.workApprovalNotice?.addEventListener("click", () => {
+    const card = elements.messages.querySelector('.work-approval:not([data-resolved="true"])');
+    card?.scrollIntoView({ behavior: "smooth", block: "center" });
+    card?.querySelector("button")?.focus({ preventScroll: true });
+  });
   if (elements.workActivityToggle) {
     elements.workActivityToggle.addEventListener("click", toggleWorkActivity);
   }
@@ -6404,6 +6827,7 @@ function textValue(el) {
 
 async function openSettingsDialog() {
   if (!elements.settingsDialog) return;
+  elements.settingsProductMode.value = state.productMode;
   let settings;
   try {
     settings = await loadSettingsFromBackend();
@@ -7062,8 +7486,7 @@ function showLoginScreen() {
   // Never carry an elevated approval choice into another signed-in account.
   state.workApprovalMode = "ask";
   state.workAccessModules = [];
-  sessionStorage.removeItem("celsius-work-approvals");
-  sessionStorage.removeItem("celsius-work-modules");
+  clearWorkspaceAutonomyPreferences(state.currentUser?.id || "local");
   syncWorkAutonomy();
   if (typeof stopVoicePreview === "function") stopVoicePreview();
   if (typeof clearBackgroundChats === "function") clearBackgroundChats();
@@ -7182,7 +7605,6 @@ async function enterApp() {
     const user = await api("/auth/me");
     state.currentUser = user;
     renderUserIdentity(user);
-    if (state.workMode) void loadWorkAutonomyModules();
     if (user.role === "admin") {
       elements.adminButton.hidden = false;
       state.adminVisible = true;
@@ -7190,16 +7612,13 @@ async function enterApp() {
   } catch (_error) {
     // If /auth/me fails, keep the app usable and just hide admin.
   }
+  setProductMode(localStorage.getItem(productModeStorageKey()) || "education", false);
   await Promise.all([
     loadSession(),
-    loadNavigation(),
-    loadConversations(),
     loadModels(),
     loadVoiceCapabilities(),
     loadAgentModes(),
   ]);
-  await Promise.all([loadAgenda(), loadDueReminders(), loadDocuments(), loadInventory(), loadProducts()]);
-  await loadNotifications();
   connectEvents();
   elements.input.focus();
 }
@@ -7377,6 +7796,13 @@ async function loadAdminUsersTable() {
    ============================================ */
 
 async function loadNotifications() {
+  if (chatWorkspace() !== "business") {
+    state.notificationItems = [];
+    state.notificationCount = 0;
+    elements.notificationBadge.hidden = true;
+    elements.notificationsPanel.hidden = true;
+    return;
+  }
   try {
     const [items, countData] = await Promise.all([
       api("/notifications/?limit=50"),
@@ -7454,6 +7880,7 @@ async function initialize() {
     renderUserIdentity(user);
     elements.adminButton.hidden = user.role !== "admin";
     state.adminVisible = user.role === "admin";
+    setProductMode(localStorage.getItem(productModeStorageKey()) || "education", false);
     showAppScreen();
   } catch (_error) {
     showLoginScreen();
@@ -7461,27 +7888,25 @@ async function initialize() {
   }
   await Promise.all([
     loadSession(),
-    loadNavigation(),
-    loadConversations(),
     loadModels(),
     loadVoiceCapabilities(),
     loadAgentModes(),
   ]);
-  await Promise.all([loadAgenda(), loadDueReminders(), loadDocuments(), loadInventory(), loadProducts()]);
-  await loadNotifications();
   state.agendaRefreshTimer = window.setInterval(() => {
-    if (state.activeView === "agenda") refreshAgendaIfIdle();
-    if (state.activeView === "documents" || state.documentItems.some((item) => item.status === "Processando")) {
-      refreshDocumentsIfIdle();
+    if (chatWorkspace() === "business") {
+      if (state.activeView === "agenda") refreshAgendaIfIdle();
+      if (state.activeView === "documents" || state.documentItems.some((item) => item.status === "Processando")) {
+        refreshDocumentsIfIdle();
+      }
+      if (state.activeView === "customers" || state.activeView === "suppliers") {
+        refreshRelationshipsIfIdle();
+      }
+      if (state.activeView === "inventory") loadInventory();
+      if (state.activeView === "products_services") loadProducts();
+      loadDueReminders();
+      loadNotifications();
     }
-    if (state.activeView === "customers" || state.activeView === "suppliers") {
-      refreshRelationshipsIfIdle();
-    }
-    if (state.activeView === "inventory") loadInventory();
-    if (state.activeView === "products_services") loadProducts();
     if (state.adminVisible && state.activeView === "admin") loadAdminDashboard();
-    loadDueReminders();
-    loadNotifications();
   }, 15_000);
   connectEvents();
   elements.input.focus();

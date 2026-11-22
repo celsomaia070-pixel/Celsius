@@ -58,6 +58,7 @@ from core.web_api.auth_users import router as auth_router
 from core.web_api.chat import router as chat_router
 from core.web_api.chat_history import router as chat_history_router
 from core.web_api.documents import router as documents_router
+from core.web_api.education import router as education_router
 from core.web_api.events import EventHub, get_event_hub
 from core.web_api.features import router as features_router
 from core.web_api.mobile import require_mobile_admin
@@ -258,6 +259,9 @@ def create_app(
                 bridge = MobileChatBridge(
                     chat_coordinator=chat_coordinator,
                     whisper_model=settings.model.whisper_model,
+                    # The companion records only after an explicit microphone tap.
+                    # Do not require an additional spoken wake word.
+                    require_wake_word=False,
                     local_access_allowed=lambda: not app.state.user_service.has_registered_users(),
                 )
                 mobile_bridges[principal.id] = bridge
@@ -542,6 +546,9 @@ def create_app(
     request_limiter = _RequestRateLimiter()
     audit_logger = AuditLogger(Path(settings.data_dir) / "audit.log")
     app.state.settings = settings
+    from core.model_download_jobs import ModelDownloadJobs
+
+    app.state.model_download_jobs = ModelDownloadJobs()
     app.state.whatsapp_service = WhatsAppService(
         settings=settings,
         coordinator=chat_coordinator,
@@ -796,6 +803,9 @@ def create_app(
         else:
             response = FileResponse(STATIC_DIR / "index.html")
         if new_session:
+            # A stale account cookie must not mask the fresh first-use session.
+            response.delete_cookie("access_token", path="/")
+            response.delete_cookie("refresh_token", path=f"{API_PREFIX}/auth")
             response.set_cookie(
                 "celsius_session",
                 new_session,
@@ -885,6 +895,11 @@ def create_app(
     )
     app.include_router(
         documents_router,
+        prefix=API_PREFIX,
+        dependencies=[Depends(require_access)],
+    )
+    app.include_router(
+        education_router,
         prefix=API_PREFIX,
         dependencies=[Depends(require_access)],
     )

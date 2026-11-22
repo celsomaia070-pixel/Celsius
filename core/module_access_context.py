@@ -13,6 +13,8 @@ from inspect import signature
 
 from core.message_intent import MessageIntent, classify_intent, normalize_text
 from core.module_access import (
+    ALL_ACCESS_NAMES,
+    EDUCATION_ACCESS_NAMES,
     MODULE_ACCESS_NAMES,
     MODULE_MEMORY,
     ModuleAccessDecision,
@@ -50,7 +52,17 @@ def access_policy_enabled(settings) -> bool:
     )
 
 
-def permitted_modules(settings, enabled_ids: Iterable[str] | None = None) -> frozenset[str]:
+def permitted_modules(
+    settings,
+    enabled_ids: Iterable[str] | None = None,
+    *,
+    workspace: str = "business",
+) -> frozenset[str]:
+    if workspace == "education":
+        from core.resource_access import current_principal
+
+        current_principal()
+        return frozenset(EDUCATION_ACCESS_NAMES)
     from core.modules import module_catalog
 
     # Seleções na barra lateral são navegação, não permissão de dados.
@@ -69,8 +81,16 @@ def permitted_modules(settings, enabled_ids: Iterable[str] | None = None) -> fro
 
 
 def module_access_choices(
-    settings, enabled_ids: Iterable[str] | None = None
+    settings,
+    enabled_ids: Iterable[str] | None = None,
+    *,
+    workspace: str = "business",
 ) -> list[dict[str, str]]:
+    if workspace == "education":
+        return [
+            {"id": source, "label": label.capitalize()}
+            for source, label in EDUCATION_ACCESS_NAMES.items()
+        ]
     from core.modules import module_catalog
 
     available = permitted_modules(settings, enabled_ids)
@@ -98,6 +118,26 @@ def module_access_choices(
 
 def current_access() -> ModuleAccessDecision | None:
     return _CURRENT_ACCESS.get()
+
+
+def conversation_modules(messages: list[dict], scope: str) -> frozenset[str]:
+    """Recupera apenas liberações explícitas registradas pela entrada confiável."""
+    result: set[str] = set()
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        metadata = message.get("metadata")
+        if not isinstance(metadata, dict) or metadata.get("access_policy") != 1:
+            continue
+        if metadata.get("access_scope") != scope:
+            continue
+        recorded = metadata.get("access_modules")
+        if not isinstance(recorded, list) or not all(isinstance(item, str) for item in recorded):
+            continue
+        request = parse_module_access(str(message.get("content", "")))
+        if request.has_access_prefix and not request.error:
+            result.update(request.requested_modules & frozenset(recorded))
+    return frozenset(result)
 
 
 @contextmanager
@@ -281,6 +321,7 @@ def preflight_access(
     attached_paths: Iterable[str] = (),
     enabled_ids: Iterable[str] | None = None,
     enforce_policy: bool = False,
+    workspace: str = "business",
 ) -> ModuleAccessDecision | None:
     if not enforce_policy and not access_policy_enabled(settings):
         return None
@@ -292,7 +333,9 @@ def preflight_access(
         )
         return decide_module_access(
             control or parse_module_access(message, selected_modules=selected_modules),
-            permitted_modules=permitted_modules(settings, enabled_ids),
+            permitted_modules=permitted_modules(
+                settings, enabled_ids, workspace=workspace
+            ),
             scope=scope,
             attached_paths=attached_paths,
         )
@@ -304,10 +347,7 @@ def access_reply(decision: ModuleAccessDecision | None) -> str | None:
     if decision.denial:
         return decision.denial
     if not decision.request.command:
-        return (
-            "A liberação vale somente para este pedido. Inclua a ação na mesma mensagem, "
-            "por exemplo: acesse ESTOQUE e gere um relatório."
-        )
+        return "Acesso liberado nesta conversa. Agora informe o que deseja fazer."
     return None
 
 
@@ -405,7 +445,7 @@ def prepare_access_prompt(prompt: dict, decision: ModuleAccessDecision) -> dict:
         source_names = (
             ", ".join(
                 name
-                for source, name in MODULE_ACCESS_NAMES.items()
+                for source, name in ALL_ACCESS_NAMES.items()
                 if source in decision.grant.modules
             )
             or "nenhuma fonte privada"
@@ -469,11 +509,16 @@ def prepare_ingress(prompt: dict, settings) -> tuple[dict, ModuleAccessDecision 
     parent = current_access()
     decision: ModuleAccessDecision | None
     if parent is not None:
+        education_workspace = any(
+            module.startswith("education_")
+            for module in (parent.available_modules or parent.grant.modules)
+        )
         request = parse_module_access(str(prompt.get("pergunta", "")))
         required = required_modules(
             request.command,
             has_attachment=bool(parent.grant.attached_paths),
             source_modules=parent.grant.modules,
+            workspace="education" if education_workspace else "business",
         )
         decision = ModuleAccessDecision(
             request,
@@ -496,6 +541,12 @@ def prepare_ingress(prompt: dict, settings) -> tuple[dict, ModuleAccessDecision 
             scope=str(prompt.get("approval_scope", "")) or f"turn-{uuid.uuid4().hex}",
             selected_modules=prompt.get("access_modules") or (),
             attached_paths=("pending-validation",) if has_attachment else (),
+            workspace="education"
+            if str(prompt.get("agent_mode") or current_agent_mode()) == "escolar"
+            or any(
+                str(item) == "escolar" for item in prompt.get("work_agents", ())
+            )
+            else "business",
         )
         if decision is None:
             raise PermissionError("Não foi possível verificar a autorização deste pedido.")

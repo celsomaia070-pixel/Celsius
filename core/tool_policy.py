@@ -101,6 +101,14 @@ _POLICIES: dict[str, ToolPolicy] = {
     # ── Leitura pura ───────────────────────────────────────────
     "buscar_item_estoque": ToolPolicy(Risk.READ, "Consulta de estoque, apenas leitura."),
     "buscar_memoria": ToolPolicy(Risk.READ, "Consulta a memorias do usuario."),
+    "buscar_registro_escolar": ToolPolicy(
+        Risk.READ, "Consulta registros escolares da conta atual, apenas leitura."
+    ),
+    "registrar_atendimento_escolar": ToolPolicy(
+        Risk.WRITE,
+        "Cria registro escolar persistido e exige autorização antes de gravar.",
+        semantic_guard=False,
+    ),
     "historico_movimentacoes": ToolPolicy(Risk.READ, "Consulta do historico de estoque."),
     "informacoes_sistema": ToolPolicy(Risk.READ, "Informacoes do sistema, apenas leitura."),
     "itens_estoque_baixo": ToolPolicy(Risk.READ, "Consulta de itens abaixo do minimo."),

@@ -113,6 +113,8 @@ def report_sources(source: str) -> frozenset[str]:
         sources.add("customers")
     if "fornecedor" in key or "execut" in key:
         sources.add("suppliers")
+    if "agenda" in key:
+        sources.add("agenda")
     if any(term in key for term in ("venda", "orcamento", "execut")):
         sources.add("quotes")
     if any(term in key for term in ("process", "prazo", "execut")):
@@ -147,6 +149,7 @@ _SOURCE_TOOLS = {
 }
 _TOOL_SOURCES = {tool: source for source, names in _SOURCE_TOOLS.items() for tool in names}
 _PUBLIC_TOOLS = {
+    "buscar_registro_escolar",
     "gerar_documento_local",
     "gerar_grafico",
     "informacoes_sistema",
@@ -220,6 +223,8 @@ def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
     from core.resource_access import require_module
 
     modes = current_agent_modes()
+    if "escolar" in modes and not get_mode("escolar").allows(name):
+        raise PermissionError("O modo Educação não pode acessar ferramentas empresariais.")
     if modes and not any(get_mode(mode).allows(name) for mode in modes):
         raise PermissionError("Ferramenta fora dos modos autorizados para este pedido.")
 

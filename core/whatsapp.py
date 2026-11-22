@@ -12,6 +12,7 @@ import secrets
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -94,7 +95,7 @@ def route_whatsapp_message(text: str, previous_mode: str = "assistente") -> tupl
 
 
 class WhatsAppService:
-    """One explicitly paired account, self-chat only, sharing the desktop coordinator."""
+    """One paired WhatsApp account with owner chat and opted-in school contacts."""
 
     def __init__(self, *, settings, coordinator, user_service, event_hub):
         self.settings = settings
@@ -118,6 +119,7 @@ class WhatsAppService:
         self._state = "disconnected"
         self._qr = ""
         self._self_ids = set()
+        self._education_contact_jids = set(self.config.get("education_contacts", []))
         self._error = ""
         self._conversation_id = self.config.get("conversation_id", "")
         self._agent_mode = get_mode(self.config.get("agent_mode")).id
@@ -165,6 +167,7 @@ class WhatsAppService:
                 and self.config.get("welcome_jid") == self._phone_jid(),
                 "welcome_error": self._welcome_error,
                 "delivery": self.outbox.counts(self._self_ids),
+                "education_contacts": self.education_contacts(),
             }
             if include_qr and self._qr:
                 import qrcode
@@ -179,6 +182,43 @@ class WhatsAppService:
 
     def _save_config(self):
         atomic_write_json(self.config_file, self.config)
+
+    @staticmethod
+    def _normalize_phone(phone: str) -> str:
+        digits = re.sub(r"\D", "", str(phone or ""))
+        if not 10 <= len(digits) <= 15:
+            raise ValueError("Informe o telefone com DDI e DDD, usando de 10 a 15 dígitos.")
+        return digits
+
+    def set_education_contact(self, phone: str, *, enabled: bool = True):
+        jid = self._normalize_phone(phone) + "@s.whatsapp.net"
+        with self._lock:
+            contacts = set(self.config.get("education_contacts", []))
+            if enabled:
+                contacts.add(jid)
+            else:
+                contacts.discard(jid)
+            self.config["education_contacts"] = sorted(contacts)
+            self._education_contact_jids = contacts
+            self._save_config()
+            return {"contacts": [value.split("@")[0] for value in sorted(contacts)]}
+
+    def education_contacts(self):
+        with self._lock:
+            return [jid.split("@")[0] for jid in sorted(self._education_contact_jids)]
+
+    def _conversation_for(self, jid: str, workspace: str) -> str:
+        conversations = self.config.setdefault("conversations", {})
+        conversation_id = conversations.get(f"{jid}:{workspace}", "")
+        if not conversation_id and jid == self._phone_jid() and workspace == "business":
+            conversation_id = self.config.get("conversation_id", "")
+        return conversation_id
+
+    def _remember_conversation(self, jid: str, workspace: str, conversation_id: str):
+        self.config.setdefault("conversations", {})[f"{jid}:{workspace}"] = conversation_id
+        if jid == self._phone_jid() and workspace == "business":
+            self.config["conversation_id"] = conversation_id
+        self._save_config()
 
     def _phone_jid(self):
         return next(
@@ -238,7 +278,10 @@ class WhatsAppService:
             if self._process and self._process.poll() is None:
                 return self.status(include_qr=True)
             node = shutil.which("node")
-            folder = Path(__file__).resolve().parents[1] / "integrations" / "whatsapp"
+            if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+                folder = Path(sys._MEIPASS) / "integrations" / "whatsapp"
+            else:
+                folder = Path(__file__).resolve().parents[1] / "integrations" / "whatsapp"
             if not node or not (folder / "node_modules" / "@whiskeysockets" / "baileys").exists():
                 raise RuntimeError(
                     "Instale a conexão WhatsApp usando scripts/install-whatsapp.ps1."
@@ -433,10 +476,18 @@ class WhatsAppService:
             owner = self.users.get_user(self.config.get("owner_id", ""))
             if not owner or not owner.is_active or owner.role == UserRole.VIEWER:
                 return
-            # Enforce again in Python: JS transport is not an authorization boundary.
-            if event.get("from_me") is not True or event.get("jid") not in self._self_ids:
+            # Enforce the explicit school-contact allowlist again in Python.
+            jid = event.get("jid")
+            from_me = event.get("from_me") is True
+            owner_message = from_me and jid in self._self_ids
+            education_message = (
+                not from_me
+                and jid in self._education_contact_jids
+                and bool(re.fullmatch(r"\d{10,15}@s\.whatsapp\.net", str(jid)))
+            )
+            if not owner_message and not education_message:
                 return
-            message_id, jid, text = event.get("id"), event.get("jid"), event.get("text")
+            message_id, text = event.get("id"), event.get("text")
             if not isinstance(message_id, str) or not message_id or not isinstance(text, str):
                 return
             if text.startswith("Celsius\n") or not text.strip() or len(text) > 20000:
@@ -479,11 +530,15 @@ class WhatsAppService:
             or any(not isinstance(module, str) for module in modules)
         ):
             return False
+        if authorization.get("workspace") == "education":
+            from core.module_access import EDUCATION_ACCESS_NAMES
+
+            return set(modules) <= set(EDUCATION_ACCESS_NAMES)
         return set(modules) <= permitted_modules(self.settings)
 
     @_as_owner
     def _deliver_results(self):
-        for item in self.outbox.pending(self._self_ids):
+        for item in self.outbox.pending(self._self_ids | self._education_contact_jids):
             if self._state != "connected" or self._owner() is None:
                 return
             if not self.outbox.claim(item["id"], item["jid"]):
@@ -545,10 +600,36 @@ class WhatsAppService:
     def _control(self, row):
         message_id, jid, raw = row
         owner = self._owner()
-        if jid not in self._self_ids or owner is None:
+        is_education_contact = jid in self._education_contact_jids
+        if (jid not in self._self_ids and not is_education_contact) or owner is None:
             self._set_state(message_id, "interrupted")
             return True
         text = command_text(raw)
+        if is_education_contact:
+            from core.message_intent import normalize_text
+
+            normalized = normalize_text(text)
+            if normalized == "ajuda":
+                self._reply(jid, "Este número está autorizado apenas para os módulos Educação. Envie uma pergunta sobre estudante ou peça um registro de atendimento. Alterações em registros exigem autorização explícita do Celsius.")
+                self._set_state(message_id, "completed")
+                return True
+            if normalized == "status":
+                self._reply(jid, "O Celsius está conectado e aguardando pedidos escolares.")
+                self._set_state(message_id, "completed")
+                return True
+            if normalized == "nova conversa":
+                self.config.setdefault("conversations", {}).pop(f"{jid}:education", None)
+                self._save_config()
+                self._reply(jid, "Pronto. Sua próxima mensagem escolar iniciará uma nova conversa.")
+                self._set_state(message_id, "completed")
+                return True
+            if normalized == "cancelar":
+                if self._active and self._active.get("jid") == jid:
+                    self.coordinator.cancel(self._active["job_id"])
+                self._reply(jid, "Cancelamento solicitado.")
+                self._set_state(message_id, "completed")
+                return True
+            return False
         from core.message_intent import normalize_text, strip_task_prefix
         from core.module_access_context import bind_module_access, preflight_access
 
@@ -803,15 +884,45 @@ class WhatsAppService:
         message_id, jid, raw = row
         if self._control(row):
             return
-        text, mode = route_whatsapp_message(raw, self._agent_mode)
+        education_sender = jid in self._education_contact_jids
+        text, mode = route_whatsapp_message(
+            raw, "escolar" if education_sender else self._agent_mode
+        )
+        workspace = "education" if education_sender or mode == "escolar" else "business"
+        if education_sender:
+            mode = "escolar"
+            write_request = re.search(
+                r"\b(?:registr(?:e|ar)|acrescent(?:e|ar)|adicion(?:e|ar)|crie|criar|inclu(?:a|ir))\b",
+                text,
+                re.I,
+            )
+            approval_command = re.match(
+                r"^(?:TAREFA|AUTORIZAR|CANCELAR|RETOMAR)\b", text, re.I
+            )
+            if write_request and not approval_command:
+                text = "TAREFA: " + text
+        conversation_id = self._conversation_for(jid, workspace)
         self._set_state(message_id, "dispatching")
         try:
             job = self.coordinator.submit(
                 message=text,
-                conversation_id=self._conversation_id,
+                conversation_id=conversation_id,
                 agent_mode=mode,
                 source="whatsapp",
                 access_identity=owner.id,
+                access_modules=(
+                    [
+                        "education_students",
+                        "education_cases",
+                        "education_plans",
+                        "education_sessions",
+                        "education_attendance",
+                        "education_reports",
+                        "education_documents",
+                    ]
+                    if workspace == "education"
+                    else None
+                ),
             )
         except ChatBusyError:
             self._set_state(message_id, "queued")
@@ -836,13 +947,13 @@ class WhatsAppService:
             "job_id": job["id"],
             "owner_id": owner.id,
             "restricted": access_policy_enabled(self.settings),
+            "workspace": workspace,
         }
         self._conversation_id = job["conversation_id"]
-        self.config["conversation_id"] = self._conversation_id
+        self._remember_conversation(jid, workspace, self._conversation_id)
         if get_mode(mode).can_plan:
             self._agent_mode = mode
             self.config["agent_mode"] = mode
-        self._save_config()
         self._set_state(message_id, "running", job["id"])
         if job["status"] in {"completed", "failed", "cancelled"}:
             self._complete_active(job)
@@ -865,9 +976,10 @@ class WhatsAppService:
                 "owner_id": active["owner_id"],
                 "scope": f"{active['owner_id']}:{job['conversation_id']}",
                 "modules": job.get("access_modules", []),
+                "workspace": active.get("workspace", "business"),
             }
         # Delivery is durable and independent of execution; never replay an effect to resend it.
-        if active["jid"] in self._self_ids:
+        if active["jid"] in self._self_ids or active["jid"] in self._education_contact_jids:
             self.outbox.enqueue(active["id"], active["jid"], job, authorization=authorization)
         self._set_state(active["id"], job["status"], job["id"])
         self._active = None

@@ -204,9 +204,10 @@
       if (!id || !conversationId) {
         notify("Aguarde a resposta ser salva no histórico para avaliá-la.", "error"); return;
       }
+      const workspace = view.workspace === "education" ? "education" : "business";
       const next = view.rating === rating ? null : rating;
       await api("/chat/conversations/" + encodeURIComponent(conversationId)
-        + "/messages/" + encodeURIComponent(id) + "/feedback", {
+        + "/messages/" + encodeURIComponent(id) + "/feedback?workspace=" + workspace, {
         method: "POST", json: { rating: next },
       });
       view.rating = next;
