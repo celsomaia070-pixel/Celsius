@@ -463,11 +463,14 @@ def test_http_confirmation_passes_identity_and_cannot_preauthorize_if_busy(
     )
     payload = ConfirmRequest(approval_code=task["steps"][0]["approval_code"])
     if approve:
-        with bind_principal(Principal("owner", "user")):
+        with bind_principal(Principal("owner", "user", (("inventory", ("read", "write")),))):
             result = agent_task_confirm(task["id"], payload, request, scope="conversation")
         assert result["resumed"]
     else:
-        with bind_principal(Principal("owner", "user")), pytest.raises(HTTPException) as exc:
+        with (
+            bind_principal(Principal("owner", "user", (("inventory", ("read", "write")),))),
+            pytest.raises(HTTPException) as exc,
+        ):
             agent_task_confirm(task["id"], payload, request, scope="conversation")
         assert exc.value.status_code == 409
     assert submit.call_args.kwargs["access_identity"] == "owner"

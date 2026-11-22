@@ -378,19 +378,26 @@ def agent_task_confirm(
 
 @router.post("/agents/tasks/{task_id}/cancel")
 def agent_task_cancel(task_id: str, request: Request, scope: str = "") -> dict:
-    """Cancel a task."""
+    """Close task control without interrupting an already-started native effect."""
     if not scope:
         raise HTTPException(status_code=400, detail="Informe a conversa (scope).")
-    store = _store(request)
-    task = store.get(task_id, _task_scope(request, scope))
+    task = _store(request).request_cancel(
+        task_id, _task_scope(request, scope), reason="Tarefa cancelada via API."
+    )
     if not task:
         raise HTTPException(status_code=404, detail="Tarefa nao encontrada.")
-    task["status"] = "cancelled"
-    task["error"] = "Tarefa cancelada via API."
-    if task.get("authorization"):
-        task["authorization_closed"] = True
-    store.save(task)
-    return {"ok": True, "task_id": task_id, "message": "Tarefa cancelada."}
+    requested = task["status"] == "cancelled"
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "status": task["status"],
+        "cancel_requested": requested,
+        "message": (
+            "Cancelamento solicitado. A etapa em execução pode terminar antes da parada."
+            if requested
+            else "Esta tarefa já foi encerrada; o resultado foi preservado."
+        ),
+    }
 
 
 @router.get("/agents/tasks/{task_id}/artifacts")

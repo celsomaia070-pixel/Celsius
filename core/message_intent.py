@@ -66,6 +66,14 @@ _WRITE = r"\b(?:gere|gerar|crie|criar|salve|salvar|preencha|preencher|edite|edit
 _WEB = r"\b(?:pesquis\w*|noticias?|internet|web|google|previsao|meteorolog\w*|cotacao|clima|ultimas novidades)\b"
 
 
+def _affirmative_action_words(words: str) -> str:
+    return re.sub(
+        rf"\b(?:nao(?: quero(?: que(?: (?:voce|vc))?)?)?|sem)\s+{_WRITE}",
+        " ",
+        words,
+    )
+
+
 def has_local_source(text: str) -> bool:
     words = normalize_text(strip_task_prefix(text))
     return bool(
@@ -166,6 +174,17 @@ def classify_intent(
             remainder or words,
         )
     )
+    action_words = _affirmative_action_words(words)
+    if action_words != words:
+        explanation = re.search(
+            r"\b(?:so|apenas|somente)\s+(?:explique|descreva|defina|conceitue)\b",
+            action_words,
+        )
+        if explanation and not re.search(_WRITE, action_words[: explanation.start()]):
+            suffix = action_words[explanation.end() :]
+            # A later affirmative command must retain its operational route.
+            if not re.search(rf"{_WRITE}|\b(?:monte|montar|desenvolva|construa|corrija)\b", suffix):
+                conceptual = True
     domain = bool(re.search(_DOMAIN, words))
     read = bool(re.search(_READ, words))
     web = (
@@ -179,13 +198,13 @@ def classify_intent(
             words,
         )
     )
-    write = (bool(re.search(_WRITE, words)) or artifact_build) and not conceptual
+    write = (bool(re.search(_WRITE, action_words)) or artifact_build) and not conceptual
     code_request = (
         bool(re.search(r"\b(?:codigo|script|programa|funcao)\b", words))
         and bool(
             re.search(
                 r"\b(?:monte|montar|desenvolva|construa|corrija|implemente|rode|execute|crie|gerar|gere|escreva|escrever|refatorar|refatore)\b",
-                words,
+                action_words,
             )
         )
         and not conceptual

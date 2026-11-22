@@ -112,6 +112,7 @@ def test_real_chat_pipeline_delivers_recent_and_older_public_context(tmp_path, m
                 {"messages": deepcopy(kwargs["messages"]), "tools": kwargs.get("tools")}
             )
             yield {"choices": [{"delta": {"content": "Resposta simulada sobre o conceito."}}]}
+            yield {"choices": [{"delta": {}, "finish_reason": "stop"}]}
 
     class FakeManager:
         def route_and_invoke(self, *args, **kwargs):

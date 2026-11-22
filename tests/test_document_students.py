@@ -115,7 +115,7 @@ def test_blank_form_does_not_turn_other_labels_into_students(library):
 
 
 def test_account_and_module_isolation(library):
-    with bind_principal(Principal(id="other")):
+    with bind_principal(Principal(id="other", permissions=(("knowledge", ("read", "write")),))):
         library._create_pending_record("outra-conta.docx", docx_bytes("Aluno: Ana Exemplo"))
     with bind_module_access(access()):
         result = library.list_students()
@@ -345,7 +345,7 @@ def test_authorized_report_is_real_download_with_sources_and_no_model(
         "fonte-beto.docx",
         docx_bytes("Aluno: Beto Exemplo", "Turma: Segundo A", "Objetivo: Trabalhar frações"),
     )
-    with bind_principal(Principal(id="other")):
+    with bind_principal(Principal(id="other", permissions=(("knowledge", ("read", "write")),))):
         library._create_pending_record("segredo.docx", docx_bytes("Aluno: Outro Estudante"))
     monkeypatch.setattr("core.documents.get_document_library_service", lambda: library)
     monkeypatch.setattr(engine, "loop_react", lambda *_a, **_k: pytest.fail("ReAct/modelo"))

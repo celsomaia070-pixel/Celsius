@@ -154,7 +154,7 @@ class TestWatchers:
                     priority=NotificationPriority.LOW,
                     title="Watcher Alert",
                     message="Teste",
-                    source_module="test",
+                    source_module="",
                 )
             ]
 

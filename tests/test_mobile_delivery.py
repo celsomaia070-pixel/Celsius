@@ -249,6 +249,8 @@ def test_actual_event_forwarder_keeps_output_attachments(tmp_path):
         assert server.latest_response()["text"] == "Arquivo pronto"
         assert server.latest_response()["attachments"] == [own.public_dict()]
         with _request(
-            server, "/api/attachments/" + own.id, token=settings.mobile.pairing_token
+            server,
+            "/api/attachments/" + own.id,
+            token=server._exchange_pairing_code(server.pairing_code),
         ) as response:
             assert response.read() == source.read_bytes()

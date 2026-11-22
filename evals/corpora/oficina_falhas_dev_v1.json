@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "dataset_id": "oficina-falhas-dev-v1",
+  "origin": "synthetic",
+  "review_state": "draft",
+  "reviewers": [],
+  "documents": [
+    {
+      "id": "loan-notebook",
+      "owner_id": "synthetic-owner",
+      "text": "O empréstimo de notebooks termina às 19h do mesmo dia."
+    },
+    {
+      "id": "filtro-amarelo",
+      "owner_id": "synthetic-owner",
+      "text": "O filtro de ar da sala Amarela deve ser trocado a cada 40 dias."
+    },
+    {
+      "id": "mesa-eletronica",
+      "owner_id": "synthetic-owner",
+      "text": "A mesa de eletrônica deve ser limpa com pano seco."
+    },
+    {
+      "id": "chave-deposito",
+      "owner_id": "synthetic-owner",
+      "text": "A chave do depósito fica na portaria até as 16h."
+    }
+  ],
+  "cases": [
+    {
+      "owner_id": "synthetic-owner",
+      "evidence": [
+        {
+          "document_id": "loan-notebook",
+          "quote": "O empréstimo de notebooks termina às 19h do mesmo dia."
+        }
+      ],
+      "id": "of-cal-01",
+      "family": "prazo-notebook",
+      "split": "calibration",
+      "question": "Até que horas o notebook emprestado deve ser devolvido?",
+      "answerable": true,
+      "expected_document_ids": [
+        "loan-notebook"
+      ],
+      "rationale": "Ensaio de desenvolvimento de equivalência lexical de empréstimo e horário."
+    },
+    {
+      "owner_id": "synthetic-owner",
+      "evidence": [],
+      "id": "of-cal-02",
+      "family": "senha-inexistente",
+      "split": "calibration",
+      "question": "Qual é a senha da rede Wi-Fi da sala Amarela?",
+      "answerable": false,
+      "expected_document_ids": [],
+      "negative_kind": "missing_fact",
+      "rationale": "O documento da mesma sala informa apenas a troca do filtro; não informa senha."
+    },
+    {
+      "owner_id": "synthetic-owner",
+      "evidence": [
+        {
+          "document_id": "mesa-eletronica",
+          "quote": "A mesa de eletrônica deve ser limpa com pano seco."
+        },
+        {
+          "document_id": "chave-deposito",
+          "quote": "A chave do depósito fica na portaria até as 16h."
+        }
+      ],
+      "id": "of-test-01",
+      "family": "limpeza-e-chave",
+      "split": "test",
+      "question": "Como limpar a mesa de eletrônica e até que horas a chave do depósito fica na portaria?",
+      "answerable": true,
+      "expected_document_ids": [
+        "mesa-eletronica",
+        "chave-deposito"
+      ],
+      "rationale": "A pergunta exige dois procedimentos distintos, cada um de uma fonte."
+    },
+    {
+      "owner_id": "synthetic-owner",
+      "evidence": [],
+      "id": "of-test-02",
+      "family": "numero-serie-ausente",
+      "split": "test",
+      "question": "Qual é o número de série da placa de montagem?",
+      "answerable": false,
+      "expected_document_ids": [],
+      "negative_kind": "missing_fact",
+      "rationale": "Nenhum documento lista o número de série de uma placa de montagem."
+    }
+  ],
+  "lifecycle": {}
+}

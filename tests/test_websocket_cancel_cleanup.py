@@ -18,6 +18,8 @@ def test_cancel_during_event_wait_closes_session_and_subscription(tmp_path, clie
     app = create_app(settings=cfg, event_hub=hub)
 
     with TestClient(app) as client:
+        # The mobile response forwarder holds one subscription for the server lifespan.
+        baseline = client.portal.call(lambda: hub.subscriber_count)
         for _ in range(3):
             with ExitStack() as sessions:
                 for _ in range(clients):
@@ -28,6 +30,7 @@ def test_cancel_during_event_wait_closes_session_and_subscription(tmp_path, clie
                         )
                     )
                     assert socket.receive_json()["type"] == "system.connected"
+                assert hub.subscriber_count == baseline + clients
             # TestClient cancela o transporte ao fechar; a inscrição não pode sobreviver.
-            assert hub.subscriber_count == 0
+            assert hub.subscriber_count == baseline
     assert hub.subscriber_count == 0

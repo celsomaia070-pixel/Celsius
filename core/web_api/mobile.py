@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import base64
 import io
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
 from core.mobile_access import get_lan_ip, mobile_certificate_fingerprint
 
 router = APIRouter(tags=["mobile access"])
+
+
+async def require_mobile_admin(request: Request) -> Any:
+    from starlette.concurrency import run_in_threadpool
+
+    from core.web_api.auth_users import get_current_user, require_admin
+
+    if await run_in_threadpool(request.app.state.user_service.has_registered_users):
+        return await require_admin(await get_current_user(request))
+    # Before registration the enclosing router still requires device pairing.
+    return None
 
 
 def _qr_data_url(value: str) -> str:
@@ -26,8 +38,11 @@ def _qr_data_url(value: str) -> str:
 
 
 @router.get("/mobile/pairing")
-def mobile_pairing(request: Request) -> dict:
-    pairing_code = request.app.state.browser_sessions.issue_pairing_code()
+def mobile_pairing(request: Request, _admin: Annotated[Any, Depends(require_mobile_admin)]) -> dict:
+    pairing_code = request.app.state.browser_sessions.issue_pairing_code(
+        owner_id=_admin.id if _admin is not None else "local",
+        auth_version=_admin.auth_version if _admin is not None else 0,
+    )
     # Mobile pairing always targets the focused voice companion. The full
     # responsive web interface remains available separately at /app.
     server = request.app.state.ensure_mobile_access(allow_lan=True)

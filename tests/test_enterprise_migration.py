@@ -110,6 +110,22 @@ def _snapshot(sources):
     }
 
 
+def test_candidate_does_not_reactivate_source_device_credentials(sources, tmp_path):
+    from core.users import UserService
+
+    users = UserService(sources["data"])
+    owner = users.register("owner@synthetic.test", "synthetic-password")
+    code = users.device_store.issue_pairing(owner.id, owner.auth_version, purpose="browser")
+    token = users.device_store.exchange_pairing(code, purpose="browser")
+    before = _snapshot(sources)
+    bundle = tmp_path / "bundle-device"
+    prepare_migration(sources, bundle, writers_stopped=True)
+    assert _snapshot(sources) == before
+    candidate = UserService(bundle / "candidate/data")
+    assert candidate.device_store.validate_credential(token, purpose="browser") is None
+    assert users.device_store.validate_credential(token, purpose="browser") is not None
+
+
 def test_plan_and_prepare_do_not_load_models_or_change_originals(sources, tmp_path, monkeypatch):
     import sys
 
@@ -827,7 +843,10 @@ def test_migrated_runtime_http_login_access_and_download(sources, tmp_path, monk
     users.register("admin@synthetic.test", "synthetic-password")
     reader = users.register("reader@synthetic.test", "synthetic-password")
     other = users.register("other@synthetic.test", "synthetic-password")
-    users.update_user(reader.id, module_permissions={"inventory": ["read"], "suppliers": []})
+    users.update_user(
+        reader.id,
+        module_permissions={"inventory": ["read"], "suppliers": [], "reports": ["read", "write"]},
+    )
     try:
         with TestClient(app) as client:
             login = client.post(

@@ -21,7 +21,7 @@ from core.sqlite_store import connect
 #   waiting_confirmation-> um passo precisa de decisão explícita do humano
 #   running             -> ao menos uma chamada de ferramenta em andamento
 #   paused              -> parada de propósito (usuário, verba ou dúvida)
-#   cancelled           -> o usuário mandou parar; nunca retoma
+#   cancelled           -> execução parada; fechamento explícito impede retomada
 #   failed              -> um erro que o usuário precisa resolver
 #   completed           -> terminou com resultado
 
@@ -177,6 +177,36 @@ class AgentTaskStore:
                 "UPDATE agent_tasks SET updated=?, checkpoint=? WHERE id=? AND scope=?",
                 (task["updated"], json.dumps(task, ensure_ascii=False), task["id"], task["scope"]),
             )
+
+    def request_cancel(
+        self, task_id: str, scope: str, *, reason: str = "Tarefa cancelada."
+    ) -> dict[str, Any] | None:
+        from core.resource_access import require_scope
+
+        require_scope(scope)
+        with connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT checkpoint FROM agent_tasks WHERE id=? AND scope=?",
+                (task_id.lower(), scope),
+            ).fetchone()
+            if row is None:
+                return None
+            task = json.loads(row[0])
+            task["status"] = normalize_state(task.get("status", "paused"))
+            if task["status"] in {"completed", "failed"} or (
+                task["status"] == "cancelled" and task.get("authorization_closed")
+            ):
+                return task
+            task["status"] = "cancelled"
+            task["authorization_closed"] = True
+            task["error"] = reason
+            task["updated"] = time.time()
+            db.execute(
+                "UPDATE agent_tasks SET updated=?, checkpoint=? WHERE id=? AND scope=?",
+                (task["updated"], json.dumps(task, ensure_ascii=False), task["id"], scope),
+            )
+        return task
 
     def get(self, task_id: str, scope: str) -> dict[str, Any] | None:
         from core.resource_access import require_scope

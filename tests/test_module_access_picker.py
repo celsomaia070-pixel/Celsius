@@ -170,13 +170,49 @@ def test_feature_revocation_cannot_be_bypassed_by_a_prefix(picker, monkeypatch):
     assert "Sem permissão" in job["response"] and not picker.seen
 
 
-def test_rollout_off_catalog_remains_empty_and_legacy_chat_works(picker):
+def test_work_catalog_remains_available_when_legacy_rollout_is_off(picker):
+    expected = picker.client.get("/chat/access-modules").json()
     picker.settings.agent.explicit_module_access = False
     assert picker.client.get("/chat/access-modules").json() == {
         "ok": True,
-        "enabled": False,
-        "items": [],
+        "enabled": True,
+        "items": expected["items"],
     }
     response = picker.client.post("/chat/messages", json={"message": "quem é voce?"})
     assert response.status_code == 202
     assert finish(picker, response.json()["job"])["response"]
+
+
+def test_explicit_work_selection_grants_only_selected_module_in_current_request(picker):
+    response = picker.client.post(
+        "/chat/messages",
+        json={
+            "message": "Leia meus documentos disponíveis",
+            "work_mode": True,
+            "work_approval_mode": "approve_for_me",
+            "access_modules": ["knowledge"],
+        },
+    )
+    assert response.status_code == 202, response.text
+    job = finish(picker, response.json()["job"])
+    assert job["work_approval_mode"] == "approve_for_me"
+    assert job["access_modules"] == ["knowledge"]
+    assert picker.seen and picker.seen[-1].grant.modules == {"knowledge"}
+    follow_up = picker.client.post(
+        "/chat/messages",
+        json={
+            "conversation_id": job["conversation_id"],
+            "message": "Leia meus documentos disponíveis",
+        },
+    )
+    assert follow_up.status_code == 202
+    next_job = finish(picker, follow_up.json()["job"])
+    assert "Sem permissão" in next_job["response"]
+
+
+def test_autonomy_cannot_be_enabled_for_ordinary_chat(picker):
+    response = picker.client.post(
+        "/chat/messages", json={"message": "Oi", "work_approval_mode": "full_access"}
+    )
+    assert response.status_code == 400
+    assert not picker.seen

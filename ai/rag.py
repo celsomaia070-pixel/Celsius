@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,16 +26,26 @@ from core.circuit_breaker import get_circuit_breaker
 from core.decisions import DecisionClient, evaluate_rag_chunk, get_decision_client
 from core.embeddings import create_sentence_transformer
 from core.module_tool_access import protect_service, protect_source, require_sources
-from core.operation_control import OperationTimeoutError, cancellable_lock, check_control
+from core.operation_control import (
+    OperationCancelled,
+    OperationTimeoutError,
+    cancellable_lock,
+    check_control,
+)
+from core.rag_catalog import (
+    document_summaries as read_document_summaries,
+)
+from core.rag_catalog import (
+    trusted_rag_chunk,
+)
 from core.rag_isolation import (
-    eligible_chunk,
     rag_db_path,
     rag_owner_id,
     trusted_chunk_metadata,
 )
 from core.rag_source_provenance import SourceLedger, SourceReceipt, sha256
 from core.settings import get_settings
-from core.turn_metrics import phase
+from core.turn_metrics import current_metrics, phase
 from core.vector_store import LocalVectorCollection
 
 logger: Any = None
@@ -55,6 +66,26 @@ _rag_index_cb = get_circuit_breaker("rag:index", failure_threshold=3, recovery_t
 def _tokenize_for_bm25(text: str) -> list[str]:
     """Tokenizador simples para BM25: minúsculas e espaços."""
     return text.lower().split()
+
+
+_COMPOUND_QUERY_RE = re.compile(
+    r"\s+e\s+(?=(?:(?:em|de|para|por)\s+"
+    r"(?:que|qual|quais|quanto|quantos|quanta|quantas)|"
+    r"qual|quais|quando|onde|como|quem|quanto|quantos|quanta|quantas|"
+    r"o que|por que|porque)\b)",
+    re.IGNORECASE,
+)
+
+
+def split_compound_query(query: str) -> list[str]:
+    """Separa perguntas com duas ou mais demandas interrogativas explícitas."""
+    text = (query or "").strip()
+    if not text:
+        return []
+    parts = [part.strip(" \t,;") for part in _COMPOUND_QUERY_RE.split(text)]
+    if len(parts) < 2 or any(len(part.split()) < 2 for part in parts):
+        return [text]
+    return [part for part in parts if part]
 
 
 @protect_service("knowledge")
@@ -191,13 +222,17 @@ class RAGService:
         assert self._collection is not None
         return self._collection
 
-    def _trusted_rag_chunk(self, owner: str, chunk_id: str, text: str, meta: dict) -> bool:
+    def _trusted_rag_chunk(
+        self,
+        owner: str,
+        chunk_id: str,
+        text: str,
+        meta: dict,
+        *,
+        ledger: SourceLedger | None = None,
+    ) -> bool:
         """Require current managed-source ledger proof, or old unverified RAG rules."""
-        if not eligible_chunk(owner, text, meta):
-            return False
-        if meta.get("provenance_mode") == "managed":
-            return SourceLedger(self.settings.data_dir).valid_passage(chunk_id, text, meta)
-        return True
+        return trusted_rag_chunk(self.settings, owner, chunk_id, text, meta, ledger=ledger)
 
     def _ensure_bm25_ready(self) -> None:
         """Reconstrói o índice BM25 só quando está marcado como sujo."""
@@ -388,7 +423,7 @@ class RAGService:
         """
         from core.rag_revocation_authority import ENV_ROOT
 
-        if not self._experimental_cache_flag or rag_owner_id() == "local":
+        if not self._experimental_cache_flag or rag_owner_id() == "local" or n_results > 30:
             return None
         if not os.environ.get(ENV_ROOT):
             logger.warning("rag_experimental_cache_requires_external_revocation_authority")
@@ -436,38 +471,98 @@ class RAGService:
                 self._experimental_cache = None
             return None
 
+    def _exact_dense_results(self, query_embedding, fetch_size):
+        owner = rag_owner_id()
+        ledger = None
+
+        def allowed(item_id, document, metadata):
+            nonlocal ledger
+            if metadata.get("provenance_mode") == "managed" and ledger is None:
+                ledger = SourceLedger(self.settings.data_dir)
+            return self._trusted_rag_chunk(owner, item_id, document, metadata, ledger=ledger)
+
+        return self.collection.query(
+            query_embeddings=query_embedding, n_results=fetch_size, candidate_filter=allowed
+        )
+
     def _dense_search(
         self,
         query: str,
         n_results: int,
     ) -> tuple[list[str], list[str], list[float], list[dict[str, Any]]]:
-        """Run dense vector search against the local vector store.
+        """Run dense search, merging explicit sub-questions without duplicates."""
+        subqueries = split_compound_query(query)
+        if len(subqueries) <= 1:
+            return self._dense_search_single(query, n_results)
+        owner = rag_owner_id()
+        merged: dict[str, tuple[str, str, float, dict[str, Any]]] = {}
+        for subquery in subqueries:
+            if rag_owner_id() != owner:
+                raise PermissionError("A identidade mudou durante a busca composta.")
+            rows = self._dense_search_single(subquery, n_results)
+            if rag_owner_id() != owner:
+                raise PermissionError("A identidade mudou durante a busca composta.")
+            for item_id, document, distance, metadata in zip(*rows, strict=True):
+                current = merged.get(item_id)
+                if current is None or distance < current[2]:
+                    merged[item_id] = (item_id, document, distance, metadata)
+        current_rows = self.collection.get_by_ids(list(merged)) if merged else {}
+        ordered = [
+            row
+            for row in sorted(merged.values(), key=lambda item: item[2])
+            if current_rows.get(row[0]) == (row[1], row[3])
+            and self._trusted_rag_chunk(owner, row[0], row[1], row[3])
+        ][:n_results]
+        check_control()
+        if rag_owner_id() != owner:
+            raise PermissionError("A identidade mudou durante a busca composta.")
+        return (
+            [row[0] for row in ordered],
+            [row[1] for row in ordered],
+            [row[2] for row in ordered],
+            [row[3] for row in ordered],
+        )
+
+    def _dense_search_single(
+        self,
+        query: str,
+        n_results: int,
+    ) -> tuple[list[str], list[str], list[float], list[dict[str, Any]]]:
+        """Run one dense vector search against the local vector store.
 
         Returns (doc_ids, documents, distances).
         """
         check_control()
+        if n_results <= 0:
+            return [], [], [], []
+        owner = rag_owner_id()
+        fetch_size = min(n_results, self.collection.count())
+        if fetch_size <= 0:
+            return [], [], [], []
         with phase("rag_embedding"):
             model = self._get_model()
             query_embedding = model.encode([query], show_progress_bar=False).tolist()
         check_control()
-        fetch_size = min(n_results, self.collection.count())
+        if rag_owner_id() != owner:
+            raise PermissionError("A identidade mudou durante a busca.")
         results = self._experimental_dense_results(query_embedding, fetch_size)
         if results is None:
-            results = self.collection.query(
-                query_embeddings=query_embedding,
-                n_results=fetch_size,
-            )
+            results = self._exact_dense_results(query_embedding, fetch_size)
         doc_ids = results["ids"][0] if results["ids"] else []
         documents = results["documents"][0] if results["documents"] else []
         distances = results["distances"][0] if results["distances"] else []
         metadatas = results["metadatas"][0] if results.get("metadatas") else []
+        current = self.collection.get_by_ids(doc_ids)
         visible = [
             (item_id, doc, dist, meta)
             for item_id, doc, dist, meta in zip(
                 doc_ids, documents, distances, metadatas, strict=True
             )
-            if self._trusted_rag_chunk(rag_owner_id(), item_id, doc, meta)
+            if item_id in current
+            and current[item_id] == (doc, meta)
+            and self._trusted_rag_chunk(owner, item_id, doc, meta)
         ]
+        check_control()
         return (
             [row[0] for row in visible],
             [row[1] for row in visible],
@@ -661,12 +756,14 @@ class RAGService:
         metadata: dict[str, Any] | None = None,
         *,
         _source_receipt: SourceReceipt | None = None,
+        _before_commit: Callable[[], None] | None = None,
+        _atomic_managed_commit: bool = False,
     ) -> int:
         if not _rag_index_cb.allow_request():
             logger.warning("rag_index_cb_open doc_name=%s", doc_name)
             return 0
 
-        with self._lock:
+        with cancellable_lock(self._lock):
             owner = rag_owner_id()
             # Verified PDF page text comes from original file bytes, not a
             # fabricated page number passed through a tool/metadata field.
@@ -700,7 +797,10 @@ class RAGService:
                 return 0
             try:
                 model = self._get_model()
-                embeddings = model.encode(chunks, show_progress_bar=False).tolist()
+                from core.embeddings import encode_static_descriptions
+
+                with phase("rag_embedding"):
+                    embeddings = np.asarray(encode_static_descriptions(model, chunks)).tolist()
                 # Account DB separation is primary; stable scoped IDs also avoid
                 # accidental collision inside a shared index during migration.
                 if owner == "local":
@@ -750,27 +850,46 @@ class RAGService:
                         "Uma fonte gerenciada não pode ser substituída por texto sem origem."
                     )
                 old_ids = set(prior_chunks["ids"])
-                self.collection.add(
-                    ids=ids,
-                    embeddings=embeddings,
-                    documents=chunks,
-                    metadatas=metadatas,
-                )
-                stale = sorted(old_ids - set(ids))
-                if ledger and _source_receipt:
-                    ledger.register_passages(
-                        _source_receipt,
-                        [
-                            (id_, chunk, page, digest)
-                            for id_, (chunk, page, digest) in zip(ids, chunk_rows, strict=True)
-                        ],
+                check_control()
+                if _before_commit is not None:
+                    _before_commit()
+                if _atomic_managed_commit:
+                    if ledger is None or _source_receipt is None:
+                        raise ValueError("Atomic managed commit requires a verified source")
+                    self.collection.replace_managed_document_atomic(
+                        ids=ids,
+                        embeddings=embeddings,
+                        documents=chunks,
+                        metadatas=metadatas,
+                        receipt=_source_receipt,
+                        ledger=ledger,
+                        document_name=doc_name,
+                        pages=[(page, digest) for _chunk, page, digest in chunk_rows],
                     )
-                if stale:
-                    self.collection.delete(ids=stale)
+                else:
+                    self.collection.add(
+                        ids=ids,
+                        embeddings=embeddings,
+                        documents=chunks,
+                        metadatas=metadatas,
+                    )
+                    stale = sorted(old_ids - set(ids))
+                    if ledger and _source_receipt:
+                        ledger.register_passages(
+                            _source_receipt,
+                            [
+                                (id_, chunk, page, digest)
+                                for id_, (chunk, page, digest) in zip(ids, chunk_rows, strict=True)
+                            ],
+                        )
+                    if stale:
+                        self.collection.delete(ids=stale)
                 _rag_index_cb.record_success()
                 self._bm25_dirty = True
                 logger.info("document_indexed doc_name=%s chunks=%s", doc_name, len(chunks))
                 return len(chunks)
+            except (OperationCancelled, OperationTimeoutError):
+                raise
             except Exception:
                 _rag_index_cb.record_failure()
                 raise
@@ -868,12 +987,28 @@ class RAGService:
                 if rag_owner_id() != owner:
                     return []
                 candidates = self._fresh_authorized_candidates(candidates)
-                resultados = [
-                    self._format_context_candidate(c) for c in candidates if c.get("document")
+                selected = [candidate for candidate in candidates if candidate.get("document")][
+                    : self.FINAL_TOP_K
                 ]
+                metrics = current_metrics()
+                if metrics is not None and getattr(
+                    getattr(self.settings, "rag", None), "experimental_answer_shadow", False
+                ):
+                    for candidate in selected:
+                        meta = candidate.get("metadata") or {}
+                        chunk_id = candidate.get("id")
+                        doc_id = meta.get("source_record_id")
+                        if (
+                            meta.get("provenance_mode") == "managed"
+                            and isinstance(chunk_id, str)
+                            and isinstance(doc_id, str)
+                            and len(metrics.shadow_candidates) < 12
+                        ):
+                            metrics.shadow_candidates.append((doc_id, chunk_id))
+                resultados = [self._format_context_candidate(c) for c in selected]
                 check_control()
                 _rag_search_cb.record_success()
-                return resultados[: self.FINAL_TOP_K]
+                return resultados
             except OperationTimeoutError:
                 raise
             except Exception as e:
@@ -913,36 +1048,8 @@ class RAGService:
             return result
 
     def document_summaries(self) -> list[dict[str, Any]]:
-        """Return lightweight document metadata without loading embedding models."""
-        with self._lock:
-            if self.collection.count() == 0:
-                return []
-            all_data = self.collection.get()
-            documents = all_data.get("documents") or []
-            metadatas = all_data.get("metadatas") or [{} for _ in documents]
-            grouped: dict[str, dict[str, Any]] = {}
-            for item_id, document, metadata in zip(
-                all_data["ids"], documents, metadatas, strict=True
-            ):
-                metadata = metadata or {}
-                if not self._trusted_rag_chunk(rag_owner_id(), item_id, document, metadata):
-                    continue
-                name = str(metadata.get("nome_doc", "desconhecido"))
-                summary = grouped.setdefault(
-                    name,
-                    {
-                        "name": name,
-                        "chunk_count": 0,
-                        "char_count": 0,
-                        "metadata": {},
-                    },
-                )
-                summary["chunk_count"] += 1
-                summary["char_count"] += len(document or "")
-                for key, value in metadata.items():
-                    if key not in {"nome_doc", "chunk_index", "char_count"}:
-                        summary["metadata"].setdefault(key, value)
-            return sorted(grouped.values(), key=lambda item: item["name"].casefold())
+        """Return committed metadata without waiting for the embedding engine."""
+        return read_document_summaries(self.settings)
 
     def remove_document(self, doc_name: str) -> str:
         with self._lock:

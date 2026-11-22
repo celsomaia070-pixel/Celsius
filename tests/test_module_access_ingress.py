@@ -144,6 +144,67 @@ def terminal(chat, job):
     pytest.fail("chat did not finish")
 
 
+def test_work_full_access_grants_all_available_modules_without_access_phrase(access_settings):
+    chat = coordinator(
+        access_settings,
+        lambda _prompt, **_kwargs: "Consulta autorizada",
+        prepare=lambda _status: None,
+    )
+    try:
+        job = chat.submit(
+            message="Quem são meus clientes? E quantos são?",
+            work_mode=True,
+            work_approval_mode="full_access",
+        )
+        assert "customers" in job["access_modules"]
+        assert "memory" in job["access_modules"]
+        assert "inventory" in job["access_modules"]
+        assert "Sem permissão" not in (job.get("response") or "")
+    finally:
+        chat.shutdown()
+
+
+def test_work_full_access_allows_complete_inventory_question_without_prefix(access_settings):
+    chat = coordinator(
+        access_settings,
+        lambda _prompt, **_kwargs: "Consulta autorizada",
+        prepare=lambda _status: None,
+    )
+    try:
+        job = chat.submit(
+            message=(
+                "Liste todos os itens cadastrados no meu estoque, com quantidades, "
+                "categorias e identificação dos itens com estoque baixo. "
+                "Apresente um resumo geral sem modificar nenhum dado."
+            ),
+            work_mode=True,
+            work_approval_mode="full_access",
+        )
+        assert "inventory" in job["access_modules"]
+        assert "Sem permissão" not in (job.get("response") or "")
+    finally:
+        chat.shutdown()
+
+
+def test_work_selected_modules_are_sufficient_without_access_phrase(access_settings):
+    chat = coordinator(
+        access_settings,
+        lambda _prompt, **_kwargs: "Consulta autorizada",
+        prepare=lambda _status: None,
+    )
+    try:
+        job = chat.submit(
+            message="Quem são meus clientes? E quantos são?",
+            work_mode=True,
+            work_approval_mode="ask",
+            access_modules=["customers"],
+        )
+        assert job["access_modules"] == ["customers"]
+        assert "Sem permissão" not in (job.get("response") or "")
+    finally:
+        chat.shutdown()
+
+
 @pytest.mark.parametrize(
     "text,module",
     [
@@ -179,6 +240,29 @@ def test_denial_skips_model_executor_context_and_attachment_preparation(
     finally:
         chat.shutdown()
     assert current_access() is None
+
+
+def test_inventory_denial_returns_reusable_explicit_access_command(access_settings):
+    chat = coordinator(
+        access_settings,
+        lambda _prompt, **_kwargs: "Consulta autorizada",
+        prepare=lambda _status: None,
+    )
+    question = (
+        "Liste todos os itens cadastrados no meu estoque, com quantidades, "
+        "categorias e identificação dos itens com estoque baixo. "
+        "Apresente um resumo geral sem modificar nenhum dado."
+    )
+    try:
+        denied = chat.submit(message=question, work_mode=True)
+        assert "Sem permissão para acessar ESTOQUE" in denied["response"]
+        authorized_command = "acesse ESTOQUE e " + question
+        assert authorized_command in denied["response"]
+        granted = chat.submit(message=authorized_command, work_mode=True)
+        assert "inventory" in granted["access_modules"]
+        assert "Sem permissão" not in (granted.get("response") or "")
+    finally:
+        chat.shutdown()
 
 
 @pytest.mark.parametrize(

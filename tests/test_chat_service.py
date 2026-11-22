@@ -51,6 +51,63 @@ def _coordinator(chat_settings, tmp_path, responder) -> ChatCoordinator:
     )
 
 
+def test_document_shadow_is_opt_in_and_does_not_change_answer(chat_settings, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.turn_metrics import current_metrics
+
+    quote = "A temperatura da sala Azul é 18 graus."
+    answer = f'Com base nas fontes: "{quote}" [record-1]'
+    source = SimpleNamespace(
+        source_id="chunk-1", document_id="record-1", owner_id="local", active=True, text=quote
+    )
+    monkeypatch.setattr("core.rag_catalog.managed_structured_source", lambda *_: source)
+
+    def responder(_prompt, **_kwargs):
+        current_metrics().shadow_candidates.append(("record-1", "chunk-1"))
+        return answer
+
+    chat_settings.rag.experimental_answer_shadow = True
+    coordinator = _coordinator(chat_settings, tmp_path, responder)
+    try:
+        job = coordinator.submit(message="Qual a temperatura da sala Azul?")
+        final = _wait_for_terminal(coordinator, job["id"])
+        assert final["status"] == "completed"
+        assert final["response"] == answer
+        assert final["timings"]["document_shadow"]["status"] == "literal_checks_passed"
+        assert final["timings"]["document_shadow"]["semantic_entailment_verified"] is False
+        assert "record-1" not in str(final["timings"]["document_shadow"])
+        assert quote not in str(final["timings"]["document_shadow"])
+        assert coordinator._jobs[job["id"]].metrics.shadow_candidates == []
+    finally:
+        coordinator.shutdown()
+
+
+def test_document_shadow_failure_never_changes_answer(chat_settings, tmp_path, monkeypatch):
+    from core.turn_metrics import current_metrics
+
+    def fail(*_args):
+        raise RuntimeError("private data must not appear")
+
+    monkeypatch.setattr("core.rag_catalog.managed_structured_source", fail)
+
+    def responder(_prompt, **_kwargs):
+        current_metrics().shadow_candidates.append(("record-1", "chunk-1"))
+        return 'Com base nas fontes: "texto" [record-1]'
+
+    chat_settings.rag.experimental_answer_shadow = True
+    coordinator = _coordinator(chat_settings, tmp_path, responder)
+    try:
+        job = coordinator.submit(message="Qual informação contém o documento?")
+        final = _wait_for_terminal(coordinator, job["id"])
+        assert final["status"] == "completed"
+        assert final["response"] == 'Com base nas fontes: "texto" [record-1]'
+        assert final["timings"]["document_shadow"]["status"] == "unavailable"
+        assert "private data" not in str(final["timings"])
+    finally:
+        coordinator.shutdown()
+
+
 def test_model_preparation_is_included_in_detailed_deadline(chat_settings, tmp_path, monkeypatch):
     import core.operation_control as control
 
@@ -91,7 +148,7 @@ def test_coordinator_deadline_uses_its_own_configuration(chat_settings, tmp_path
     "outcome,status,incomplete",
     [
         ("complete", "completed", False),
-        ("incomplete", "completed", True),
+        ("incomplete", "failed", True),
         ("error", "failed", True),
         ("no_visible_answer", "failed", True),
     ],
@@ -642,3 +699,46 @@ async def test_chat_events_keep_lifecycle_order(chat_settings, tmp_path):
     assert "chat.started" in event_types
     assert "chat.chunk" in event_types
     assert event_types[-1] == "chat.completed"
+
+
+def test_document_shadow_cancel_during_resolve_clears_diagnostic(
+    chat_settings, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from core.turn_metrics import current_metrics
+
+    started = threading.Event()
+    release = threading.Event()
+    quote = "A temperatura da sala Azul é 18 graus."
+    answer = f'Com base nas fontes: "{quote}" [record-1]'
+    source = SimpleNamespace(
+        source_id="chunk-1", document_id="record-1", owner_id="local", active=True, text=quote
+    )
+
+    def slow_source(*_args):
+        started.set()
+        if not release.wait(3):
+            raise RuntimeError("Synthetic timeout waiting for release")
+        return source
+
+    monkeypatch.setattr("core.rag_catalog.managed_structured_source", slow_source)
+
+    def responder(_prompt, **_kwargs):
+        current_metrics().shadow_candidates.append(("record-1", "chunk-1"))
+        return answer
+
+    chat_settings.rag.experimental_answer_shadow = True
+    coordinator = _coordinator(chat_settings, tmp_path, responder)
+    try:
+        job = coordinator.submit(message="Qual a temperatura da sala Azul?")
+        assert started.wait(2), "The diagnostic never entered the source resolver"
+        coordinator.cancel(job["id"])
+        release.set()
+        final = _wait_for_terminal(coordinator, job["id"])
+        assert final["status"] == "cancelled"
+        assert "document_shadow" not in final["timings"]
+        assert coordinator._jobs[job["id"]].metrics.shadow_candidates == []
+    finally:
+        release.set()
+        coordinator.shutdown()

@@ -65,6 +65,13 @@ _DOMAIN_TERMS: tuple[str, ...] = (
     "movimentacao",
     "movimentacoes",
     "reposicao",
+    # registros educacionais
+    "aluno",
+    "alunos",
+    "estudante",
+    "estudantes",
+    "turma",
+    "escolar",
     # documentos
     "documento",
     "documentos",

@@ -82,6 +82,13 @@ test("inline correction sends expected original and reloads list", async () => {
   assert.equal(h.calls.filter(({ options }) => options?.method === "PATCH").length, 1);
 });
 
+test("read-only personal or company memories have no mutation controls", () => {
+  const h = harness();
+  h.context.renderMemories([{ id: 7, text: "Politica da empresa", date: "", editable: false }]);
+  assert.equal(h.list.children[0].children.length, 2);
+  assert.equal(h.list.children[0].children[0].textContent, "Politica da empresa");
+});
+
 test("delete obeys user confirmation and refreshes", async () => {
   const declined = harness(false);
   declined.context.renderMemories(declined.data);

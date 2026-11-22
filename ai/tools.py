@@ -16,6 +16,7 @@ from core.circuit_breaker import (
     CircuitBreakerOpenError,
     get_circuit_breaker,
 )
+from core.local_analytics import csv_totals, customer_totals, last_pdf_page, quote_totals
 from core.metrics import MetricNames, get_metrics
 from core.operation_control import OperationTimeoutError, check_control
 from core.settings import get_settings
@@ -53,11 +54,13 @@ class Ferramenta:
 
         @wraps(funcao)
         def checked(*args, **kwargs):
+            from core.attachment_context import resolve_attachment_arguments
             from core.module_tool_access import enforce_tool_access
 
             arguments = call_signature.bind(*args, **kwargs).arguments
-            enforce_tool_access(nome, dict(arguments), settings=get_settings())
-            return funcao(*args, **kwargs)
+            resolved = resolve_attachment_arguments(nome, dict(arguments))
+            enforce_tool_access(nome, resolved, settings=get_settings())
+            return funcao(**resolved)
 
         self.funcao = checked
 
@@ -98,9 +101,11 @@ def _is_relative_to(path: Path, root: Path) -> bool:
 
 def _validate_path(path: str) -> Path:
     """Validate path exists and stays inside an authorized file root."""
+    from core.attachment_context import resolve_attachment_name
     from core.file_security import validate_agent_path
     from core.module_access_context import current_access
 
+    path = resolve_attachment_name(path)
     checked = validate_agent_path(path, settings=get_settings())
     decision = current_access()
     if decision is not None and str(checked) in decision.grant.attached_paths:
@@ -649,6 +654,174 @@ def _tool_listar_alunos_documentos() -> str:
     return get_document_library_service().list_students()
 
 
+def _tool_buscar_registro_escolar(estudante: str) -> str:
+    """Consulta registros educacionais do estudante da conta atual, sem cruzar contas."""
+    import json
+
+    from core.message_intent import normalize_text
+    from core.module_access_context import current_access
+    from core.resource_access import current_principal
+    from core.settings import get_settings
+    from core.sqlite_store import connect
+
+    query = normalize_text(str(estudante or "").strip())
+    if not query or len(query) > 120:
+        return "Informe o nome ou identificador do estudante para consultar os registros escolares."
+
+    owner_id = current_principal().id
+    access = current_access()
+    education_modules = {
+        f"education_{kind}"
+        for kind in (
+            "students",
+            "cases",
+            "plans",
+            "sessions",
+            "attendance",
+            "reports",
+            "documents",
+        )
+    }
+    school_scoped = bool(
+        access
+        and education_modules
+        & set(access.available_modules or access.grant.modules)
+    )
+    allowed_modules = access.grant.modules if school_scoped else None
+    if allowed_modules is not None and "education_students" not in allowed_modules:
+        return "Sem permissão para acessar ESTUDANTES. Libere esse módulo escolar e reenvie o pedido."
+    allowed_kinds = (
+        None
+        if allowed_modules is None
+        else {
+            kind
+            for kind in ("cases", "plans", "sessions", "attendance", "reports", "documents")
+            if f"education_{kind}" in allowed_modules
+        }
+    )
+    database = get_settings().data_dir / "education_records.db"
+    with connect(database, exact_path=True) as connection:
+        tables = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'education_records'"
+        ).fetchone()
+        if tables is None:
+            return "Nenhum registro escolar encontrado para este estudante."
+        rows = connection.execute(
+            "SELECT id, title, payload, updated_at FROM education_records "
+            "WHERE owner_id = ? AND kind = 'students' ORDER BY updated_at DESC LIMIT 500",
+            (owner_id,),
+        ).fetchall()
+
+        matches = []
+        for row in rows:
+            fields = json.loads(row["payload"])
+            haystack = normalize_text(" ".join([row["title"], *map(str, fields.values())]))
+            if query in haystack:
+                matches.append((row, fields))
+        if not matches:
+            return f"Não encontrei estudante correspondente a '{estudante}' nos registros escolares desta conta."
+
+        output = [f"Registros escolares encontrados para '{estudante}':"]
+        for student, fields in matches[:5]:
+            output.append(f"\nEstudante: {student['title']}")
+            output.extend(
+                f"- {key}: {str(value)[:1500]}" for key, value in fields.items() if str(value).strip()
+            )
+            if allowed_kinds is None:
+                related = connection.execute(
+                    "SELECT kind, title, payload, updated_at FROM education_records "
+                    "WHERE owner_id = ? AND student_id = ? "
+                    "ORDER BY updated_at DESC LIMIT 12",
+                    (owner_id, student["id"]),
+                ).fetchall()
+            elif allowed_kinds:
+                placeholders = ", ".join("?" for _ in allowed_kinds)
+                related = connection.execute(
+                    "SELECT kind, title, payload, updated_at FROM education_records "
+                    f"WHERE owner_id = ? AND student_id = ? AND kind IN ({placeholders}) "
+                    "ORDER BY updated_at DESC LIMIT 12",
+                    (owner_id, student["id"], *sorted(allowed_kinds)),
+                ).fetchall()
+            else:
+                related = []
+            if related:
+                output.append("Registros vinculados:")
+                for item in related:
+                    output.append(f"- {item['kind']}: {item['title']}")
+                    detail = json.loads(item["payload"])
+                    output.extend(
+                        f"  - {key}: {str(value)[:1000]}"
+                        for key, value in detail.items()
+                        if str(value).strip()
+                    )
+        return "\n".join(output)
+
+
+def _tool_registrar_atendimento_escolar(
+    estudante: str,
+    data: str,
+    local: str,
+    descricao: str = "",
+    observacoes: str = "",
+) -> str:
+    """Cria um atendimento no espaço Educação, vinculado a estudante inequívoca."""
+    import json
+    import uuid
+    from datetime import datetime, timezone
+
+    from core.message_intent import normalize_text
+    from core.module_access_context import current_access
+    from core.resource_access import current_principal
+    from core.settings import get_settings
+    from core.sqlite_store import connect
+    from core.web_api.education import _init
+
+    access = current_access()
+    required = {"education_students", "education_sessions"}
+    if access is None or access.denial or not required <= set(access.grant.modules):
+        return "Sem permissão: libere ESTUDANTES e ATENDIMENTOS antes de registrar."
+    student_query = normalize_text(estudante.strip())
+    if not student_query or len(student_query) > 180:
+        return "Informe o nome completo do estudante cadastrado."
+    if not data.strip() or len(data.strip()) > 40 or not local.strip() or len(local.strip()) > 100:
+        return "Informe a data do atendimento e o local."
+    owner_id = current_principal().id
+    database = get_settings().data_dir / "education_records.db"
+    with connect(database, exact_path=True) as connection:
+        _init(connection)
+        rows = connection.execute(
+            "SELECT id,title,payload FROM education_records "
+            "WHERE owner_id=? AND kind='students' ORDER BY updated_at DESC LIMIT 500",
+            (owner_id,),
+        ).fetchall()
+        matches = []
+        for row in rows:
+            fields = json.loads(row["payload"])
+            names = normalize_text(" ".join([row["title"], *map(str, fields.values())]))
+            if student_query == names or student_query in names:
+                matches.append(row)
+        if len(matches) != 1:
+            if not matches:
+                return f"Não encontrei estudante cadastrado com o nome '{estudante}'. Nenhum registro foi criado."
+            return f"Encontrei mais de um cadastro para '{estudante}'. Nenhum registro foi criado; informe um nome mais específico."
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        title = f"Atendimento — {matches[0]['title']} — {data.strip()}"
+        fields = {
+            "date": data.strip(),
+            "attendance": local.strip(),
+            "activity": descricao.strip()[:8000],
+            "observations": observacoes.strip()[:8000],
+        }
+        record_id = uuid.uuid4().hex
+        connection.execute(
+            "INSERT INTO education_records "
+            "(id,owner_id,kind,student_id,title,payload,created_at,updated_at) "
+            "VALUES(?,?,'sessions',?,?,?,?,?)",
+            (record_id, owner_id, matches[0]["id"], title, json.dumps(fields, ensure_ascii=False), now, now),
+        )
+    return f"Atendimento registrado para {matches[0]['title']} em {data.strip()}, no local {local.strip()}."
+
+
 def _tool_gerar_relatorio_alunos_documentos(formato: str = "docx") -> str:
     from core.document_student_report import build_student_report
     from core.documents import get_document_library_service
@@ -989,6 +1162,61 @@ def _tool_cadastrar_processo_prazo(
     return f"Processo ou prazo salvo. ID: {item['id']} | Nome: {item['title']}"
 
 
+def _export_inventory_xlsx_from_read_grant() -> str:
+    """Deliver a read-only stock workbook without persisting a Reports record.
+
+    The existing workflow remains mandatory for Reports-authorized turns. This
+    alternative is limited to an explicit, current inventory grant and a
+    generated attachment, so the WhatsApp self-chat can receive the actual XLSX
+    without granting write access to the Reports module.
+    """
+    from tempfile import TemporaryDirectory
+
+    from core.chat_outputs import output_delivery_active, register_output
+    from core.file_security import validate_managed_path
+    from core.module_access_context import current_access, remember_output
+    from core.operations import get_operations_service
+    from core.resource_access import require_module
+    from processors.report import GeradorRelatorio
+
+    decision = current_access()
+    if decision is None or decision.denial or not decision.grant.allows("inventory"):
+        raise PermissionError("O estoque precisa ser autorizado para esta consulta.")
+    require_module("inventory", "read")
+    if not output_delivery_active():
+        return "Não foi possível anexar o Excel. Solicite pela conversa do Celsius."
+    check_control()
+    items = get_operations_service().list_inventory()
+    if not items:
+        return "O estoque não tem itens cadastrados. Nenhuma planilha foi gerada."
+    if len(items) > 5000:
+        return "Mais de 5000 itens no estoque; exportação parcial recusada."
+
+    root = Path(get_settings().data_dir)
+    cache_root = root / "cache" / "inventory_exports"
+    if any(
+        node.is_symlink() or getattr(os.path, "isjunction", lambda _path: False)(node)
+        for node in (root, root / "cache", cache_root)
+    ):
+        raise PermissionError("Pasta de exportação não autorizada.")
+    cache_root = validate_managed_path(cache_root, data_root=root)
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="estoque-", dir=cache_root) as temporary:
+        xlsx = Path(temporary) / "planilha-de-estoque.xlsx"
+        GeradorRelatorio.exportar_estoque_xlsx(
+            "Planilha de estoque", items, str(xlsx), {"Fonte": "Estoque"}
+        )
+        check_control()
+        stored = register_output(xlsx, "planilha-de-estoque.xlsx")
+        if stored is None:
+            return "Não foi possível anexar a planilha Excel. Nenhum arquivo foi enviado."
+        remember_output(stored.path)
+        return (
+            f"Planilha Excel do estoque gerada com {len(items)} item(ns) "
+            "da consulta autorizada. Arquivo .xlsx anexado à conversa."
+        )
+
+
 def _tool_gerar_relatorio_local(
     titulo: str,
     tipo: str = "Executivo",
@@ -997,7 +1225,21 @@ def _tool_gerar_relatorio_local(
     periodo: str = "Atual",
     observacoes: str = "",
 ) -> str:
+    from core.module_access_context import current_access
     from core.workflows import WorkflowError, get_workflow_service
+
+    decision = current_access()
+    if (
+        fonte.strip().casefold() == "estoque"
+        and formato.strip().casefold() == "xlsx"
+        and decision is not None
+        and not decision.denial
+        and decision.grant.allows("inventory")
+        and not decision.grant.allows("reports")
+    ):
+        # An explicitly authorized inventory read may create a private XLSX
+        # attachment; it must not write a Reports record on the user's behalf.
+        return _export_inventory_xlsx_from_read_grant()
 
     service = get_workflow_service()
     try:
@@ -1332,12 +1574,16 @@ def _tool_historico_movimentacoes(item_id: str | None = None) -> str:
             else f"Nenhuma movimentacao para o item '{item_id}'."
         )
     resultado = f"Historico de movimentacoes ({len(movs)} registros):\n\n"
+    if len(movs) > 30:
+        resultado += "Exibindo as 30 movimentacoes mais recentes.\n\n"
+    resultado += "| Data/Hora | Tipo | Item | Quantidade | Anterior | Atual |\n"
+    resultado += "|-----------|------|------|------------|----------|-------|\n"
     for mov in reversed(movs[-30:]):
         sinal = "+" if mov.tipo == "entrada" else "-"
         resultado += (
-            f"  [{mov.timestamp}] {mov.tipo.upper()}: "
-            f"{mov.item_nome} {sinal}{mov.quantidade} un. "
-            f"({mov.quantidade_anterior} -> {mov.quantidade_nova})\n"
+            f"| {mov.timestamp} | {mov.tipo.upper()} | "
+            f"{mov.item_nome} | {sinal}{mov.quantidade} un. | "
+            f"{mov.quantidade_anterior} | {mov.quantidade_nova} |\n"
         )
     return resultado.strip()
 
@@ -1537,7 +1783,7 @@ def _tool_gerar_grafico(
     meta: float = 0,
     unidade: str = "",
     subtitulo: str = "",
-) -> str:
+) -> str | ToolResult:
     """Render a local business chart through the shared chart engine."""
     from core.charts import ChartError, render_business_chart
 
@@ -1561,7 +1807,9 @@ def _tool_gerar_grafico(
             output_dir=get_settings().data_dir / "cache" / "charts",
         )
     except (ChartError, json.JSONDecodeError, TypeError) as exc:
-        return f"Erro ao gerar grafico: {exc}"
+        return ToolResult.failure(
+            "gerar_grafico", ToolErrorCode.EXECUTION, f"Erro ao gerar grafico: {exc}"
+        )
 
     from core.chat_outputs import register_output
     from core.module_access_context import remember_output
@@ -1809,6 +2057,37 @@ REGISTRO_FERRAMENTAS = [
         funcao=_tool_listar_arquivos,
     ),
     Ferramenta(
+        nome="consultar_totais_clientes",
+        descricao="Conta TODOS os clientes e ativos na base autorizada, sem limite de página.",
+        schema={"type": "object", "properties": {}},
+        funcao=customer_totals,
+    ),
+    Ferramenta(
+        nome="consultar_totais_orcamentos",
+        descricao="Soma em reais TODOS os orçamentos autorizados, com precisão decimal e sem paginação.",
+        schema={"type": "object", "properties": {}},
+        funcao=quote_totals,
+    ),
+    Ferramenta(
+        nome="analisar_csv",
+        descricao="Conta todas as linhas e soma colunas numéricas exatas do CSV autorizado, sem filtros. Não equivale a contar IDs distintos. Não envia linhas ao modelo.",
+        schema={
+            "type": "object",
+            "properties": {
+                "caminho": {"type": "string"},
+                "colunas": {"type": "array", "items": {"type": "string"}},
+                "pergunta": {"type": "string"},
+            },
+        },
+        funcao=csv_totals,
+    ),
+    Ferramenta(
+        nome="ler_ultima_pagina_pdf",
+        descricao="Lê a última página física de um PDF autorizado e informa o alcance real da leitura.",
+        schema={"type": "object", "properties": {"caminho": {"type": "string"}}},
+        funcao=last_pdf_page,
+    ),
+    Ferramenta(
         nome="ler_arquivo",
         descricao="Le arquivo de texto ou documento. Para PDF longo/digitalizado use paginas=8 e inicio=1 para ler por partes com OCR local; continue de next_page, extraindo e sintetizando as evidencias por lote, sem afirmar leitura total antes de atingir a ultima pagina. Para buscar assunto especifico em PDF pesquisavel use termo_busca. Se a leitura for parcial ou houver paginas sem texto, informe o limite. Texto comum: inicio e linhas.",
         schema={
@@ -1926,6 +2205,44 @@ REGISTRO_FERRAMENTAS = [
         descricao="Lê os arquivos originais da biblioteca autorizada e lista nomes de alunos em campos ou colunas explícitos, com fontes e cobertura. Não consulta cadastros externos.",
         schema={"type": "object", "properties": {}},
         funcao=_tool_listar_alunos_documentos,
+    ),
+    Ferramenta(
+        nome="buscar_registro_escolar",
+        descricao=(
+            "Consulta o cadastro escolar e os registros vinculados de um estudante no "
+            "Celsius Educação. Use para resumir ou localizar dados de um estudante. "
+            "A busca fica restrita aos registros da conta atual."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "estudante": {
+                    "type": "string",
+                    "description": "Nome ou identificador do estudante cadastrado",
+                }
+            },
+            "required": ["estudante"],
+        },
+        funcao=_tool_buscar_registro_escolar,
+    ),
+    Ferramenta(
+        nome="registrar_atendimento_escolar",
+        descricao=(
+            "Cria um registro novo no módulo Educação > Atendimentos para um estudante já cadastrado. "
+            "Use somente após confirmar estudante, data e local. Não invente a descrição do atendimento."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "estudante": {"type": "string"},
+                "data": {"type": "string"},
+                "local": {"type": "string"},
+                "descricao": {"type": "string"},
+                "observacoes": {"type": "string"},
+            },
+            "required": ["estudante", "data", "local"],
+        },
+        funcao=_tool_registrar_atendimento_escolar,
     ),
     Ferramenta(
         nome="gerar_relatorio_alunos_documentos",
@@ -2561,7 +2878,7 @@ def executar_ferramenta(
     nome: str,
     argumentos: dict,
     *,
-    require_approval: bool = False,
+    require_approval: bool = True,
     approval_scope: str = "",
     force_approval: bool = False,
     defer_post_control: bool = False,
@@ -2572,6 +2889,10 @@ def executar_ferramenta(
     Jev guard. The deterministic part of the guard lives in ``core.tool_policy``
     and is evaluated here, so a tool can never slip through because the decision
     server happened to be down.
+
+    Only trusted consumers of an already validated, one-time approval may
+    explicitly disable the approval prompt. Mode, identity and source checks
+    always run, including for those consumers.
     """
     metrics = get_metrics()
     ferramenta = obter_ferramenta(nome)
@@ -2583,9 +2904,14 @@ def executar_ferramenta(
     from core.module_tool_access import enforce_tool_access, is_authorized_local_consultation
 
     try:
+        from core.attachment_context import resolve_attachment_arguments
+
+        argumentos = resolve_attachment_arguments(nome, argumentos)
         enforce_tool_access(nome, argumentos, settings=get_settings())
     except PermissionError as exc:
         return ToolResult.failure(nome, ToolErrorCode.PERMISSION, str(exc))
+    except (ValueError, TypeError) as exc:
+        return ToolResult.failure(nome, ToolErrorCode.VALIDATION, str(exc))
 
     extra_approval = force_approval and not is_authorized_local_consultation(nome, argumentos)
     if require_approval and (extra_approval or assess_tool(nome, argumentos).requires_confirmation):

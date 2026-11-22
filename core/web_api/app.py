@@ -19,6 +19,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSock
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.agenda import AgendaService, get_agenda_service
@@ -27,6 +28,7 @@ from core.audit_log import AuditLogger
 from core.business_records import BusinessRecordService
 from core.chat_service import ChatBusyError, ChatCoordinator, ChatNotFoundError
 from core.conversation_history import ConversationHistoryService
+from core.device_access import bind_device_guard
 from core.documents import DocumentLibraryService, get_document_library_service
 from core.legacy_storage import LegacyStorageConflictError
 from core.memory import MemoryService, get_memory_service
@@ -46,16 +48,20 @@ from core.web_api.agents import router as agents_router
 from core.web_api.auth import (
     BrowserSessionStore,
     credential_is_valid,
+    device_guard_for_token,
     request_token,
     resolve_access_token,
+    resolve_account,
     websocket_token,
 )
 from core.web_api.auth_users import router as auth_router
 from core.web_api.chat import router as chat_router
 from core.web_api.chat_history import router as chat_history_router
 from core.web_api.documents import router as documents_router
+from core.web_api.education import router as education_router
 from core.web_api.events import EventHub, get_event_hub
 from core.web_api.features import router as features_router
+from core.web_api.mobile import require_mobile_admin
 from core.web_api.mobile import router as mobile_router
 from core.web_api.mobile_bridge import MobileChatBridge
 from core.web_api.notifications_api import router as notifications_router
@@ -183,7 +189,7 @@ def create_app(
             if settings is get_settings()
             else DocumentLibraryService(settings=settings, event_hub=event_hub)
         )
-    elif getattr(document_service, "event_hub", None) is None:
+    if getattr(document_service, "event_hub", None) is None:
         document_service.event_hub = event_hub
     if relationship_service is None:
         relationship_service = (
@@ -191,7 +197,7 @@ def create_app(
             if settings is get_settings()
             else RelationshipService(settings=settings, event_hub=event_hub)
         )
-    elif getattr(relationship_service, "event_hub", None) is None:
+    if getattr(relationship_service, "event_hub", None) is None:
         relationship_service.event_hub = event_hub
     if operations_service is None:
         operations_service = (
@@ -199,7 +205,7 @@ def create_app(
             if settings is get_settings()
             else BusinessOperationsService(settings=settings, event_hub=event_hub)
         )
-    elif getattr(operations_service, "event_hub", None) is None:
+    if getattr(operations_service, "event_hub", None) is None:
         operations_service.event_hub = event_hub
     if workflow_service is None:
         workflow_service = (
@@ -228,6 +234,8 @@ def create_app(
         whisper_model=settings.model.whisper_model,
         local_access_allowed=lambda: not app.state.user_service.has_registered_users(),
     )
+    mobile_bridges = {"local": mobile_bridge}
+    mobile_servers: dict[str, MobileAccessServer] = {}
 
     def ensure_mobile_access(*, allow_lan: bool = False) -> MobileAccessServer:
         with mobile_server_lock:
@@ -236,10 +244,31 @@ def create_app(
             principal = current_principal()
             if app.state.user_service.has_registered_users() and principal.id == "local":
                 raise HTTPException(status_code=401, detail="Entre na conta para parear o celular.")
-            mobile_bridge.bind_owner(
+            if principal.role != "admin":
+                raise HTTPException(status_code=403, detail="Pareamento restrito ao administrador.")
+            owner = (
+                app.state.user_service.get_user(principal.id) if principal.id != "local" else None
+            )
+            owner_version = owner.auth_version if owner else 0
+            current = mobile_servers.get(principal.id)
+            if current is not None and current.owner_auth_version != owner_version:
+                current.stop()
+                mobile_bridges.pop(principal.id, None)
+            bridge = mobile_bridges.get(principal.id)
+            if bridge is None:
+                bridge = MobileChatBridge(
+                    chat_coordinator=chat_coordinator,
+                    whisper_model=settings.model.whisper_model,
+                    # The companion records only after an explicit microphone tap.
+                    # Do not require an additional spoken wake word.
+                    require_wake_word=False,
+                    local_access_allowed=lambda: not app.state.user_service.has_registered_users(),
+                )
+                mobile_bridges[principal.id] = bridge
+            bridge.bind_owner(
                 principal, app.state.user_service.get_user if principal.id != "local" else None
             )
-            current = getattr(app.state, "mobile_server", None)
+            current = mobile_servers.get(principal.id)
             if current is not None and current.is_running:
                 return current
 
@@ -269,12 +298,17 @@ def create_app(
                 return MobileAccessServer(
                     host=host,
                     port=port,
-                    token=access_token,
-                    command_callback=mobile_bridge.handle_command,
+                    token=app.state.access_token,
+                    command_callback=bridge.handle_command,
                     voice_enabled=bool(settings.mobile.voice_commands_enabled),
-                    voice_command_callback=mobile_bridge.handle_voice,
-                    attachment_callback=mobile_bridge.download_output,
-                    access_callback=mobile_bridge._require_account,
+                    voice_command_callback=bridge.handle_voice,
+                    attachment_callback=bridge.download_output,
+                    access_callback=bridge._require_account,
+                    device_store=app.state.user_service.device_store,
+                    owner_id=principal.id,
+                    owner_auth_version=owner_version,
+                    pairing_ttl_seconds=settings.mobile.pairing_ttl_seconds,
+                    session_ttl_seconds=settings.mobile.session_ttl_seconds,
                     use_https=https,
                     cert_file=cert_file if https else None,
                     key_file=key_file if https else None,
@@ -300,6 +334,7 @@ def create_app(
                 server = build_server(configured_port, False).start()
 
             app.state.mobile_server = server
+            mobile_servers[principal.id] = server
             return server
 
     async def watch_agenda_reminders() -> None:
@@ -383,12 +418,22 @@ def create_app(
         try:
             while True:
                 event = await queue.get()
-                server = getattr(app.state, "mobile_server", None)
-                if server is None or not server.is_running:
-                    continue
                 payload = event.get("payload", {})
                 job_id = str(payload.get("job_id", ""))
-                if not mobile_bridge.owns_job(job_id):
+                target = next(
+                    (
+                        (bridge, mobile_servers.get(owner))
+                        for owner, bridge in mobile_bridges.copy().items()
+                        if bridge.owns_job(job_id)
+                        and mobile_servers.get(owner)
+                        and mobile_servers[owner].is_running
+                    ),
+                    None,
+                )
+                if target is None:
+                    continue
+                mobile_bridge, server = target
+                if server is None:
                     continue
                 try:
                     mobile_bridge._require_account()
@@ -439,6 +484,10 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        for service in (chat_coordinator, document_service):
+            resume = getattr(service, "_resume", None)
+            if resume is not None:
+                await asyncio.to_thread(resume)
         await asyncio.to_thread(_app.state.whatsapp_service.resume)
         reminder_task = asyncio.create_task(watch_agenda_reminders())
         mobile_response_task = asyncio.create_task(forward_mobile_responses())
@@ -468,8 +517,7 @@ def create_app(
                 await mobile_response_task
             with contextlib.suppress(asyncio.CancelledError):
                 await agent_schedule_task
-            mobile_server = getattr(_app.state, "mobile_server", None)
-            if mobile_server is not None:
+            for mobile_server in mobile_servers.copy().values():
                 await asyncio.to_thread(mobile_server.stop)
             chat_coordinator.shutdown()
             document_service.shutdown()
@@ -488,15 +536,19 @@ def create_app(
         allowed_hosts.append(configured_host)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(dict.fromkeys(allowed_hosts)))
 
+    app.state.user_service = UserService(data_dir=settings.data_dir)
     browser_sessions = BrowserSessionStore(
         pairing_ttl_seconds=settings.mobile.pairing_ttl_seconds,
         session_ttl_seconds=settings.mobile.session_ttl_seconds,
         max_sessions=settings.mobile.max_browser_sessions,
+        device_store=app.state.user_service.device_store,
     )
     request_limiter = _RequestRateLimiter()
     audit_logger = AuditLogger(Path(settings.data_dir) / "audit.log")
     app.state.settings = settings
-    app.state.user_service = UserService(data_dir=settings.data_dir)
+    from core.model_download_jobs import ModelDownloadJobs
+
+    app.state.model_download_jobs = ModelDownloadJobs()
     app.state.whatsapp_service = WhatsAppService(
         settings=settings,
         coordinator=chat_coordinator,
@@ -523,6 +575,7 @@ def create_app(
     app.state.public_scheme = public_scheme
     app.state.public_port = public_port
     app.state.mobile_server = None
+    app.state.mobile_servers = mobile_servers
     app.state.ensure_mobile_access = ensure_mobile_access
     app.state.web_port = int(public_port or settings.web.port)
     pending_agenda_reminders: set[str] = set()
@@ -562,16 +615,14 @@ def create_app(
         # only the HttpOnly access_token cookie (e.g. downloads and session
         # restoration). Never bind those authenticated operations to LOCAL:
         # otherwise their data scope could fall back to the shared legacy DB.
-        authorization = request.headers.get("authorization", "")
-        user_token = (
-            authorization.removeprefix("Bearer ").strip()
-            if authorization.startswith("Bearer ")
-            else request.cookies.get("access_token", "").strip()
-        )
-        account = app.state.user_service.validate_token(user_token) if user_token else None
+        user_token = request_token(request)
+        account = await run_in_threadpool(resolve_account, app, user_token) if user_token else None
         principal = principal_for_user(account) if account else LOCAL
         resolver = app.state.user_service.get_user if account else None
-        with bind_principal(principal, resolver):
+        guard = (
+            await run_in_threadpool(device_guard_for_token, app, user_token) if account else None
+        )
+        with bind_device_guard(guard), bind_principal(principal, resolver):
             response = await call_next(request)
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             credential = request_token(request)
@@ -602,10 +653,8 @@ def create_app(
         request: Request,
         credentials: BearerCredentials,
     ) -> None:
-        candidate = (
-            credentials.credentials if credentials else request.cookies.get("access_token", "")
-        )
-        user = app.state.user_service.validate_token(candidate) if candidate else None
+        candidate = request_token(request)
+        user = await run_in_threadpool(resolve_account, app, candidate) if candidate else None
         if user is not None:
             request.state.current_user = user
             personal_menu_update = (
@@ -634,7 +683,9 @@ def create_app(
                 "memories": "memory",
             }.get(section)
             if source:
-                require_module(source, "read" if request.method in {"GET", "HEAD"} else "write")
+                await run_in_threadpool(
+                    require_module, source, "read" if request.method in {"GET", "HEAD"} else "write"
+                )
             if (
                 section in {"settings", "whatsapp", "features"}
                 and request.method not in {"GET", "HEAD", "OPTIONS"}
@@ -645,12 +696,12 @@ def create_app(
                     status_code=403, detail="Configuração restrita ao administrador."
                 )
             return
-        if app.state.user_service.has_registered_users():
+        if await run_in_threadpool(app.state.user_service.has_registered_users):
             raise HTTPException(status_code=401, detail="Entre com sua conta do Celsius.")
         candidate = credentials.credentials if credentials else request_token(request)
         if not credential_is_valid(
             candidate,
-            access_token=access_token,
+            access_token=app.state.access_token,
             sessions=browser_sessions,
         ):
             raise HTTPException(status_code=401, detail="Pareamento do Celsius necessario.")
@@ -683,16 +734,23 @@ def create_app(
     async def mobile_app(request: Request) -> RedirectResponse:
         """Open the dedicated voice companion for a phone on the LAN."""
 
-        if not _is_loopback_request(request):
+        await require_mobile_admin(request)
+        if not _is_loopback_request(request) and not await run_in_threadpool(
+            app.state.user_service.has_registered_users
+        ):
             candidate = request_token(request)
-            user = app.state.user_service.validate_token(candidate) if candidate else None
-            if user is None and not browser_sessions.is_valid(candidate):
+            user = (
+                await run_in_threadpool(app.state.user_service.validate_token, candidate)
+                if candidate
+                else None
+            )
+            if user is None and not await run_in_threadpool(browser_sessions.is_valid, candidate):
                 raise HTTPException(
                     status_code=401,
                     detail="Abra o companion pelo QR Code gerado no Celsius.",
                 )
 
-        server = app.state.ensure_mobile_access(allow_lan=True)
+        server = await run_in_threadpool(app.state.ensure_mobile_access, allow_lan=True)
         return RedirectResponse(url=server.url, status_code=307)
 
     @app.get("/app", include_in_schema=False)
@@ -703,16 +761,32 @@ def create_app(
         new_session = ""
 
         if pairing_code:
-            new_session = browser_sessions.exchange_pairing_code(pairing_code) or ""
+            owner = await run_in_threadpool(
+                app.state.user_service.device_store.pairing_owner, pairing_code, purpose="browser"
+            )
+            existing_account = (
+                await run_in_threadpool(resolve_account, app, session_token)
+                if session_token
+                else None
+            )
+            if existing_account and owner and owner != existing_account.id:
+                raise HTTPException(
+                    status_code=403, detail="Saia da conta atual antes de parear outra conta."
+                )
+            exchanged = await run_in_threadpool(
+                browser_sessions.exchange_pairing_code, pairing_code
+            )
+            new_session = exchanged or ""
             if not new_session:
                 raise HTTPException(status_code=401, detail="Pareamento expirado ou ja utilizado.")
-        elif not browser_sessions.is_valid(session_token):
+        elif not await run_in_threadpool(browser_sessions.is_valid, session_token):
             if _is_loopback_request(request) or credential_is_valid(
                 session_token,
-                access_token=access_token,
+                access_token=app.state.access_token,
                 sessions=browser_sessions,
             ):
-                new_session = browser_sessions.issue_session()
+                if not await run_in_threadpool(app.state.user_service.has_registered_users):
+                    new_session = await run_in_threadpool(browser_sessions.issue_session)
             elif app.state.lan_access_enabled:
                 # A LAN client may open the login screen directly.  The
                 # authenticated API routes remain protected by the user
@@ -724,9 +798,14 @@ def create_app(
 
         if pairing_code:
             response: Response = RedirectResponse(url="/app", status_code=303)
+            response.delete_cookie("access_token", path="/")
+            response.delete_cookie("refresh_token", path=f"{API_PREFIX}/auth")
         else:
             response = FileResponse(STATIC_DIR / "index.html")
         if new_session:
+            # A stale account cookie must not mask the fresh first-use session.
+            response.delete_cookie("access_token", path="/")
+            response.delete_cookie("refresh_token", path=f"{API_PREFIX}/auth")
             response.set_cookie(
                 "celsius_session",
                 new_session,
@@ -820,6 +899,11 @@ def create_app(
         dependencies=[Depends(require_access)],
     )
     app.include_router(
+        education_router,
+        prefix=API_PREFIX,
+        dependencies=[Depends(require_access)],
+    )
+    app.include_router(
         relationships_router,
         prefix=API_PREFIX,
         dependencies=[Depends(require_access)],
@@ -852,15 +936,16 @@ def create_app(
             return
 
         def authorized() -> bool:
-            user_token = websocket.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            user_token = user_token or websocket.cookies.get("access_token", "")
-            if app.state.user_service.validate_token(user_token):
+            user_token = websocket_token(websocket)
+            if resolve_account(app, user_token):
                 return True
             return not app.state.user_service.has_registered_users() and credential_is_valid(
-                websocket_token(websocket), access_token=access_token, sessions=browser_sessions
+                websocket_token(websocket),
+                access_token=app.state.access_token,
+                sessions=browser_sessions,
             )
 
-        if not authorized():
+        if not await run_in_threadpool(authorized):
             await websocket.close(code=1008, reason="Pareamento do Celsius necessario.")
             return
 
@@ -869,13 +954,16 @@ def create_app(
             return
 
         await websocket.accept()
-        user_token = websocket.headers.get("authorization", "").removeprefix("Bearer ").strip()
-        user_token = user_token or websocket.cookies.get("access_token", "")
-        account = app.state.user_service.validate_token(user_token) if user_token else None
+        user_token = websocket_token(websocket)
+        account = await run_in_threadpool(resolve_account, app, user_token) if user_token else None
         principal = principal_for_user(account) if account else LOCAL
         with bind_principal(principal, app.state.user_service.get_user if account else None):
             subscription = event_hub.subscribe()
-            queue = await subscription.__aenter__()
+            try:
+                queue = await subscription.__aenter__()
+            except ConnectionError:
+                await websocket.close(code=1013, reason="Limite de conexoes atingido.")
+                return
         try:
             await websocket.send_json(
                 {
@@ -884,7 +972,7 @@ def create_app(
                 }
             )
             while True:
-                if not authorized():
+                if not await run_in_threadpool(authorized):
                     await websocket.close(code=1008, reason="Sessao encerrada.")
                     break
                 receive_task = asyncio.create_task(websocket.receive_json())
@@ -894,7 +982,7 @@ def create_app(
                         (receive_task, event_task),
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-                    if not authorized():
+                    if not await run_in_threadpool(authorized):
                         await websocket.close(code=1008, reason="Sessao encerrada.")
                         break
                     if event_task in done:

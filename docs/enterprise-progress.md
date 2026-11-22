@@ -4654,6 +4654,140 @@ ML.0 e ML.1 globais não concluídas. Primeiro pendente: CI e contratos de dispo
 fallback/contexto novo em ML.1. Treino ML.2–ML.5 permanece gated. Não houve reinício
 do Celsius normal ou declaração de ativação, commit/push nesta rodada.
 
+### ML.0 — regressão isolada final (27/10/2026)
+
+`scripts/validate_ml_regression.py` foi endurecido para registrar commit/branch/estado
+sujo, ambiente, manifesto do snapshot, contagens de coleta e resultado JUnit, lista de
+ignorados e opção `--maxfail`. A execução única final, com `--maxfail 0`, passou
+**4.652 testes, 6 ignorados e 59 desmarcados**, sem falhas, após coletar 4.717 e
+selecionar 4.658; pytest levou 18 min 05 s. HEAD `be12d0b`, árvore suja, Python 3.14.4,
+Windows 11. Recibo em `.tmp/ml0-regression-20261027/isolated-final/receipt.json`.
+
+Os dois módulos não-`integration` ausentes no recorte anterior passaram **27 testes**
+em snapshot isolado. O pacote dirigido de caminhos rápidos passou **173 testes**.
+O runner e o parser de recibo passaram **7 testes** e mypy com
+`--explicit-package-bases`. CI hospedado, testes reais, homologação física, VRAM efetiva,
+incidente nativo Qt e aceites E1–E9 continuam pendentes; a execução não aprova o plano
+inteiro. Detalhes em [ML0_ISOLATED_REGRESSION.md](ML0_ISOLATED_REGRESSION.md).
+
+### V0 — inventário do fluxo documental (28/10/2026)
+
+O inventário V0 foi atualizado sobre o mesmo HEAD: 113 caminhos rastreados
+modificados, nenhum preparado e 2.354 arquivos não rastreados (2.467 caminhos
+únicos), com +5.164/-1.175 linhas rastreadas. Desses caminhos, 2.149 são
+artefatos locais/gerados e 318 foram separados para triagem em sete grupos, com
+mapa estático de dependências. O fluxo documental depende de controles de
+segurança/identidade, que devem ser revisados primeiro. A revisão inicial
+executou 320 testes dirigidos de segurança e 178 de fluxo documental, todos
+aprovados; não houve soma com a suíte completa. O checkpoint seletivo df2f2c3 de
+28/10/2026 inclui os 318 caminhos triados, sem artefatos locais/gerados; a
+revisão humana independente e os gates de qualidade seguem pendentes. Detalhes em
+[ML_CONTINUIDADE_20261028.md](ML_CONTINUIDADE_20261028.md).
+
+### V1 — ensaio de recuperação documental (28/10/2026)
+
+O rascunho sintético de reembolso foi reexecutado com o encoder local real. A
+decomposição de perguntas com cláusulas interrogativas explícitas passou a
+fundir resultados por ID e elevou o recall@3 para 100% nos dois splits, com
+2/2 fontes no pedido composto e zero fonte de outra conta. São oito casos em
+`draft`, sem revisão independente; o resultado não aprova qualidade nem libera
+o fluxo para o chat. Detalhes em
+[ML_V0_V1_REEMBOLSO_RASCUNHO.md](ML_V0_V1_REEMBOLSO_RASCUNHO.md).
+
+### V2 — baseline extrativo com citações (28/10/2026)
+
+`scripts/evaluate_document_flow_answer.py` passou a responder ao corpus V1 com
+citações literais e abstenção conservadora, usando o ledger real, autoridade
+temporária e encoder local offline; não há LLM nem integração ao chat. A
+execução real respondeu aos 5 casos respondíveis, absteve-se nos 3 negativos,
+não entregou fonte de outra conta e manteve 0 citação inválida; mediana de
+734,29 ms por consulta. O caso composto citou duas fontes. O corpus continua
+`draft`, sem revisão independente, e a suficiência semântica não foi verificada;
+`quality_gate_approved=false`. Recibo em `.tmp/ml-v2/flow-answer.json`.
+
+O V2.1 acrescentou o corpus adversarial `draft`
+`evals/corpora/reembolso_adversarial_v1.json` (6 documentos, 9 casos), a
+verificação de fidelidade literal das citações e a revalidação de linhas de
+fonte revogadas, alteradas ou ausentes. A execução real respondeu aos 4 casos
+respondíveis, absteve-se nos 5 negativos, manteve 0 resposta sem fonte, 0
+citação inválida/de outra conta e 0 falha de fidelidade; mediana de 709,79 ms por consulta.
+A busca normal já filtra fontes inválidas antes da resposta; os testes de
+regressão capturam a linha antes da mudança e conferem os motivos de rejeição.
+Os recibos reais mantêm `source_lifecycle_tested=false`; a cobertura é de
+regressão. Testes dirigidos de RAG, corpus, evidência, fluxo, V2 e isolamento
+passaram **139 testes**. Recibo adversarial em
+`.tmp/ml-v2/flow-answer-adversarial.json`; detalhes em
+[ML_V0_V1_REEMBOLSO_RASCUNHO.md](ML_V0_V1_REEMBOLSO_RASCUNHO.md).
+
+### V3 — auditoria literal e revogação real (28/10/2026)
+
+`evals/rag_answer_verification.py` audita a resposta extrativa contra o snapshot
+autorizado atual: conta/dono, citação literal, cobertura de tokens, nomes e
+números da pergunta, e instrução maliciosa. A falha vira abstenção
+`verification_failed`; não é NLI e mantém `semantic_entailment_verified=false`.
+A execução real do V1 respondeu 5/5, absteve-se em 3/3 negativos, teve 0 falha de
+auditoria, mediana de 764,10 ms e auditoria de 29,67 ms. O adversarial respondeu
+4/4, absteve-se em 5/5, teve 0 falha, 665,78 ms e 26,18 ms. Recibos em
+`.tmp/ml-v3/flow-answer.json` e `.tmp/ml-v3/flow-answer-adversarial.json`.
+
+A revogação real `--revoke prazo-a` marcou `source_lifecycle_tested=true`,
+converteu `test-05` em abstenção `verification_failed` e registrou
+`answer_text_verified=false`, sem fonte estrangeira ou citação inválida; mediana
+de 714,65 ms. Recibo em `.tmp/ml-v3/flow-answer-revoked.json`. O CLI expõe
+`--revoke`, `--mutate`, `--delete`, `--mutate-after-retrieval` e
+`--delete-after-retrieval`; a revogação e as corridas pós-recuperação foram
+executadas com encoder real.
+
+As corridas `--mutate-after-retrieval transporte` e
+`--delete-after-retrieval transporte` alteraram/removeram a fonte já selecionada
+para `cal-02` antes da verificação. Em ambas, o caso virou abstenção
+`verification_failed` com `source_not_current`, `answer_text_verified=false`,
+1 falha de auditoria, 0 fonte estrangeira e 0 citação inválida; medianas de
+716,90 ms/26,22 ms (alteração) e 671,35 ms/27,89 ms (exclusão). A recall de
+calibração caiu para 0,5 porque o caso é respondível; o split de teste ficou em
+1,0. Recibos em `.tmp/ml-v3/flow-answer-mutated-after-retrieval.json` e
+`.tmp/ml-v3/flow-answer-deleted-after-retrieval.json`. Com
+`.venv\Scripts\python.exe`, a suíte ampliada de 12 arquivos de RAG, corpus,
+evidência, fluxo, V2, V3 e isolamento passou **167 testes**, e o arquivo do fluxo
+passou **22**; o benchmark ML.3.10 passou. Ruff check/format e mypy passaram nos
+arquivos alterados. Os corpora continuam `draft`, sem revisão independente, e
+`quality_gate_approved=false`.
+
+### V4 — custo por etapa no canal CLI (28/10/2026)
+
+O avaliador passou a registrar `cli_offline`, carga do encoder, indexação e, por
+caso, recuperação, predição, verificação e resposta completa. No V1, a carga do
+encoder foi 2.422,84 ms; a indexação, 13.423,63 ms (1.677,95 ms/documento); a
+recuperação mediana, 907,40 ms; a predição, 0,26 ms; a verificação respondida,
+35,79 ms; a resposta completa, 925,79 ms. No adversarial: 2.404,86 ms;
+13.126,41 ms (2.187,74 ms/documento); 931,28 ms; 0,20 ms; 39,96 ms; 931,53 ms.
+A recuperação inclui a codificação da consulta e a indexação inclui a dos
+documentos. Ambos mantiveram recall 1,0, 0 fonte estrangeira, 0 falha de citação
+e 0 falha de verificação. Não há VRAM (CPU); a RAM registrada é a livre do gate,
+não o pico do processo. Com 8–9 casos não foram calculados percentis. Em
+28/10/2026 foram aprovados limites apenas para `cli_offline`/V1: resposta
+completa ≤ 2.000 ms e verificação ≤ 100 ms; `run()` e o CLI usam esses valores
+por padrão.
+
+O recibo `.tmp/ml-v4/flow-answer-cost-budget-approved.json` (8 casos,
+`code_version=5aef6b5`, `worktree_dirty=false`) ficou `within_budget=true`, com
+resposta mediana de 916,77 ms e máximo de 1.702,92 ms. Não é SLA e não cobre
+chat, GPU ou outros canais. Os recibos anteriores foram gerados antes do
+checkpoint local `9236d83` e registram `code_version=b539bed`,
+`worktree_dirty=true`, o hash do avaliador e as limitações. Recibos em
+`.tmp/ml-v4/flow-answer-cost.json`,
+`.tmp/ml-v4/flow-answer-cost-adversarial.json`,
+`.tmp/ml-v4/flow-answer-cost-budget.json` e
+`.tmp/ml-v4/flow-answer-cost-budget-approved.json`. O checkpoint local `9236d83`
+contém a instrumentação inicial; `5aef6b5` aplica o orçamento aprovado.
+
+O CI hospedado foi acionado no PR #16 para `b539bed` (execução
+`40636051134`), mas todos os jobs falharam antes dos passos por pagamento
+recente com falha ou limite de gastos do Actions, não por erro de código; as
+execuções `40635888632` e `40635832678` tiveram o mesmo bloqueio. Os commits
+locais a partir de `9236d83` não foram enviados, e o aceite de uso local
+continua pendente.
+
 ### Prioridade — respostas cortadas (15/10/2026)
 
 Atendida antes de continuar a classificação do Celsius como agente: orçamento

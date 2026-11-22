@@ -91,8 +91,17 @@ def test_memory_prefix_survives_routing_and_returns_evidence(settings, monkeypat
     from core.json_persistence import atomic_write_json
     from core.memory import MemoryService
 
-    atomic_write_json(settings.memorias_file, [{"texto": record}] if record else [])
+    atomic_write_json(settings.memorias_file, [])
     service = MemoryService(settings)
+    if record:
+        with monkeypatch.context() as seed:
+            seed.setattr(
+                MemoryService,
+                "_model_instance",
+                property(lambda _: SimpleNamespace(encode=lambda _texts: [[1.0, 0.0]])),
+            )
+            service.add(record)
+        assert service.get_all_texts() == [record]
     monkeypatch.setattr("core.memory.get_memory_service", lambda: service)
     monkeypatch.setattr(MemoryService, "_model_instance", property(lambda self: forbidden()))
     monkeypatch.setattr("core.documents.get_document_library_service", forbidden)
@@ -113,6 +122,26 @@ def test_memory_prefix_survives_routing_and_returns_evidence(settings, monkeypat
             message="Verifique minhas memórias", conversation_id=job["conversation_id"]
         )
         assert "Sem permissão" in denied["response"]
+    finally:
+        chat.shutdown()
+
+
+def test_unowned_legacy_fact_cannot_be_used_as_current_account_evidence(settings, monkeypatch):
+    from core.json_persistence import atomic_write_json
+    from core.memory import MemoryService
+
+    text = "O Celsius faz parte da incubadora Tech Unimar."
+    atomic_write_json(settings.memorias_file, [{"texto": text}])
+    service = MemoryService(settings)
+    monkeypatch.setattr("core.memory.get_memory_service", lambda: service)
+    monkeypatch.setattr(MemoryService, "_model_instance", property(lambda _: forbidden()))
+    chat = coordinator(settings)
+    try:
+        job = wait(chat, chat.submit(message=MEMORY_QUESTION))
+        assert job["status"] == "completed"
+        assert text not in job["response"]
+        assert "Não encontrei registro relevante" in job["response"]
+        assert job["timings"]["model_state"] == "not_used"
     finally:
         chat.shutdown()
 

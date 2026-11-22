@@ -64,6 +64,8 @@
     const active = reading;
     if (!active) return;
     reading = null;
+    if (typeof stopJarvisOutputMeter === "function") stopJarvisOutputMeter();
+    if (state.voiceInputBargeIn && typeof cancelVoiceInput === "function") cancelVoiceInput();
     active.controller.abort();
     active.audio?.pause();
     if (active.audio) active.audio.src = "";
@@ -127,6 +129,7 @@
     }
     const active = { view, button, controller: new AbortController(), audio: null, url: "", finish: null };
     reading = active;
+    if (typeof syncJarvisConversation === "function") syncJarvisConversation();
     button.setAttribute("aria-pressed", "true");
     button.dataset.audioState = "loading";
     button.setAttribute("title", "Preparando áudio local... Clique para cancelar");
@@ -149,6 +152,7 @@
         active.audio = new Audio(active.url);
         button.dataset.audioState = "playing";
         if (typeof setJarvisMode === "function") setJarvisMode("speaking");
+        if (typeof startJarvisOutputMeter === "function") startJarvisOutputMeter(active.audio);
         await new Promise((resolve, reject) => {
           active.finish = resolve;
           active.audio.onended = resolve;
@@ -200,9 +204,10 @@
       if (!id || !conversationId) {
         notify("Aguarde a resposta ser salva no histórico para avaliá-la.", "error"); return;
       }
+      const workspace = view.workspace === "education" ? "education" : "business";
       const next = view.rating === rating ? null : rating;
       await api("/chat/conversations/" + encodeURIComponent(conversationId)
-        + "/messages/" + encodeURIComponent(id) + "/feedback", {
+        + "/messages/" + encodeURIComponent(id) + "/feedback?workspace=" + workspace, {
         method: "POST", json: { rating: next },
       });
       view.rating = next;
@@ -275,5 +280,5 @@
     updateRating(view);
   }
 
-  window.CelsiusResponseActions = { attach, stopReading };
+  window.CelsiusResponseActions = { attach, stopReading, activeAudio: () => reading?.audio || null, isReading: () => !!reading };
 })();

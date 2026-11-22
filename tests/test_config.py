@@ -16,7 +16,7 @@ from core.config import (
 class TestConfig:
     def test_settings_creation(self):
         settings = Settings()
-        assert settings.default_llm_model == "qwen3-8b-q4km"
+        assert settings.default_llm_model == "qwen3.5-9b-q4km"
         assert settings.embedding_model == "qwen3-embedding-0.6b"
         assert settings.base_dir is not None
         assert isinstance(settings.base_dir, Path)

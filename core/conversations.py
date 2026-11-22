@@ -23,6 +23,63 @@ from core.telemetry import (
 _MAX_VERSIONS = 5
 
 
+def _message_workspace(message: dict[str, Any]) -> str:
+    metadata = message.get("metadata") or {}
+    modes = metadata.get("work_agents") or []
+    mode = str(metadata.get("agent_mode") or "")
+    content = str(message.get("content") or "").casefold()
+    school_terms = re.search(
+        r"\b(?:alun[oa]s?|estudantes?|pei|paee|aee|pedagog\w*|escol\w*|turmas?|bimestres?)\b",
+        content,
+    )
+    return (
+        "education"
+        if mode == "escolar" or "escolar" in modes or (message.get("role") == "user" and school_terms)
+        else "business"
+    )
+
+
+def conversation_workspaces(conversation: dict[str, Any]) -> list[str]:
+    workspaces = {
+        _message_workspace(message)
+        for message in conversation.get("messages", [])
+        if message.get("role") == "user"
+    }
+    if not workspaces:
+        metadata = conversation.get("metadata") or {}
+        workspaces.add("education" if metadata.get("workspace") == "education" else "business")
+    return sorted(workspaces)
+
+
+def conversation_workspace(conversation: dict[str, Any]) -> str:
+    """Return the workspace of the latest user turn; legacy chats stay business-side."""
+    for message in reversed(conversation.get("messages", [])):
+        if message.get("role") == "user":
+            return _message_workspace(message)
+    metadata = conversation.get("metadata") or {}
+    return "education" if metadata.get("workspace") == "education" else "business"
+
+
+def filter_conversation_messages(
+    conversation: dict[str, Any], workspace: str
+) -> list[dict[str, Any]]:
+    """Keep each user turn with its reply only in the matching workspace history."""
+    result = []
+    turn_workspace = "business"
+    for message in conversation.get("messages", []):
+        if message.get("role") == "user":
+            turn_workspace = _message_workspace(message)
+        elif message.get("role") == "assistant":
+            metadata = message.get("metadata") or {}
+            if metadata.get("agent_mode"):
+                turn_workspace = _message_workspace(message)
+            else:
+                turn_workspace = "business"
+        if turn_workspace == workspace:
+            result.append(message)
+    return result
+
+
 def _default_conversations_dir() -> Path:
     from core.settings import get_settings
 
@@ -272,6 +329,8 @@ class ConversationManager:
                         "updated_at": data.get("updated_at"),
                         "version": data.get("version", 1),
                         "message_count": len(data.get("messages", [])),
+                        "workspace": conversation_workspace(data),
+                        "workspaces": conversation_workspaces(data),
                     }
                     result.append(summary)
                 except (json.JSONDecodeError, KeyError):

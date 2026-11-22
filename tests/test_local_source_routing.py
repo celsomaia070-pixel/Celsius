@@ -87,22 +87,35 @@ def test_engine_preserves_memory_context_instead_of_returning_web_results(monkey
     assert len(captured) == 1
 
 
-def test_memory_topic_retrieval_does_not_load_embeddings(tmp_path, monkeypatch):
+@pytest.mark.parametrize("assigned", [True, False])
+def test_memory_topic_retrieval_does_not_load_embeddings(tmp_path, monkeypatch, assigned):
     from core.memory import MemoryService
+    from core.resource_access import current_principal
     from core.settings import Settings
     from core.sqlite_store import connect
 
     service = MemoryService(Settings(base_dir=tmp_path, memorias_file=tmp_path / "memorias.json"))
     with connect(service._db_path) as conn:
         conn.execute(
-            "INSERT INTO memories (texto, data, origem, conversation_id) VALUES (?, ?, ?, ?)",
-            ("Registro local de teste sobre TecUnimar", "", "usuario", ""),
+            "INSERT INTO memories (texto, data, origem, conversation_id, scope_version, scope, "
+            "owner_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                "Registro local de teste sobre TecUnimar",
+                "",
+                "usuario",
+                "",
+                1 if assigned else 0,
+                "personal" if assigned else "unassigned",
+                current_principal().id if assigned else "",
+            ),
         )
     service._load()
     monkeypatch.setattr(
         MemoryService, "_model_instance", property(lambda _self: pytest.fail("encoder"))
     )
-    assert service.search(QUESTION) == ["Registro local de teste sobre TecUnimar"]
+    assert service.search(QUESTION) == (
+        ["Registro local de teste sobre TecUnimar"] if assigned else []
+    )
 
 
 @pytest.mark.parametrize("memories", [["Fato local de teste sobre TecUnimar"], []])

@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Path, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response, status
 from pydantic import BaseModel, Field
 
 from core.config import GGUF_MODELS, discover_installed_models
 from core.memory import ORIGEM_CONVERSA
 from core.model_catalog import get_model_spec
+from core.resource_access import current_principal
 from core.tts import (
     TTSVoiceConfig,
     audio_mime_type,
@@ -20,12 +22,20 @@ from core.tts import (
     normalize_tts_provider,
     resolve_tts_profile,
 )
+from core.web_api.auth_users import require_admin
 
 router = APIRouter(tags=["assistant features"])
 
 
 class MemoryCreateRequest(BaseModel):
     text: str = Field(min_length=1, max_length=2_000)
+    scope: Literal["personal", "company"] = "personal"
+
+
+class LegacyMemoryClassificationRequest(BaseModel):
+    expected_text: str = Field(min_length=1)
+    scope: Literal["personal", "company"]
+    owner_id: str = ""
 
 
 class MemoryCorrectionRequest(BaseModel):
@@ -54,6 +64,7 @@ class VoiceTranscriptionRequest(BaseModel):
 @router.get("/memories")
 def list_memories(request: Request) -> dict:
     memories = request.app.state.memory_service.get_all()
+    principal = current_principal()
     items = []
     for index, memory in enumerate(memories):
         if isinstance(memory, dict):
@@ -71,6 +82,18 @@ def list_memories(request: Request) -> dict:
                     "id": memory.get("id") if isinstance(memory, dict) else None,
                     "text": text,
                     "date": date,
+                    "scope": memory.get("scope", "personal")
+                    if isinstance(memory, dict)
+                    else "personal",
+                    "editable": principal.allows("memory", "write")
+                    and (
+                        (isinstance(memory, dict) and memory.get("owner_id") == principal.id)
+                        or (
+                            isinstance(memory, dict)
+                            and memory.get("scope") == "company"
+                            and (principal.system or principal.role == "admin")
+                        )
+                    ),
                 }
             )
     return {"ok": True, "items": items, "count": len(items)}
@@ -89,7 +112,14 @@ def add_memory(payload: MemoryCreateRequest, request: Request) -> dict:
     if text.casefold() in existing:
         raise HTTPException(status_code=409, detail="Esta memoria ja foi cadastrada.")
     try:
-        memory = request.app.state.memory_service.add(text)
+        service = request.app.state.memory_service
+        memory = (
+            service.add(text)
+            if payload.scope == "personal"
+            else service.add(text, scope=payload.scope)
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -103,6 +133,27 @@ def add_memory(payload: MemoryCreateRequest, request: Request) -> dict:
             "date": memory.get("data", ""),
         },
     }
+
+
+@router.get("/memories/legacy", dependencies=[Depends(require_admin)])
+def list_legacy_memories(request: Request) -> dict:
+    items = request.app.state.memory_service.get_legacy_memories()
+    return {"ok": True, "items": items, "count": len(items)}
+
+
+@router.post("/memories/{memory_id}/classify", dependencies=[Depends(require_admin)])
+def classify_legacy_memory(
+    payload: LegacyMemoryClassificationRequest, request: Request, memory_id: int = Path(ge=1)
+) -> dict:
+    try:
+        memory = request.app.state.memory_service.classify_legacy_memory(
+            memory_id, payload.expected_text, scope=payload.scope, owner_id=payload.owner_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return {"ok": True, "memory": memory}
 
 
 @router.patch("/memories/{memory_id}")

@@ -1,4 +1,3 @@
-import asyncio
 import contextlib
 import logging
 from typing import Any
@@ -49,9 +48,17 @@ class BrowserAgent:
                 ) from error
         context = await self._browser.new_context(
             viewport={"width": 1280, "height": 720},
+            service_workers="block",  # Service workers can bypass route interception.
         )
         await context.route("**/*", self._guard_outbound_request)
+        # Browser-created WebSockets are not covered by the HTTP request route.
+        await context.route_web_socket("**/*", self._block_outbound_websocket)
         self._page = await context.new_page()
+
+    @staticmethod
+    async def _block_outbound_websocket(route: Any) -> None:
+        """Untrusted pages must not create unguarded direct socket connections."""
+        await route.close(code=1008, reason="External WebSockets disabled")
 
     @staticmethod
     async def _guard_outbound_request(route: Any) -> None:
@@ -144,25 +151,6 @@ def navegar_web(url: str, timeout: int = 30) -> str:
             "Navegacao web indisponivel (circuit breaker aberto). Tente novamente em 120s."
         )
 
-    agent = BrowserAgent()
-    loop = asyncio.new_event_loop()
-
-    async def _run() -> str:
-        check_control()
-        validated_url = validate_public_http_url(url)
-        try:
-            await agent.start(headless=True)
-            check_control()
-            await agent._page.goto(validated_url, wait_until="domcontentloaded", timeout=15000)
-            content = await agent._page.locator("body").inner_text(timeout=5000)
-            check_control()
-            url_actual = validate_public_http_url(await agent.get_current_url())
-            if len(content.strip()) < 80:
-                return f"Erro: a página {url_actual} não retornou conteúdo suficiente."
-            return f"[FONTE_WEB]\nURL: {url_actual}\n\nConteúdo da página:\n{content[:9000]}"
-        finally:
-            await agent.stop()
-
     try:
         # Páginas estáticas não precisam abrir o navegador. A ferramenta web
         # segue sendo a única chamadora; o resto continua local.
@@ -184,7 +172,14 @@ def navegar_web(url: str, timeout: int = 30) -> str:
         if len(content) >= 120 and not blocked:
             resultado = f"[FONTE_WEB]\nURL: {actual_url}\n\nConteúdo da página:\n{content[:9000]}"
         else:
-            resultado = loop.run_until_complete(asyncio.wait_for(_run(), timeout=timeout))
+            # A real Chromium DNS-rebinding test reached loopback despite the
+            # request route. Browser navigation must stay disabled until a
+            # process-level egress sandbox is independently verified.
+            resultado = (
+                "Erro: a pagina requer navegador dinamico. "
+                "Esta funcao esta desativada por seguranca de rede. "
+                "Somente leitura HTTP protegida esta habilitada."
+            )
         check_control()
         if resultado.startswith("Erro:"):
             _browser_navigate_cb.record_failure()
@@ -200,7 +195,4 @@ def navegar_web(url: str, timeout: int = 30) -> str:
         resultado = (
             "Erro ao navegar: não foi possível obter conteúdo verificável da página pública."
         )
-    finally:
-        loop.close()
-
     return resultado

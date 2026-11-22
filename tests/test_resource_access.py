@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from core.agent_schedule import AgentScheduleStore
 from core.agent_tasks import AgentTaskStore
+from core.account_permissions import full_local_permissions
 from core.business_records import BusinessRecordService
 from core.chat_attachments import AttachmentError, AttachmentStore
 from core.chat_outputs import OutputAttachmentStore
@@ -34,8 +35,9 @@ from core.suppliers import SupplierService
 from core.users import UserRole, UserService
 from core.web_api import EventHub, create_app
 
-ALICE = Principal("alice", "admin")
-BOB = Principal("bob", "user")
+_EXPLICIT_GRANTS = tuple((key, tuple(actions)) for key, actions in full_local_permissions().items())
+ALICE = Principal("alice", "admin", _EXPLICIT_GRANTS)
+BOB = Principal("bob", "user", _EXPLICIT_GRANTS)
 
 
 def _register_process(directory, barrier, name):
@@ -634,7 +636,9 @@ def test_company_notification_source_cannot_bypass_module_permissions(settings):
     users = app.state.user_service
     users.register("admin@synthetic.test", "synthetic-password")
     bob = users.register("bob@synthetic.test", "synthetic-password")
-    users.update_user(bob.id, module_permissions={"inventory": []})
+    users.update_user(
+        bob.id, module_permissions={"inventory": [], "notifications": ["read", "write"]}
+    )
     token = users.authenticate(bob.email, "synthetic-password").access_token
     headers = {"Authorization": f"Bearer {token}"}
     notification = app.state.notification_service.notify(
@@ -643,6 +647,7 @@ def test_company_notification_source_cannot_bypass_module_permissions(settings):
         "PRIVATE stock",
         "Synthetic",
         source_module="inventory",
+        scope="company",
     )
     with TestClient(app) as client:
         assert client.get("/api/v1/notifications/", headers=headers).json() == []

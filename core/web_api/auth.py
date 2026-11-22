@@ -21,6 +21,7 @@ class BrowserSessionStore:
         pairing_ttl_seconds: int = 120,
         session_ttl_seconds: int = 12 * 60 * 60,
         max_sessions: int = 32,
+        device_store=None,
     ) -> None:
         self.pairing_ttl_seconds = max(30, pairing_ttl_seconds)
         self.session_ttl_seconds = max(300, session_ttl_seconds)
@@ -28,8 +29,18 @@ class BrowserSessionStore:
         self._pairing_codes: dict[str, float] = {}
         self._sessions: dict[str, float] = {}
         self._lock = threading.RLock()
+        self.device_store = device_store
 
-    def issue_pairing_code(self) -> str:
+    def issue_pairing_code(self, *, owner_id="local", auth_version=0) -> str:
+        if self.device_store is not None:
+            return self.device_store.issue_pairing(
+                owner_id,
+                auth_version,
+                purpose="browser",
+                ttl=self.pairing_ttl_seconds,
+                session_ttl=self.session_ttl_seconds,
+                label="Navegador pareado",
+            )
         with self._lock:
             self._purge()
             code = secrets.token_urlsafe(24)
@@ -37,6 +48,8 @@ class BrowserSessionStore:
             return code
 
     def exchange_pairing_code(self, code: str) -> str | None:
+        if self.device_store is not None:
+            return self.device_store.exchange_pairing(code, purpose="browser") or None
         with self._lock:
             self._purge()
             expires_at = self._pairing_codes.pop(code, None)
@@ -44,7 +57,14 @@ class BrowserSessionStore:
                 return None
             return self.issue_session()
 
-    def issue_session(self) -> str:
+    def issue_session(self, *, owner_id="local", auth_version=0) -> str:
+        if self.device_store is not None:
+            return (
+                self.exchange_pairing_code(
+                    self.issue_pairing_code(owner_id=owner_id, auth_version=auth_version)
+                )
+                or ""
+            )
         with self._lock:
             self._purge()
             while len(self._sessions) >= self.max_sessions:
@@ -55,6 +75,8 @@ class BrowserSessionStore:
             return token
 
     def is_valid(self, token: str) -> bool:
+        if self.device_store is not None:
+            return bool(self.device_store.validate_credential(token, purpose="browser"))
         if not token:
             return False
         with self._lock:
@@ -63,8 +85,19 @@ class BrowserSessionStore:
             return bool(expires_at and expires_at > time.monotonic())
 
     def revoke(self, token: str) -> None:
+        if self.device_store is not None:
+            self.device_store.revoke_credential(token, purpose="browser")
+            return
         with self._lock:
             self._sessions.pop(token, None)
+
+    def revoke_all(self) -> None:
+        if self.device_store is not None:
+            self.device_store.revoke_pairing_devices()
+            return
+        with self._lock:
+            self._sessions.clear()
+            self._pairing_codes.clear()
 
     def _purge(self) -> None:
         now = time.monotonic()
@@ -91,16 +124,42 @@ def resolve_access_token(settings) -> str:
 
 def request_token(request: Request) -> str:
     authorization = request.headers.get("Authorization", "")
-    if authorization.startswith("Bearer "):
-        return authorization.removeprefix("Bearer ").strip()
-    return request.cookies.get("celsius_session", "").strip()
+    if authorization:
+        scheme, _, value = authorization.partition(" ")
+        return value.strip() if scheme.casefold() == "bearer" else ""
+    return (
+        request.cookies.get("access_token", "") or request.cookies.get("celsius_session", "")
+    ).strip()
 
 
 def websocket_token(websocket: WebSocket) -> str:
     authorization = websocket.headers.get("Authorization", "")
-    if authorization.startswith("Bearer "):
-        return authorization.removeprefix("Bearer ").strip()
-    return websocket.cookies.get("celsius_session", "").strip()
+    if authorization:
+        scheme, _, value = authorization.partition(" ")
+        return value.strip() if scheme.casefold() == "bearer" else ""
+    return (
+        websocket.cookies.get("access_token", "") or websocket.cookies.get("celsius_session", "")
+    ).strip()
+
+
+def resolve_account(app, token):
+    user = app.state.user_service.validate_token(token) if token else None
+    if user:
+        return user
+    store = app.state.user_service.device_store
+    record = store.validate_credential(token, purpose="browser") if token else None
+    if record and record["owner_id"] != "local":
+        return app.state.user_service.get_user(record["owner_id"])
+    return None
+
+
+def device_guard_for_token(app, token):
+    guard = app.state.user_service.device_guard(token)
+    if guard is not None:
+        return guard
+    return lambda: bool(
+        app.state.user_service.device_store.validate_credential(token, purpose="browser")
+    )
 
 
 def token_matches(candidate: str, expected: str) -> bool:

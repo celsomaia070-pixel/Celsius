@@ -18,8 +18,7 @@ def tmp_dir():
 
 @pytest.fixture
 def mock_settings(tmp_dir):
-    settings = Settings()
-    settings.base_dir = tmp_dir
+    settings = Settings(base_dir=tmp_dir)
     settings.embedding_model = "paraphrase-multilingual-MiniLM-L12-v2"
     return settings
 

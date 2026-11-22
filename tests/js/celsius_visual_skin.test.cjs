@@ -47,8 +47,12 @@ test("the original Work control is directly inside the composer, not in the head
   const composer = html.split('<div class="composer" id="composer">')[1]?.split("</div>")[0];
   assert.ok(composer);
   assert.match(composer, /id="work-mode-toggle"/);
-  assert.doesNotMatch(composer, /id="home-search-chip"/);
-  assert.match(html.split('id="celsius-composer-options"')[1]?.split('<div class="composer"')[0], /id="home-search-chip"/);
+  assert.doesNotMatch(html, /id="home-search-chip"/);
+  const options = html.split('id="celsius-composer-options"')[1]?.split('<div class="composer"')[0];
+  assert.ok(options);
+  assert.doesNotMatch(options, /id="work-autonomy"/);
+  const afterComposer = html.split('id="composer"')[1]?.split('id="composer-default-note"')[0];
+  assert.match(afterComposer, /id="work-autonomy"/);
   assert.match(composer, /id="attach-button"/);
   assert.doesNotMatch(html, /id="home-work-button"/);
   assert.match(app, /workModeToggle\.addEventListener\("click", toggleWorkMode\)/);
@@ -79,5 +83,5 @@ test("chat functionality retains its original input, send and voice handlers", (
                     "attach-button", "conversation-list"]) {
     assert.match(html, new RegExp('id="' + id + '"'));
   }
-  assert.match(adapter, /home-search-chip/);
+  assert.doesNotMatch(adapter, /home-search-chip/);
 });

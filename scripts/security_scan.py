@@ -13,8 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-# Dependência indireta do llama-cpp-python. Ainda não há release corrigida do diskcache.
-# Não é usada com caminhos de cache não confiáveis no Celsius; remover quando sair correção.
+# This waiver applies ONLY to the generic public wheel in pylock.toml.
+# Releases must pass scripts/verify_native_release.py and an unignored runtime audit.
+# Do not treat this lockfile exception as approval to ship a diskcache-enabled runtime.
 TEMPORARY_AUDIT_EXCEPTIONS = ("PYSEC-2026-2447",)
 
 

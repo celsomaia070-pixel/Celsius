@@ -1,0 +1,24 @@
+"""Exercise the shipped document interruption controls."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+def test_document_active_frontend():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node unavailable; run tests/js/document_active_cancel.test.cjs")
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [node, "--test", str(root / "tests/js/document_active_cancel.test.cjs")],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

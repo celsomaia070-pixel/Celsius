@@ -534,7 +534,7 @@ class TestStartForSettings:
             assert notice == ""
             response = _request_json(
                 f"http://127.0.0.1:{server._httpd.server_address[1]}/api/command",
-                token="s3cret",
+                token=server._exchange_pairing_code(server.pairing_code),
                 payload={"message": "abrir agenda", "source": "phone"},
             )
         finally:
@@ -556,7 +556,7 @@ class TestStartForSettings:
             port = server._httpd.server_address[1]
             response = _request_json(
                 f"http://127.0.0.1:{port}/api/command",
-                token="s3cret",
+                token=server._exchange_pairing_code(server.pairing_code),
                 payload={"message": "abrir agenda", "source": "phone"},
             )
         finally:

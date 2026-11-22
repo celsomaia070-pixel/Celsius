@@ -113,6 +113,8 @@ def report_sources(source: str) -> frozenset[str]:
         sources.add("customers")
     if "fornecedor" in key or "execut" in key:
         sources.add("suppliers")
+    if "agenda" in key:
+        sources.add("agenda")
     if any(term in key for term in ("venda", "orcamento", "execut")):
         sources.add("quotes")
     if any(term in key for term in ("process", "prazo", "execut")):
@@ -130,10 +132,10 @@ _SOURCE_TOOLS = {
         "itens_estoque_baixo",
         "historico_movimentacoes",
     },
-    "customers": {"listar_clientes", "cadastrar_cliente"},
+    "customers": {"listar_clientes", "cadastrar_cliente", "consultar_totais_clientes"},
     "suppliers": {"listar_fornecedores", "cadastrar_fornecedor"},
     "products_services": {"listar_produtos_servicos", "cadastrar_produto_servico"},
-    "quotes": {"listar_orcamentos", "cadastrar_orcamento"},
+    "quotes": {"listar_orcamentos", "cadastrar_orcamento", "consultar_totais_orcamentos"},
     "cases_deadlines": {"listar_processos_prazos", "cadastrar_processo_prazo"},
     "agenda": {"listar_agenda", "criar_compromisso_agenda", "marcar_lembrete_agenda"},
     "memory": {"salvar_memoria", "buscar_memoria"},
@@ -147,6 +149,7 @@ _SOURCE_TOOLS = {
 }
 _TOOL_SOURCES = {tool: source for source, names in _SOURCE_TOOLS.items() for tool in names}
 _PUBLIC_TOOLS = {
+    "buscar_registro_escolar",
     "gerar_documento_local",
     "gerar_grafico",
     "informacoes_sistema",
@@ -157,6 +160,8 @@ _PUBLIC_TOOLS = {
     "abrir_no_navegador",
 }
 _FILE_TOOLS = {
+    "ler_ultima_pagina_pdf",
+    "analisar_csv",
     "processar_arquivo",
     "inspecionar_formulario_documento",
     "preencher_documento",
@@ -209,15 +214,23 @@ def tool_available(name: str) -> bool:
 
 
 def enforce_tool_access(name: str, arguments: dict, *, settings=None) -> None:
+    from core.agent_modes import get_mode
     from core.file_security import validate_agent_path
+    from core.module_access_context import current_agent_modes
     from core.settings import get_settings
 
     check_control()
     from core.resource_access import require_module
 
+    modes = current_agent_modes()
+    if "escolar" in modes and not get_mode("escolar").allows(name):
+        raise PermissionError("O modo Educação não pode acessar ferramentas empresariais.")
+    if modes and not any(get_mode(mode).allows(name) for mode in modes):
+        raise PermissionError("Ferramenta fora dos modos autorizados para este pedido.")
+
     if name in _TOOL_SOURCES:
         # O relatório cria só uma saída derivada; não modifica a biblioteca consultada.
-        read = name.startswith(("listar_", "buscar_", "itens_", "historico_")) or (
+        read = name.startswith(("listar_", "buscar_", "itens_", "historico_", "consultar_")) or (
             name == "gerar_relatorio_alunos_documentos"
         )
         require_module(_TOOL_SOURCES[name], "read" if read else "write")

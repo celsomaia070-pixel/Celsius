@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,10 @@ from core.document_intake import extract_source_values
 from core.document_mapping import (
     match_values_to_fields,
     unmapped_fields,
+)
+from core.educational_document_fill import (
+    apply_educational_transfer,
+    plan_educational_transfer,
 )
 
 _JSON_BLOCK = re.compile(r"\{.*\}", re.S)
@@ -112,15 +117,20 @@ def _ask_llm(
 
     if not isinstance(content, str):
         return {}, "o modelo nao retornou texto JSON"
-    match = _JSON_BLOCK.search(content)
-    if not match:
+    # Qwen can wrap JSON in Markdown or preliminary text. Decode the FIRST
+    # complete object containing mappings, never a greedy {.*} span.
+    payload = None
+    decoder = json.JSONDecoder()
+    for candidate in re.finditer(r"\{", content):
+        try:
+            decoded, _ = decoder.raw_decode(content[candidate.start() :])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(decoded, dict) and isinstance(decoded.get("mapeamentos"), list):
+            payload = decoded
+            break
+    if payload is None:
         return {}, "o modelo nao retornou JSON valido"
-    try:
-        payload = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return {}, "JSON do modelo invalido"
-    if not isinstance(payload, dict):
-        return {}, "o modelo nao retornou um objeto de mapeamentos"
     mappings = payload.get("mapeamentos")
     if not isinstance(mappings, list):
         return {}, "o modelo nao retornou referencias de origem validas"
@@ -197,8 +207,11 @@ def plan_fill_from_sources(
     """Prepare an auditable plan without changing or creating documents."""
     if not source_paths:
         raise ValueError("Informe ao menos um documento de origem.")
+    started_at = time.perf_counter()
     inspection = inspect_document_form(target_path)
     fields = _fields_from_inspection(inspection)
+    educational = plan_educational_transfer(target_path, list(source_paths))
+    inspection_ms = round((time.perf_counter() - started_at) * 1000)
     merged: dict[str, str] = {}
     sources: list[dict[str, Any]] = []
     evidence: list[dict[str, Any]] = []
@@ -306,6 +319,33 @@ def plan_fill_from_sources(
                         "status": "accepted",
                     }
                 )
+    # PEI abbreviations are meaningful only when both files were identified
+    # as PEI/PAEE. These are direct source facts, not invented clinical details.
+    if educational:
+        aliases = {
+            "data nasc": "Data de nascimento:",
+            "prof": "Professor do Regular",
+            "turma": "Ano/série:",
+        }
+        for source_key, label in aliases.items():
+            alias_field = next((f for f in fields if f.label == label), None)
+            if (
+                alias_field is not None
+                and not alias_field.current_value.strip()
+                and label not in resolved
+                and source_key in merged
+            ):
+                resolved[label] = merged[source_key]
+                mapping.append(
+                    {
+                        "field": label,
+                        "value": merged[source_key],
+                        "from": source_key,
+                        "score": 1.0,
+                        "method": "pei_paee_alias",
+                        "status": "accepted",
+                    }
+                )
     for item in mapping:
         item["confidence"] = item.get("score", 0)
         item["destination"] = next(
@@ -318,6 +358,11 @@ def plan_fill_from_sources(
         ]
     return {
         "source": inspection["source"],
+        "educational_transfer": educational,
+        "timings_ms": {
+            "inspect": inspection_ms,
+            "plan_total": round((time.perf_counter() - started_at) * 1000),
+        },
         "template_sha256": hashlib.sha256(Path(target_path).read_bytes()).hexdigest(),
         "sources": sources,
         "mapping": mapping,
@@ -356,10 +401,21 @@ def fill_from_sources(
     for source in plan["sources"]:
         if hashlib.sha256(Path(source["source"]).read_bytes()).hexdigest() != source["sha256"]:
             raise ValueError("Um documento de origem foi alterado durante o planejamento.")
+    write_started = time.perf_counter()
     result = fill_document_form(target_path, plan["values"], output_path)
+    extra = []
+    if result.get("written") and plan.get("educational_transfer"):
+        extra = apply_educational_transfer(result["output"], plan["educational_transfer"])
+        result["applied_count"] += len(extra)
+        result["applied"].extend(item["field"] for item in extra)
     return {
         **plan,
         **result,
+        "educational_evidence": extra,
+        "timings_ms": {
+            **plan["timings_ms"],
+            "write": round((time.perf_counter() - write_started) * 1000),
+        },
         "still_open": list(dict.fromkeys(plan["still_open"] + result["unmatched"])),
         "needs_review": list(dict.fromkeys(plan["needs_review"] + result["needs_review"])),
         "needs_review_detail": result["needs_review"],

@@ -31,6 +31,7 @@ def test_authenticated_cookie_only_maintains_inventory_and_chat_owner(tmp_path):
             "email": "bob@example.test",
             "password": "FicticiaSegura456",
             "display_name": "Bob",
+            "module_permissions": {"inventory": ["read", "write"]},
         }
         owner = alice.post("/api/v1/auth/register", json=alice_body)
         assert owner.status_code == 201
@@ -64,6 +65,7 @@ def test_authenticated_cookie_only_maintains_inventory_and_chat_owner(tmp_path):
                 == 200
             )
             assert bob.post("/api/v1/auth/login", json=bob_body).status_code == 200
+            assert bob.get("/api/v1/documents").status_code == 403
             visible = bob.get("/api/v1/inventory")
             assert visible.status_code == 200
             assert any(row["name"] == "ITEM-APENAS-ALICE" for row in visible.json()["items"])

@@ -59,26 +59,15 @@ def test_web_cancellation_is_not_converted_to_error(browser_module):
         browser_module.navegar_web("https://example.org/page")
 
 
-def test_browser_is_stopped_after_navigation_failure(browser_module, monkeypatch):
-    async def fail(*args, **kwargs):
-        raise RuntimeError("navigation failed")
-
-    async def start(self, **kwargs):
-        self._page = SimpleNamespace(goto=fail)
-
-    stopped = []
-
-    async def stop(self):
-        stopped.append(True)
-
+def test_unsafe_dynamic_browser_is_not_started_after_static_failure(browser_module, monkeypatch):
     monkeypatch.setattr(web_research, "fetch_public", Mock(side_effect=OSError("HTTP failed")))
-    monkeypatch.setattr(browser_module.BrowserAgent, "start", start)
-    monkeypatch.setattr(browser_module.BrowserAgent, "stop", stop)
+    denied = Mock(side_effect=AssertionError("unsafe browser must not start"))
+    monkeypatch.setattr(browser_module.BrowserAgent, "start", denied)
     result = browser_module.navegar_web("https://example.org/page")
-    assert "Erro ao navegar" in result
-    assert "navigation failed" not in result
+    assert "navegador dinamico" in result
+    assert "desativada por seguranca de rede" in result
     assert "[FONTE_WEB]" not in result
-    assert stopped == [True]
+    denied.assert_not_called()
     browser_module._browser_navigate_cb.record_failure.assert_called_once()
 
 
@@ -86,7 +75,11 @@ async def test_missing_downloaded_browser_uses_installed_edge(browser_module, mo
     import sys
     from unittest.mock import AsyncMock
 
-    context = SimpleNamespace(route=AsyncMock(), new_page=AsyncMock(return_value=object()))
+    context = SimpleNamespace(
+        route=AsyncMock(),
+        route_web_socket=AsyncMock(),
+        new_page=AsyncMock(return_value=object()),
+    )
     native_browser = SimpleNamespace(new_context=AsyncMock(return_value=context), close=AsyncMock())
     chromium = SimpleNamespace(
         launch=AsyncMock(

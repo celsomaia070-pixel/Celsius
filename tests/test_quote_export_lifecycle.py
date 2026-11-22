@@ -116,7 +116,7 @@ def test_orphan_inventory_is_admin_only_and_preserves_files(ctx):
     with pytest.raises(WorkflowError, match="nao encontrado"):
         service.quote_export_history(quote["id"])
     with (
-        bind_principal(Principal("nonadmin", "user")),
+        bind_principal(Principal("nonadmin", "user", (("quotes", ("read", "write", "execute")),))),
         pytest.raises(PermissionError, match="administrador"),
     ):
         service.audit_quote_export_inventory()
@@ -175,7 +175,7 @@ def test_exact_duplicates_reported_not_reused_or_deleted(ctx):
 
 def test_history_respects_owner_and_explicit_module_grant(ctx):
     settings, _, service, quote = ctx
-    with bind_principal(Principal("owner1", "user")):
+    with bind_principal(Principal("owner1", "user", (("quotes", ("read", "write", "execute")),))):
         export(service, quote)
         allowed = preflight_access(
             "acesse orcamentos e veja historico", settings=settings, scope="history"
@@ -186,11 +186,11 @@ def test_history_respects_owner_and_explicit_module_grant(ctx):
             assert len(history["items"]) == 1
         with bind_module_access(denied), pytest.raises(PermissionError):
             service.quote_export_history(quote["id"])
-    with bind_principal(Principal("other", "user")):
+    with bind_principal(Principal("other", "user", (("quotes", ("read", "write", "execute")),))):
         assert service.quote_export_history(quote["id"])["items"] == []
         with pytest.raises(PermissionError):
             service.audit_quote_export_inventory()
-    with bind_principal(Principal("viewer", "viewer")):
+    with bind_principal(Principal("viewer", "viewer", (("quotes", ("read",)),))):
         assert service.quote_export_history(quote["id"])["items"] == []
 
 

@@ -12,7 +12,7 @@ from html.parser import HTMLParser
 from itertools import islice
 
 from core.message_intent import classify_intent, has_local_source, normalize_text, strip_task_prefix
-from core.network_security import validate_public_http_url
+from core.network_security import open_public_http, validate_public_http_url
 from core.operation_control import check_control
 from core.research_evidence_cache import VerifiedNewsCache
 from core.resource_access import current_principal
@@ -122,12 +122,6 @@ def clean_html(text: str) -> str:
     return " ".join(" ".join(parser.parts).split())
 
 
-class _SafeRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        validate_public_http_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def fetch_public(url: str, *, timeout: int = 8, max_bytes: int = 2_000_000) -> tuple[str, bytes]:
     from core.research_network_policy import require_public_research
 
@@ -139,7 +133,7 @@ def fetch_public(url: str, *, timeout: int = 8, max_bytes: int = 2_000_000) -> t
         raise ValueError("Tamanho de leitura web fora dos limites permitidos.")
     url = validate_public_http_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 CelsiusResearch/1.0"})
-    with urllib.request.build_opener(_SafeRedirect()).open(request, timeout=timeout) as response:
+    with open_public_http(request, timeout=timeout) as response:
         payload = response.read(max_bytes + 1)
         if len(payload) > max_bytes:
             raise ValueError("Conteúdo web excede o limite de leitura.")

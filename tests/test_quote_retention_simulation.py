@@ -193,12 +193,12 @@ def test_service_dry_run_does_not_mutate_exports(service_context):
 def test_service_admin_permission_and_grant_before_read(service_context):
     _, _, service, _ = service_context
     with (
-        bind_principal(Principal("normal", "user")),
+        bind_principal(Principal("normal", "user", (("quotes", ("read", "write", "execute")),))),
         pytest.raises(PermissionError, match="administrador"),
     ):
         service.simulate_quote_retention(min_age_days=1)
     with (
-        bind_principal(Principal("viewer", "viewer")),
+        bind_principal(Principal("viewer", "viewer", (("quotes", ("read",)),))),
         pytest.raises(PermissionError, match="administrador"),
     ):
         service.simulate_quote_retention(min_age_days=1)

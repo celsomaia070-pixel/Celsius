@@ -148,7 +148,7 @@ def test_readonly_principal_cannot_modify_or_export(setup_quotes):
             "line_items": [{"description": "Serviço", "quantity": "1", "unit_price": "40"}],
         }
     )
-    with bind_principal(Principal("reader", "viewer")):
+    with bind_principal(Principal("reader", "viewer", (("quotes", ("read",)),))):
         dialog = QuoteDialog(workflow_service=service)
         dialog.entries.setCurrentRow(0)
         assert dialog.title_input.text() == "Visível apenas"
@@ -165,7 +165,7 @@ def test_readonly_principal_cannot_modify_or_export(setup_quotes):
 def test_module_access_gate_does_not_grant_permission_from_navigation(setup_quotes):
     settings, _, service = setup_quotes
     service.save_quote({"titulo": "Privado", "valor": "10,00"})
-    with bind_principal(Principal("reader", "user")):
+    with bind_principal(Principal("reader", "user", (("quotes", ("read", "write", "execute")),))):
         denied = preflight_access("mostre propostas", settings=settings, scope="desktop-quotes")
         with bind_module_access(denied):
             dialog = QuoteDialog(workflow_service=service)
@@ -340,7 +340,7 @@ def test_delete_checks_authorization_before_revision_to_avoid_leak(setup_quotes)
         }
     )
     with (
-        bind_principal(Principal("viewer", "viewer")),
+        bind_principal(Principal("viewer", "viewer", (("quotes", ("read",)),))),
         pytest.raises(PermissionError),
     ):
         records.delete(quote["id"], expected_quote_revision="0")
@@ -362,7 +362,7 @@ def test_qt_history_is_read_only_and_available_to_viewer(setup_quotes, monkeypat
         "information",
         lambda _parent, title, message: messages.append((title, message)),
     )
-    with bind_principal(Principal("viewer", "viewer")):
+    with bind_principal(Principal("viewer", "viewer", (("quotes", ("read",)),))):
         dialog = QuoteDialog(workflow_service=service)
         dialog.entries.setCurrentRow(0)
         assert dialog.history_button.isEnabled()
@@ -451,7 +451,7 @@ def test_qt_retention_admin_only_and_requires_hypothetical_days(setup_quotes, ap
     from ui.retention_dialog import RetentionPreviewDialog
 
     _, _, service = setup_quotes
-    with bind_principal(Principal("viewer", "viewer")):
+    with bind_principal(Principal("viewer", "viewer", (("quotes", ("read",)),))):
         quote_dialog = QuoteDialog(workflow_service=service)
         assert not quote_dialog.retention_button.isVisible()
         quote_dialog.close()

@@ -1,6 +1,7 @@
 # celsius.spec - PyInstaller spec file for Celsius (One-Dir mode)
 
 import ast
+import json
 import importlib.util
 import os
 import sys
@@ -9,20 +10,24 @@ from pathlib import Path
 PROJECT_ROOT = Path(SPECPATH).resolve()
 
 BUNDLE_MODELS = os.environ.get("CELSIUS_BUNDLE_MODELS", "0") == "1"
-MODEL_ID = os.environ.get("CELSIUS_BUNDLE_MODEL_ID", "qwen2.5-vl-7b-q4km")
+MODEL_ID = os.environ.get("CELSIUS_BUNDLE_MODEL_ID", "qwen3.5-9b-q4km")
 
 
 def model_artifacts(model_id):
     """Read artifact names from the model registry without importing the app."""
+    releases = json.loads((PROJECT_ROOT / "core" / "llm_releases.json").read_text(encoding="utf-8"))
+    for release in releases["models"]:
+        if release["id"] == model_id:
+            return [release["filename"], release["mmproj_file"]]
     tree = ast.parse((PROJECT_ROOT / "core" / "config.py").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
             continue
         if node.func.id != "GGUFModel":
             continue
-        values = {
-            keyword.arg: ast.literal_eval(keyword.value) for keyword in node.keywords if keyword.arg
-        }
+        if any(keyword.arg is None or not isinstance(keyword.value, ast.Constant) for keyword in node.keywords):
+            continue
+        values = {keyword.arg: ast.literal_eval(keyword.value) for keyword in node.keywords}
         if values.get("id") == model_id:
             return [name for name in (values.get("filename"), values.get("mmproj_file")) if name]
     raise RuntimeError(f"Modelo de bundle nao registrado: {model_id}")
@@ -81,6 +86,7 @@ if public_key.exists():
 datas.append((str(PROJECT_ROOT / "logo"), "logo"))
 datas.append((str(PROJECT_ROOT / "core" / "web_api" / "static"), "core/web_api/static"))
 datas.append((str(PROJECT_ROOT / "pyproject.toml"), "."))
+datas.append((str(PROJECT_ROOT / "core" / "llm_releases.json"), "core"))
 
 a = Analysis(
     ["main.py"],

@@ -7,11 +7,13 @@
     <meta name="theme-color" content="#f4f7f6">
     <title>Celsius Project AI</title>
     <link rel="icon" href="/app/assets/brand.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/app/assets/app.css?v=20261010.relationship-pages">
-    <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261015.composer-3">
-    <link rel="stylesheet" href="/app/assets/appearance.css?v=20261015.1">
-    <link rel="stylesheet" href="/app/assets/composer.css?v=20261015.1">
+    <link rel="stylesheet" href="/app/assets/app.css?v=20261118.stock-chart-1">
+      <link rel="stylesheet" href="/app/assets/education.css?v=20261122.separate-workspaces-1">
+    <link rel="stylesheet" href="/app/assets/celsius-home.css?v=20261119.low-spec-1">
+    <link rel="stylesheet" href="/app/assets/appearance.css?v=20261118.visual-identities-1">
+    <link rel="stylesheet" href="/app/assets/composer.css?v=20261119.light-models-1">
     <link rel="stylesheet" href="/app/assets/response-actions.css?v=20261015.2">
+    <link rel="stylesheet" href="/app/assets/jarvis-orb.css?v=20261118.free-orb-2">
   </head>
   <body data-theme="light">
     <!-- LOGIN SCREEN -->
@@ -23,7 +25,7 @@
             <text x="96" y="32" class="wordmark-project">Project</text>
             <text x="172" y="32" class="wordmark-ai">AI</text>
           </svg>
-          <p class="login-subtitle">Plataforma de IA Privada para Organizacoes</p>
+          <p class="login-subtitle">Plataforma de IA privada para organizações</p>
         </div>
 
         <!-- Login Form -->
@@ -39,7 +41,7 @@
           </div>
           <div class="form-error" id="login-error" hidden></div>
           <button type="submit" class="primary-button login-submit">Entrar</button>
-          <p class="login-switch">Nao tem conta? <a href="#" id="show-register">Criar conta</a></p>
+          <p class="login-switch">Não tem conta? <a href="#" id="show-register">Criar conta</a></p>
         </form>
 
         <!-- Register Form -->
@@ -55,11 +57,11 @@
           </div>
           <div class="form-group">
             <label for="register-password">Senha</label>
-            <input type="password" id="register-password" placeholder="Minimo 8 caracteres" required minlength="8" autocomplete="new-password">
+            <input type="password" id="register-password" placeholder="Mínimo de 8 caracteres" required minlength="8" autocomplete="new-password">
           </div>
           <div class="form-error" id="register-error" hidden></div>
           <button type="submit" class="primary-button login-submit">Criar Conta</button>
-          <p class="login-switch">Ja tem conta? <a href="#" id="show-login">Fazer login</a></p>
+          <p class="login-switch">Já tem conta? <a href="#" id="show-login">Fazer login</a></p>
         </form>
       </div>
     </div>
@@ -67,11 +69,10 @@
     <!-- APP SHELL (hidden until logged in) -->
     <div class="app-shell" id="app-shell" hidden>
       <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
-      <aside class="sidebar" id="sidebar" aria-label="Navegacao principal">
+      <aside class="sidebar" id="sidebar" aria-label="Navegação principal">
         <div class="brand-row">
-          <div class="celsius-brand" aria-label="Celsius, sua inteligência local">
-            <span class="celsius-brand-orb" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M14 33c8-18 16-18 25 0 4 9 9 9 13 0"/></svg></span>
-            <span><strong>Celsius</strong><small>Sua inteligência local</small></span>
+          <div class="celsius-brand" aria-label="Celsius">
+            <img class="celsius-brand-image" src="/app/assets/celsius-logo-sidebar.png" alt="Celsius" width="92" height="92" decoding="async">
           </div>
           <button class="icon-button sidebar-collapse" id="sidebar-collapse" type="button" aria-label="Recolher menu" title="Recolher menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
@@ -80,27 +81,34 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
-
         <nav class="celsius-home-nav" aria-label="Navegação simplificada">
           <button type="button" id="home-start" class="home-nav-item active" data-home-destination="home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3z"/></svg><span>Início</span></button>
           <button type="button" id="home-conversations" class="home-nav-item" data-home-destination="conversations"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-8 8 9 9 0 0 1-4-1l-5 2 2-5a8 8 0 1 1 15-4z"/><path d="M8 12h.01M12 12h.01M16 12h.01"/></svg><span>Conversas</span></button>
-          <button type="button" id="home-files" class="home-nav-item" data-home-destination="documents"><svg viewBox="0 0 24 24"><path d="M6 2h8l5 5v15H6zM14 2v6h5"/></svg><span>Arquivos</span></button>
-          <button type="button" id="home-tasks" class="home-nav-item" data-home-destination="agenda"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Tarefas</span></button>
           <button type="button" id="home-tools" class="home-nav-item" data-home-destination="tools" aria-expanded="false"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Ferramentas</span></button>
-          <button type="button" id="home-settings" class="home-nav-item" data-home-destination="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M4 12H2m20 0h-2M12 4V2m0 20v-2M6 6 4 4m16 16-2-2M18 6l2-2M4 20l2-2"/></svg><span>Configurações</span></button>
+          <button type="button" id="home-settings" class="home-nav-item" data-home-destination="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.58 8.86 L19.97 10.09 L22.01 10.02 L22.01 13.98 L19.97 13.91 L19.58 15.14 L19.58 15.14 L18.99 16.28 L20.48 17.67 L17.67 20.48 L16.28 18.99 L15.14 19.58 L15.14 19.58 L13.91 19.97 L13.98 22.01 L10.02 22.01 L10.09 19.97 L8.86 19.58 L8.86 19.58 L7.72 18.99 L6.33 20.48 L3.52 17.67 L5.01 16.28 L4.42 15.14 L4.42 15.14 L4.03 13.91 L1.99 13.98 L1.99 10.02 L4.03 10.09 L4.42 8.86 L4.42 8.86 L5.01 7.72 L3.52 6.33 L6.33 3.52 L7.72 5.01 L8.86 4.42 L8.86 4.42 L10.09 4.03 L10.02 1.99 L13.98 1.99 L13.91 4.03 L15.14 4.42 L15.14 4.42 L16.28 5.01 L17.67 3.52 L20.48 6.33 L18.99 7.72 L19.58 8.86 Z"/><circle cx="12" cy="12" r="2.8"/></svg><span>Configurações</span></button>
         </nav>
         <div class="sidebar-menu-heading">
-          <span>Seu espaço</span>
+          <span id="sidebar-module-label">Seu espaço</span>
           <button class="sidebar-customize" id="sidebar-customize" type="button" aria-haspopup="dialog" title="Escolher módulos e organizar o menu">Personalizar menu</button>
         </div>
-        <nav class="primary-nav" aria-label="Modulos">
+        <nav class="primary-nav" aria-label="Módulos">
+          <div class="education-nav-group" id="education-nav-group" role="group" aria-label="Módulos de Educação inclusiva" hidden>
+            <span class="education-nav-heading">Celsius AEE</span>
+            <button class="nav-item education-subnav-item" type="button" data-education-kind="students"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Estudantes</span></button>
+            <button class="nav-item education-subnav-item" type="button" data-education-kind="cases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H7a2 2 0 0 0-2 2v15h14V6a2 2 0 0 0-2-2h-2M9 4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3H9zM9 12h6M9 16h6"/></svg><span>Estudo de caso</span></button>
+            <button class="nav-item education-subnav-item" type="button" data-education-kind="plans"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a3 3 0 0 1-3-3V5a2 2 0 0 1 1-2zM8 3v18M12 8h4M12 12h4M12 16h3"/></svg><span>PAEE e PEI</span></button>
+            <button class="nav-item education-subnav-item" type="button" data-education-kind="sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4zM8 3v4M16 3v4M4 10h16"/><circle cx="15.5" cy="16" r="3.5"/><path d="M15.5 14v2l1.3.8"/></svg><span>Registro de atendimentos</span></button>
+            <button class="nav-item education-subnav-item" type="button" data-education-kind="attendance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 15l2.5 2.5L16 12"/></svg><span>Agenda e frequência</span></button>
+            <button class="nav-item education-subnav-item" type="button" data-education-kind="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M8 16v-4M13 16V7M18 16v-7"/></svg><span>Relatórios pedagógicos</span></button>
+            <button class="nav-item education-subnav-item" type="button" data-education-kind="documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 12h8M8 16h6"/></svg><span>Arquivo documental</span></button>
+          </div>
           <button class="nav-item active" id="chat-button" type="button" aria-current="page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/></svg>
             <span>Assistente</span>
           </button>
           <button class="nav-item" id="memory-button" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg>
-            <span>Memorias</span>
+            <span>Memórias</span>
           </button>
           <button class="nav-item" id="documents-button" type="button" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
@@ -120,15 +128,15 @@
           </button>
           <button class="nav-item" id="products-button" type="button" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8M2 7h20v5H2zM12 22V7M7 7a3 3 0 1 1 5-2.2A3 3 0 1 1 17 7"/></svg>
-            <span>Produtos e servicos</span>
+            <span>Produtos e serviços</span>
           </button>
           <button class="nav-item" id="quotes-button" type="button" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h12v20H6zM9 6h6M9 10h6M9 14h3"/><path d="m14 17 2 2 4-4"/></svg>
-            <span>Orcamentos</span>
+            <span>Orçamentos</span>
           </button>
           <button class="nav-item" id="reports-button" type="button" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
-            <span>Relatorios</span>
+            <span>Relatórios</span>
           </button>
           <button class="nav-item" id="cases-button" type="button" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM8 2v4M16 2v4M8 10h8M8 14h5"/><path d="m15 17 2 2 4-4"/></svg>
@@ -187,7 +195,7 @@
             <span id="company-label">Celsius Project AI</span>
           </div>
           <div class="user-menu" id="user-menu">
-            <button class="icon-button user-avatar" id="user-avatar-btn" type="button" aria-label="Menu do usuario">
+            <button class="icon-button user-avatar" id="user-avatar-btn" type="button" aria-label="Menu do usuário">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
               <span id="user-display-name"></span>
               <span id="user-role-badge" class="user-role-badge" hidden></span>
@@ -200,18 +208,13 @@
                 <span>Notificações</span><span class="notification-badge" id="notification-badge" hidden>0</span>
               </button>
               <button class="icon-button" id="settings-btn" type="button" aria-label="Configurações" title="Configurações">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M4 12H2m20 0h-2M12 4V2m0 20v-2M6 6 4 4m16 16-2-2M18 6l2-2M4 20l2-2"/></svg>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.58 8.86 L19.97 10.09 L22.01 10.02 L22.01 13.98 L19.97 13.91 L19.58 15.14 L19.58 15.14 L18.99 16.28 L20.48 17.67 L17.67 20.48 L16.28 18.99 L15.14 19.58 L15.14 19.58 L13.91 19.97 L13.98 22.01 L10.02 22.01 L10.09 19.97 L8.86 19.58 L8.86 19.58 L7.72 18.99 L6.33 20.48 L3.52 17.67 L5.01 16.28 L4.42 15.14 L4.42 15.14 L4.03 13.91 L1.99 13.98 L1.99 10.02 L4.03 10.09 L4.42 8.86 L4.42 8.86 L5.01 7.72 L3.52 6.33 L6.33 3.52 L7.72 5.01 L8.86 4.42 L8.86 4.42 L10.09 4.03 L10.02 1.99 L13.98 1.99 L13.91 4.03 L15.14 4.42 L15.14 4.42 L16.28 5.01 L17.67 3.52 L20.48 6.33 L18.99 7.72 L19.58 8.86 Z"/><circle cx="12" cy="12" r="2.8"/></svg>
                 <span>Configurações</span>
               </button>
               <button id="user-logout-btn" type="button">Sair</button>
             </div>
           </div>
         </header>
-
-        <div class="jarvis-visual" id="jarvis-visual" data-state="idle" role="status" aria-live="polite" title="Arraste para mover. Clique duas vezes para voltar ao canto." hidden>
-          <canvas id="jarvis-canvas" width="220" height="220" aria-label="Jarvis, visualizador de atividade do Celsius"></canvas>
-          <span id="jarvis-status">Jarvis ativo</span>
-        </div>
 
         <aside class="agenda-alert" id="agenda-alert" role="alertdialog" aria-live="assertive" aria-labelledby="agenda-alert-title" hidden>
           <div class="agenda-alert-signal" aria-hidden="true"></div>
@@ -223,6 +226,10 @@
         </aside>
 
         <section class="chat-stage" id="chat-stage" aria-label="Conversa com o Celsius">
+          <div class="jarvis-visual" id="jarvis-visual" data-state="idle" aria-hidden="true" hidden>
+            <canvas id="jarvis-sky-canvas" width="800" height="500" aria-hidden="true"></canvas>
+            <canvas id="jarvis-canvas" width="640" height="640"></canvas>
+          </div>
           <div class="messages" id="messages" aria-live="polite">
             <div class="empty-state" id="empty-state">
               <svg class="home-waves" viewBox="0 0 1100 370" preserveAspectRatio="none" aria-hidden="true">
@@ -230,13 +237,6 @@
                 <path class="home-wave-mid" d="M0 290 C160 140 290 390 420 246 S530 195 660 285 S875 145 965 195 S1050 240 1100 248 L1100 370 L0 370Z"/>
                 <path class="home-wave-front" d="M0 326 C170 220 270 275 380 322 S590 386 735 278 S895 225 1100 303 L1100 370 L0 370Z"/>
               </svg>
-              <button type="button" class="home-jarvis-orb" id="home-jarvis-orb" title="Abrir visualizador Jarvis" aria-label="Ativar visualizador Jarvis">
-                <span class="home-orbit home-orbit-outer"></span>
-                <span class="home-orbit home-orbit-inner"></span>
-                <span class="home-orb-core"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M24 63c18-36 31-36 49 0 11 22 19 22 27 0"/></svg></span>
-              </button>
-              <strong class="home-identity">Celsius</strong>
-              <p class="home-identity-subtitle">Sua inteligência local</p>
               <h2>Como posso ajudar hoje?</h2>
               <p id="empty-subtitle">Fale ou digite um comando. Eu entendo e executo localmente no seu computador.</p>
             </div>
@@ -244,6 +244,75 @@
           <button class="scroll-latest" id="scroll-latest" type="button" aria-label="Ir para a resposta mais recente" title="Ir para o final" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </button>
+        </section>
+
+        <section class="education-view" id="education-view" aria-labelledby="education-heading" hidden>
+          <div id="education-overview-view">
+          <div class="education-hero">
+            <div>
+              <span class="education-eyebrow">CELSIUS EDUCAÇÃO INCLUSIVA</span>
+              <h2 id="education-heading">Acompanhamento pedagógico AEE</h2>
+              <p>Estudo de caso, planejamento e registros conectados em um espaço local.</p>
+            </div>
+            <span class="education-local-badge"><span aria-hidden="true"></span>Dados neste computador</span>
+          </div>
+          <div class="education-toolbar">
+            <div class="education-tabs" id="education-tabs" role="tablist" aria-label="Módulos educacionais"></div>
+            <div class="education-actions">
+              <label class="education-student-filter"><span>Estudante</span><select id="education-student-filter"><option value="">Todos os estudantes</option></select></label>
+              <button class="secondary-command" id="education-refresh" type="button">Atualizar</button>
+              <button class="primary-command" id="education-add" type="button">Novo registro</button>
+            </div>
+          </div>
+          <div class="education-notice" role="note">Os registros são apoio ao trabalho pedagógico. Revise e valide os documentos antes de compartilhá-los.</div>
+          <div class="education-search-row">
+            <label class="search-field"><span class="visually-hidden">Buscar nos registros educacionais</span><input id="education-search" type="search" placeholder="Buscar estudante, estratégia, atividade ou documento"></label>
+              <button class="secondary-command" id="education-report-draft" type="button" hidden>Preparar rascunho com registros</button>
+          </div>
+          <div class="education-summary" id="education-summary" aria-live="polite"></div>
+          <div class="education-records" id="education-records"></div>
+          <div class="education-empty" id="education-empty" hidden><strong>Nenhum registro nesta seção</strong><span>Comece criando um cadastro ou registro pedagógico.</span></div>
+          </div>
+          <div class="education-student-detail" id="education-student-detail" hidden aria-labelledby="education-student-name">
+            <div class="education-detail-header">
+              <button class="education-detail-back" id="education-detail-back" type="button">← Estudantes</button>
+              <div class="education-detail-identity">
+                <span class="education-eyebrow">FICHA INDIVIDUAL</span>
+                <h2 id="education-student-name"></h2>
+                <p id="education-student-meta"></p>
+              </div>
+              <button class="primary-command" id="education-detail-add" type="button">Novo atendimento</button>
+            </div>
+            <div class="education-detail-counts" id="education-detail-counts" aria-label="Quantidade de registros por módulo"></div>
+            <section class="education-detail-profile" id="education-detail-profile" aria-label="Informações do cadastro deste estudante"></section>
+            <div class="education-detail-tabs" id="education-detail-tabs" role="tablist" aria-label="Módulos deste estudante"></div>
+            <div class="education-detail-filters" id="education-detail-filters" hidden>
+              <label class="search-field"><span class="visually-hidden">Buscar nesta ficha</span><input id="education-detail-search" type="search" placeholder="Buscar nesta ficha"></label>
+              <label>De <input id="education-detail-from" type="date"></label>
+              <label>Até <input id="education-detail-to" type="date"></label>
+            </div>
+            <p class="education-detail-summary" id="education-detail-summary" aria-live="polite"></p>
+            <section class="education-detail-timeline" id="education-detail-timeline" aria-labelledby="education-timeline-title" hidden>
+              <div class="education-detail-section-heading"><div><span class="education-eyebrow">ACOMPANHAMENTO</span><h3 id="education-timeline-title">Atividades recentes</h3></div><span>Por data</span></div>
+              <div id="education-detail-timeline-list"></div>
+            </section>
+            <div class="education-detail-records" id="education-detail-records"></div>
+            <div class="education-empty" id="education-detail-empty" hidden><strong>Nenhum registro nesta seção</strong><span>Use “Novo registro” para acrescentar informações deste estudante.</span></div>
+          </div>
+          <dialog class="education-dialog" id="education-record-dialog" aria-labelledby="education-form-title">
+            <form id="education-record-form">
+              <div class="education-dialog-header"><div><span class="education-eyebrow">REGISTRO LOCAL</span><h3 id="education-form-title">Novo registro</h3></div><button class="icon-button" id="education-form-close" type="button" aria-label="Fechar formulário">×</button></div>
+              <label class="education-form-label">Título<input id="education-title" name="title" required maxlength="180"></label>
+              <label class="education-form-label" id="education-form-student-wrap">Estudante<select id="education-form-student" name="student_id"><option value="">Selecione</option></select></label>
+              <div id="education-dynamic-fields" class="education-dynamic-fields"></div>
+              <p class="education-form-error" id="education-form-error" role="alert"></p>
+              <div class="education-dialog-actions"><button class="secondary-command" id="education-form-cancel" type="button">Cancelar</button><button class="primary-command" id="education-form-save" type="submit">Salvar registro</button></div>
+            </form>
+          </dialog>
+          <dialog class="education-dialog education-history-dialog" id="education-history-dialog" aria-labelledby="education-history-title">
+            <div class="education-dialog-header"><div><span class="education-eyebrow">HISTÓRICO</span><h3 id="education-history-title">Versões anteriores</h3></div><button class="icon-button" id="education-history-close" type="button" aria-label="Fechar histórico">×</button></div>
+            <div id="education-history-list"></div>
+          </dialog>
         </section>
 
         <section class="agenda-view" id="agenda-view" aria-labelledby="agenda-heading" hidden>
@@ -367,10 +436,25 @@
                 <option>Processando</option>
                 <option>Indexado</option>
                 <option>Revisar</option>
+                <option>Interrompido</option>
                 <option>Arquivado</option>
               </select>
             </label>
           </div>
+          <div class="documents-unavailable-note" id="documents-unavailable-note" hidden>
+            <span id="documents-unavailable-count" role="status"></span>
+            <label class="documents-unavailable-toggle">
+              <input id="documents-show-unavailable" type="checkbox">
+              Mostrar registros indisponíveis (para conferência ou recuperação)
+            </label>
+          </div>
+          <nav class="relationships-pagination documents-pagination" id="documents-pagination" aria-label="Páginas dos documentos" hidden>
+            <span id="documents-page-label" role="status" aria-live="polite"></span>
+            <div>
+              <button class="secondary-command" id="documents-previous" type="button" aria-controls="documents-list" disabled>Anterior</button>
+              <button class="secondary-command" id="documents-next" type="button" aria-controls="documents-list" disabled>Próxima</button>
+            </div>
+          </nav>
           <div class="documents-table-wrap">
             <table class="documents-table">
               <thead>
@@ -715,24 +799,25 @@
           </div>
         </aside>
 
-        <section class="work-activity collapsed" id="work-activity" aria-live="polite" aria-label="Atividade dos agentes" hidden>
+        <section class="work-activity" id="work-activity" aria-live="polite" aria-label="Atividade dos agentes" hidden>
           <div class="work-activity-shell">
             <div class="work-activity-heading">
               <div class="work-activity-title">
                 <span class="work-live-dot" aria-hidden="true"></span>
                 <div>
-                  <strong id="work-activity-label">Agentes trabalhando</strong>
+                  <strong id="work-activity-label">Execução da tarefa</strong>
                   <span id="work-activity-summary">Preparando a tarefa</span>
                 </div>
               </div>
               <div class="work-activity-actions">
                 <button class="work-text-button" id="work-stop" type="button">Interromper</button>
                 <button class="work-text-button" id="work-details-button" type="button" hidden>Ver detalhes</button>
-                <button class="icon-button compact" id="work-activity-toggle" type="button" aria-expanded="false" aria-label="Expandir atividade" title="Expandir atividade">
+                <button class="icon-button compact" id="work-activity-toggle" type="button" aria-expanded="true" aria-label="Ocultar painel de execução" title="Ocultar painel de execução">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
                 </button>
               </div>
             </div>
+            <button class="work-approval-notice" id="work-approval-notice" type="button" hidden>⚠ Autorização necessária · Ver pedido</button>
             <div class="work-agent-list" id="work-agent-list" aria-label="Agentes selecionados"></div>
             <ol class="work-timeline" id="work-timeline"></ol>
             <div class="work-details" id="work-details" hidden>
@@ -753,9 +838,28 @@
 
         <footer class="composer-band" id="composer-band">
           <div class="composer-wrap">
+            <div class="jarvis-controls" id="jarvis-controls" aria-label="Controles do Jarvis" hidden>
+              <span id="jarvis-status" role="status" aria-live="polite">Pronto para conversar</span>
+              <span id="jarvis-hint" class="visually-hidden">Toque no microfone para falar</span>
+              <button type="button" id="jarvis-sound" aria-label="Reagir ao som ambiente, sem enviar mensagens" aria-pressed="false" title="Reagir ao som ambiente (microfone)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 6v12M12 3v18M16 6v12M20 10v4"/></svg>
+              </button>
+              <button type="button" id="jarvis-speaker" aria-label="Ativar respostas por voz" aria-pressed="false" title="Respostas por voz">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-5 4H3v6h3l5 4V5ZM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/></svg>
+              </button>
+              <button type="button" id="jarvis-microphone" aria-describedby="jarvis-hint" aria-label="Falar com o Jarvis" aria-pressed="false" title="Falar com o Jarvis">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>
+              </button>
+              <button type="button" id="jarvis-interrupt" aria-label="Interromper fala ou resposta" title="Interromper" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3"/></svg>
+              </button>
+              <button type="button" id="jarvis-close" aria-label="Desativar Jarvis" title="Desativar Jarvis">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+
             <div class="attachment-list" id="attachment-list" aria-live="polite"></div>
             <div class="composer-options" id="celsius-composer-options">
-              <button type="button" id="home-search-chip" class="home-search-chip" title="Abrir pesquisa nos documentos locais"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><span>Pesquisar documentos</span></button>
               <label class="model-control" title="Escolher o modelo usado nesta conversa">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
                 <span class="visually-hidden">Modelo de linguagem</span>
@@ -763,6 +867,15 @@
                   <option value="">Automatico (recomendado)</option>
                 </select>
               </label>
+              <div class="light-model-download" id="light-model-download" hidden>
+                <strong>Modelos leves para PC com 8 GB de RAM</strong>
+                <p>Baixe um modelo GGUF confiável somente quando precisar. Nenhum arquivo extra vem no instalador.</p>
+                <label for="light-model-choice">Modelo disponível para download</label>
+                <select id="light-model-choice" aria-label="Modelo leve para baixar"></select>
+                <button type="button" id="light-model-get" disabled>Baixar modelo</button>
+                <a id="light-model-source" href="https://huggingface.co/Qwen" target="_blank" rel="noopener noreferrer" hidden>Ver fonte oficial</a>
+                <p id="light-model-status" role="status" aria-live="polite">Conecte-se à Internet para baixar. Depois, a IA funciona localmente.</p>
+              </div>
               <span id="mode-health" class="mode-health" aria-live="polite" title="Estado da camada Jev"></span>
               <div class="mode-controls" aria-label="Modos do assistente">
                 <label class="mode-toggle" title="Ler as respostas em voz alta">
@@ -772,7 +885,7 @@
                     <span>Voz</span>
                   </span>
                 </label>
-                <label class="mode-toggle" title="Mostrar o Jarvis durante o processamento e a fala">
+                <label class="mode-toggle" title="Ativar o Orb no fundo da conversa">
                   <input id="jarvis-toggle" type="checkbox">
                   <span class="mode-toggle-face">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h3l2-6 4 12 2-6h7"/></svg>
@@ -787,7 +900,7 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               </button>
               <textarea id="message-input" rows="1" maxlength="20000" placeholder="Converse com o Celsius…" aria-label="Mensagem para o Celsius"></textarea>
-              <button class="icon-button composer-action voice-input-button" id="voice-input-button" type="button" aria-label="Fazer pergunta por audio" title="Fazer pergunta por audio">
+              <button class="icon-button composer-action voice-input-button" id="voice-input-button" type="button" aria-label="Fazer pergunta por áudio" title="Fazer pergunta por áudio">
                 <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg>
                 <svg class="stop-recording-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
               </button>
@@ -797,15 +910,49 @@
               </button>
               <input id="file-input" type="file" multiple hidden>
               <button class="work-mode-toggle" id="work-mode-toggle" type="button" aria-pressed="false" aria-label="Ativar modo Work" title="Work: planeja e acompanha tarefas com agentes especializados">
-                <svg class="work-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 0-4 4v1a4 4 0 0 0-3 6.65V15a4 4 0 0 0 4 4h1M12 2a4 4 0 0 1 4 4v1a4 4 0 0 1 3 6.65V15a4 4 0 0 1-4 4h-1M9 11h6M12 8v8M10 22h4"/></svg>
                 <span class="work-label">Work</span>
                 <span class="work-indicator" id="work-indicator" hidden aria-hidden="true"></span>
               </button>
-              <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Mais opções: documentos, modelo e voz" title="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+              <button type="button" class="celsius-options-button" id="home-options-button" aria-expanded="false" aria-controls="celsius-composer-options" aria-label="Mais opções: modelo e voz" title="Mais opções"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+              <label class="reasoning-control">
+                <span>Esforço</span>
+                <select id="reasoning-effort" aria-label="Esforço de raciocínio" title="Alto e Ultra podem demorar mais">
+                  <option value="low">Baixo</option>
+                  <option value="medium" selected>Médio</option>
+                  <option value="high">Alto</option>
+                  <option value="ultra">Ultra</option>
+                </select>
+              </label>
             </div>
-            <p class="composer-note"><span id="voice-input-status" class="voice-input-status" hidden></span><span id="composer-default-note">Respostas geradas localmente podem conter imprecisoes.</span></p>
+              <details class="work-autonomy" id="work-autonomy" hidden>
+                <summary class="work-autonomy-summary">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+                  <strong>Aprovações</strong>
+                  <span class="work-autonomy-current" id="work-autonomy-current">Solicitar aprovação</span>
+                  <svg class="work-autonomy-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                <div class="work-autonomy-content">
+                  <fieldset class="work-autonomy-choices" id="work-autonomy-mode">
+                    <legend class="visually-hidden">Nível de autonomia do Work</legend>
+                    <label><input type="radio" name="work-approval-mode" value="ask"><span>Solicitar aprovação</span></label>
+                    <label><input type="radio" name="work-approval-mode" value="approve_for_me"><span>Aprove por mim</span></label>
+                    <label><input type="radio" name="work-approval-mode" value="full_access"><span>Acesso completo</span></label>
+                  </fieldset>
+                  <p class="visually-hidden" id="work-autonomy-description" aria-live="polite"></p>
+                  <details class="work-autonomy-sources">
+                    <summary>Acessos permitidos <span id="work-autonomy-count">Nenhum selecionado</span></summary>
+                    <div id="work-autonomy-modules" class="work-autonomy-modules" aria-label="Módulos autorizados nesta sessão"></div>
+                  </details>
+                  <div class="work-autonomy-footer">
+                    <small>Ações críticas continuam exigindo confirmação.</small>
+                    <button type="button" id="work-autonomy-revoke" class="work-autonomy-revoke">Revogar</button>
+                  </div>
+                </div>
+              </details>
+            <p class="composer-note"><span id="voice-input-status" class="voice-input-status" hidden></span><span id="composer-default-note">Respostas geradas localmente podem conter imprecisões.</span></p>
           </div>
-          <div class="home-shortcut-grid" id="home-shortcut-grid" aria-label="Ações rápidas do Celsius">
+          <button type="button" id="home-shortcuts-toggle" class="home-shortcuts-toggle" aria-expanded="false" aria-controls="home-shortcut-grid">Explorar ações <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="home-shortcut-grid" id="home-shortcut-grid" aria-label="Ações rápidas do Celsius" hidden>
             <button type="button" data-home-action="open-file" class="home-shortcut"><span class="home-tile-icon home-icon-violet"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span><strong>Abrir arquivo</strong><small>Encontre e abra arquivos no seu PC</small></span></button>
             <button type="button" data-home-action="organize-folder" class="home-shortcut"><span class="home-tile-icon home-icon-red"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v12H3z"/></svg></span><span><strong>Organizar pasta</strong><small>Mova, renomeie e organize arquivos</small></span></button>
             <button type="button" data-home-action="summarize" class="home-shortcut"><span class="home-tile-icon home-icon-blue"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM10 12h5M10 16h5"/></svg></span><span><strong>Resumir texto</strong><small>Simplifique documentos longos</small></span></button>
@@ -822,20 +969,20 @@
     <dialog class="memory-dialog" id="memory-dialog" aria-labelledby="memory-title">
       <div class="dialog-header">
         <div>
-          <h2 id="memory-title">Memorias do Celsius</h2>
+          <h2 id="memory-title">Memórias do Celsius</h2>
           <p>Fatos locais usados para personalizar as respostas.</p>
         </div>
-        <button class="icon-button" id="memory-close" type="button" aria-label="Fechar memorias" title="Fechar">
+        <button class="icon-button" id="memory-close" type="button" aria-label="Fechar memórias" title="Fechar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
       <div class="memory-list" id="memory-list"></div>
       <form class="memory-form" id="memory-form">
         <label for="memory-input">Novo fato importante</label>
-        <textarea id="memory-input" maxlength="2000" rows="3" placeholder="Ex.: O usuario prefere relatorios detalhados."></textarea>
+        <textarea id="memory-input" maxlength="2000" rows="3" placeholder="Ex.: O usuário prefere relatórios detalhados."></textarea>
         <div class="dialog-actions">
-          <span id="memory-count">0 memorias</span>
-          <button class="primary-command" id="memory-save" type="submit">Salvar memoria</button>
+          <span id="memory-count">0 memórias</span>
+          <button class="primary-command" id="memory-save" type="submit">Salvar memória</button>
         </div>
       </form>
     </dialog>
@@ -890,6 +1037,15 @@
           <button class="secondary-command" id="profile-password-save" type="submit">Alterar senha</button>
         </div>
       </form>
+      <section class="profile-password" aria-labelledby="profile-devices-title">
+        <div class="profile-password-heading">
+          <strong id="profile-devices-title">Seus dispositivos</strong>
+          <span>Revogar um dispositivo encerra apenas o acesso dele.</span>
+        </div>
+        <button class="secondary-command" id="profile-devices-refresh" type="button">Atualizar dispositivos</button>
+        <p id="profile-devices-status" role="status"></p>
+        <div id="profile-devices-list"></div>
+      </section>
     </dialog>
 
     <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
@@ -904,6 +1060,19 @@
         </button>
       </div>
       <div class="settings-body">
+        <div class="settings-section product-mode-settings">
+          <h3>Espaço de trabalho</h3>
+          <div class="settings-field">
+            <label for="settings-product-mode">Usar Celsius como</label>
+            <select id="settings-product-mode">
+              <option value="business">Celsius Empresarial</option>
+              <option value="education">Celsius Educação Inclusiva</option>
+            </select>
+            <small>A seleção vale para sua conta neste navegador. Seus registros de Educação ficam em uma base separada dos dados empresariais.</small>
+          </div>
+          <button class="secondary-command" id="settings-product-mode-apply" type="button">Aplicar espaço de trabalho</button>
+        </div>
+
         <div class="settings-section">
           <h3>Perfil do cliente/empresa</h3>
           <div class="settings-field">
@@ -1046,8 +1215,8 @@
             <input type="number" id="settings-mobile-port" value="8787" min="1">
           </div>
           <div class="settings-field">
-            <label>Token celular</label>
-            <input type="text" id="settings-mobile-token">
+            <label>Pareamento pelo QR Code administrativo</label>
+            <input type="text" id="settings-mobile-token" disabled placeholder="Token protegido">
           </div>
         </div>
 
@@ -1495,6 +1664,17 @@
           <button class="secondary-command" id="whatsapp-self-chat-send" type="button">Enviar mensagem inicial</button>
           <p>No celular, procure a mensagem que começa com <strong>Celsius</strong> na conversa com seu próprio nome e <strong>(Você)</strong>. Responda nessa conversa.</p>
         </div>
+        <section class="whatsapp-self-chat" aria-label="Acesso escolar por telefone">
+          <strong>Autorizar acesso escolar</strong>
+          <p>Adicione o telefone da sua esposa com DDI e DDD. Esse número poderá consultar e registrar informações nos módulos Educação; não terá acesso aos módulos empresariais.</p>
+          <label for="whatsapp-education-phone">Telefone autorizado</label>
+          <input id="whatsapp-education-phone" type="tel" inputmode="tel" placeholder="+55 11 99999-9999" autocomplete="tel">
+          <div class="dialog-actions">
+            <button class="primary-command" id="whatsapp-education-add" type="button">Autorizar telefone</button>
+            <button class="secondary-command" id="whatsapp-education-remove" type="button">Revogar telefone</button>
+          </div>
+          <p id="whatsapp-education-contacts" role="status">Nenhum telefone escolar autorizado.</p>
+        </section>
         <ol class="whatsapp-steps"><li>Clique em Conectar para gerar o QR Code.</li><li>No WhatsApp do celular, abra <strong>Dispositivos conectados → Conectar um dispositivo</strong> e escaneie o código.</li><li>Aguarde a confirmação. O Celsius enviará uma mensagem na conversa com <strong>seu próprio número (Você)</strong>. Abra essa conversa e escreva seu pedido. Você também pode usar o botão acima.</li></ol>
         <div class="whatsapp-examples"><strong>Experimente enviar</strong><p>“Celsius, gere um relatório do estoque”</p><p>“Celsius, dê entrada de 10 peças do item X”</p><p>“Mande mensagem para João: o relatório está pronto”</p><small>Também pode usar AJUDA, STATUS, CANCELAR e NOVA CONVERSA. Antes de enviar a um contato, você verá o texto e confirmará no próprio WhatsApp.</small></div>
         <p class="sidebar-preferences-help">O computador precisa ficar ligado, conectado à internet e com o Celsius em execução. Esta conexão usa WhatsApp Web por uma biblioteca não oficial e pode exigir novo pareamento após mudanças do WhatsApp.</p>
@@ -1514,7 +1694,7 @@
           <select data-appearance="mode"><option value="light">Claro</option><option value="dark">Escuro</option><option value="system">Automático — seguir o sistema</option></select>
         </label>
         <fieldset><legend>Paleta de cores</legend><div class="appearance-palettes" id="appearance-palettes"></div>
-          <p class="appearance-help">Escolher uma paleta redefine as cores personalizadas. Os ajustes de leitura são preservados.</p>
+          <p class="appearance-help">Escolher uma paleta redefine as cores personalizadas. As identidades luminosas selecionam seu modo inicial; você pode alterá-lo.</p>
         </fieldset>
         <fieldset><legend>Cores personalizadas</legend>
           <p class="appearance-help" id="appearance-custom-mode"></p>
@@ -1544,10 +1724,14 @@
       <footer class="appearance-footer"><p id="appearance-status" role="status" aria-live="polite"></p><button class="appearance-reset" id="appearance-reset" type="button">Restaurar padrão</button></footer>
     </dialog>
     <div class="toast-region" id="toast-region" aria-live="assertive"></div>
-    <script src="/app/assets/appearance.js?v=20261015.1" defer></script>
-    <script src="/app/assets/app.js?v=20261015.piper-br-1" defer></script>
-    <script src="/app/assets/response-actions.js?v=20261015.3" defer></script>
-    <script src="/app/assets/celsius-home.js?v=20261013.home-v3" defer></script>
+    <script src="/app/assets/appearance.js?v=20261118.visual-identities-1" defer></script>
+    <script src="/app/assets/jarvis-orb.js?v=20261119.low-spec-1" defer></script>
+    <script src="/app/assets/home-waves.js?v=20261119.low-spec-1" defer></script>
+    <script src="/app/assets/voice-turn.js?v=20261018.2" defer></script>
+    <script src="/app/assets/education.js?v=20261122.student-fullscreen-1" defer></script>
+    <script src="/app/assets/app.js?v=20261122.separate-workspaces-1" defer></script>
+    <script src="/app/assets/light-models.js?v=20261119.optin-1" defer></script>
+    <script src="/app/assets/response-actions.js?v=20261122.separate-workspaces-1" defer></script>
+    <script src="/app/assets/celsius-home.js?v=20261111.utf8-greetings-1" defer></script>
   </body>
 </html>
-

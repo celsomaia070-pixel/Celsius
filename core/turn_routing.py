@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from core.direct_actions import (
+    business_spreadsheet_arguments,
     direct_tool_allowed,
+    inventory_chart_request,
+    inventory_list_with_movements,
     inventory_report_arguments,
     module_list_action,
+    movement_history_request,
     simple_memory_lookup,
     simple_news_query,
     student_report_arguments,
@@ -34,6 +39,16 @@ class TurnPlan:
         return dict(self.parameters)
 
     def skips_model(self, mode: str, agents: list[str] | None = None) -> bool:
+        if self.path == "inventory_chart":
+            return all(
+                direct_tool_allowed(tool, mode, agents)
+                for tool in ("listar_estoque", "gerar_grafico")
+            )
+        if self.path == "inventory_with_history":
+            return all(
+                direct_tool_allowed(tool, mode, agents)
+                for tool in ("listar_estoque", "historico_movimentacoes")
+            )
         return self.path in {"quick", "control", "capabilities_report"} or bool(
             self.tool and direct_tool_allowed(self.tool, mode, agents)
         )
@@ -42,7 +57,7 @@ class TurnPlan:
         """Só listagens locais exatas podem passar ao lado da fila do modelo."""
         # Extrair arquivos pode demorar; não ocupa a fila de consultas rápidas da agenda/cadastros.
         return (
-            self.path == "read"
+            self.path in {"read", "inventory_with_history"}
             and self.tool != "listar_alunos_documentos"
             and self.skips_model(mode, agents)
         )
@@ -55,7 +70,7 @@ class TurnPlan:
             and not self.intent.explicit_task
             and not self.intent.needs_memory
             and not self.intent.needs_rag
-            and not self.authorized_sources
+            # A autorização do usuário não torna uma pergunta geral operacional.
         )
 
 
@@ -81,8 +96,37 @@ def plan_turn(
         return TurnPlan(intent, sources, "quick")
     if intent.kind == "control":
         return TurnPlan(intent, sources, "control")
-    if has_attachment or (access is not None and access.denial):
+    if access is not None and access.denial:
         return TurnPlan(intent, sources)
+    from core.local_analytics import analytics_action
+
+    analytics = analytics_action(text, has_attachment=has_attachment)
+    if analytics is not None:
+        tool, args, source = analytics
+        if has_attachment or source in sources or allow_unscoped_reads:
+            intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+            path = "attachment_read" if has_attachment else "read"
+            return TurnPlan(intent, sources, path, tool, tuple(args.items()), source)
+    if has_attachment:
+        return TurnPlan(intent, sources)
+    if (
+        not intent.explicit_task
+        and inventory_list_with_movements(text)
+        and ("inventory" in sources or allow_unscoped_reads)
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "inventory_with_history", "listar_estoque", source="inventory"
+        )
+    if (
+        not intent.explicit_task
+        and movement_history_request(text)
+        and ("inventory" in sources or allow_unscoped_reads)
+    ):
+        intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
+        return TurnPlan(
+            intent, sources, "read", "historico_movimentacoes", source="inventory"
+        )
     student_report = student_report_arguments(text)
     if student_report is not None and (sources or allow_unscoped_reads):
         intent = replace(intent, kind="tools", needs_rag=False, needs_memory=False)
@@ -105,10 +149,27 @@ def plan_turn(
 
     if capabilities_report_format(text):
         return TurnPlan(intent, sources, "capabilities_report", "gerar_documento_local")
+    if inventory_chart_request(text) and ("inventory" in sources or allow_unscoped_reads):
+        return TurnPlan(intent, sources, "inventory_chart", "gerar_grafico", source="inventory")
     report = inventory_report_arguments(text, source_modules=hints)
     if report is not None:
         return TurnPlan(
             intent, sources, "inventory_report", "gerar_relatorio_local", tuple(report.items())
+        )
+    business_sheet = business_spreadsheet_arguments(text, source_modules=hints)
+    if business_sheet is not None:
+        origin = {
+            "Agenda": "agenda",
+            "Fornecedores": "suppliers",
+            "Clientes": "customers",
+        }[business_sheet["fonte"]]
+        return TurnPlan(
+            intent,
+            sources,
+            "business_report",
+            "gerar_relatorio_local",
+            tuple(business_sheet.items()),
+            origin,
         )
     browser = youtube_open_arguments(text)
     if browser is not None:
@@ -124,7 +185,7 @@ def resolve_turn_mode(
     plan: TurnPlan, *, requested: str | None = None, work_mode: bool = False
 ) -> str:
     """Escolhe a fila adequada sem classificação semântica adicional."""
-    from core.agent_modes import get_mode, parse_mode_command, resolve_mode
+    from core.agent_modes import detect_mode, get_mode, parse_mode_command, resolve_mode
 
     if plan.intent.quick_key:
         return "assistente"
@@ -132,7 +193,21 @@ def resolve_turn_mode(
         return get_mode(requested).id
     if plan.intent.kind in {"conversation", "general"} and not plan.intent.explicit_task:
         return "assistente" if work_mode else get_mode(requested).id
-    if plan.path in {"read", "student_report"}:
+    if (
+        plan.path == "student_report"
+        and detect_mode(plan.intent.text) == "escolar"
+        and not parse_mode_command(plan.intent.text)
+    ):
+        from core.settings import get_settings
+
+        default_mode = get_mode(get_settings().agent.default_mode).id
+        requested_mode = get_mode(requested).id if requested else default_mode
+        if requested_mode == default_mode and re.search(
+            r"\b(?:aluno|aluna|estudante|educando|educanda)\s+[a-z0-9]",
+            plan.intent.text.casefold(),
+        ):
+            return "escolar"
+    if plan.path in {"read", "student_report", "attachment_read", "inventory_with_history"}:
         from core.settings import get_settings
 
         # Uma fonte exata tem precedência sobre pistas como «hoje», que sugerem web.
@@ -146,7 +221,15 @@ def resolve_turn_mode(
             )
             if direct_tool_allowed(plan.tool, candidate, None):
                 return candidate
-    if plan.path == "inventory_report":
+    if plan.path == "business_report":
+        from core.settings import get_settings
+
+        default_mode = get_mode(get_settings().agent.default_mode).id
+        if not parse_mode_command(plan.intent.text) and (
+            not requested or get_mode(requested).id == default_mode
+        ):
+            return "executor"
+    if plan.path in {"inventory_report", "inventory_chart"}:
         from core.settings import get_settings
 
         # A fonte identificada é inequívoca; manter a faixa Estoque sem classificador.

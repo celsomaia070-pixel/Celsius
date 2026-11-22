@@ -38,6 +38,141 @@ def _load_real_llama_cpp():
 _REAL = None
 
 
+@pytest.mark.parametrize("thinking", [False, True])
+def test_modern_template_options_go_to_handler_not_strict_llama_api(real_llama_cpp, thinking):
+    from types import SimpleNamespace
+
+    manager = real_llama_cpp.LlamaManager()
+    manager._current_model_id = "qwen3.5-9b-q4km"
+    manager._llm = SimpleNamespace(metadata={})
+    captured = []
+    manager._chat_handler = lambda **kwargs: captured.append(kwargs) or {"choices": []}
+    assert manager.create_chat_completion(
+        messages=[{"role": "user", "content": "Oi"}], allow_reasoning=thinking
+    ) == {"choices": []}
+    assert captured[0]["enable_thinking"] is thinking
+    assert captured[0]["llama"] is manager._llm
+    assert not manager._inference_lock.locked()
+
+
+def test_modern_vision_adapter_has_instance_local_budget_and_preserves_history(
+    real_llama_cpp, tmp_path, monkeypatch
+):
+    import copy
+    from types import SimpleNamespace
+    from core.model_releases import get_release
+
+    path = tmp_path / "projector.gguf"
+    path.write_bytes(b"fixture")
+    binding = SimpleNamespace(
+        mtmd_context_params_default=lambda: SimpleNamespace(image_min_tokens=0, image_max_tokens=0)
+    )
+    monkeypatch.setitem(sys.modules, "llama_cpp.mtmd_cpp", binding)
+    monkeypatch.setattr(sys.modules["llama_cpp"], "mtmd_cpp", binding)
+    seen = []
+    monkeypatch.setattr(
+        real_llama_cpp.MTMDChatHandler, "__call__", lambda self, **kwargs: seen.append(kwargs) or {}
+    )
+    handler = real_llama_cpp.MetadataMTMDChatHandler(
+        release=get_release("gemma4-e4b-q4_0"), clip_model_path=str(path), verbose=False
+    )
+    from llama_cpp import mtmd_cpp
+
+    original_default = mtmd_cpp.mtmd_context_params_default
+    params = handler._mtmd_cpp.mtmd_context_params_default()
+    assert params.image_min_tokens == params.image_max_tokens == 1120
+    assert mtmd_cpp.mtmd_context_params_default is original_default
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Leia"},
+                {"type": "image_url", "image_url": {"url": "data:fixture"}},
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "test-call",
+                    "function": {"name": "buscar", "arguments": '{"query":"prazo"}'},
+                }
+            ],
+        },
+    ]
+    original = copy.deepcopy(messages)
+    native = SimpleNamespace(n_batch=512, metadata={})
+    handler(llama=native, messages=messages)
+    assert seen[0]["messages"][0]["content"][0]["type"] == "image_url"
+    assert seen[0]["messages"][1]["content"] == ""
+    assert seen[0]["messages"][1]["tool_calls"][0]["function"]["arguments"] == {"query": "prazo"}
+    assert seen[0]["enable_thinking"] is False
+    assert messages == original
+    native.n_batch = 1024
+    with pytest.raises(ValueError, match="Lote visual"):
+        handler(llama=native, messages=messages)
+
+
+def test_bad_projector_does_not_discard_a_healthy_loaded_model(
+    real_llama_cpp, tmp_path, monkeypatch
+):
+    path = tmp_path / "model.gguf"
+    path.write_bytes(b"fixture")
+    manager = real_llama_cpp.LlamaManager()
+    healthy = object()
+    manager._llm, manager._started, manager._current_model_id = healthy, True, "previous"
+    monkeypatch.setattr(manager, "_get_model_path", lambda *a: path)
+    monkeypatch.setattr(manager, "_get_mmproj_path", lambda *a: path)
+    monkeypatch.setattr("core.model_downloader.verify_registered_model", lambda *a: True)
+
+    def bad(*args):
+        raise ValueError("projetor corrompido")
+
+    monkeypatch.setattr("core.model_downloader.verify_registered_mmproj", bad)
+    with pytest.raises(ValueError, match="corrompido"):
+        manager.start(model_id="gemma4-e4b-q4_0")
+    assert manager._llm is healthy and manager.current_model_id == "previous"
+
+
+def test_switch_closes_previous_native_context_even_while_other_references_exist(real_llama_cpp):
+    from types import SimpleNamespace
+
+    closed = []
+    native = SimpleNamespace(close=lambda: closed.append(True))
+    manager = real_llama_cpp.LlamaManager()
+    manager._llm = native
+    manager.stop()
+    assert closed == [True]
+    assert manager._llm is None
+
+
+def test_failed_constructor_restores_previous_configuration(real_llama_cpp, monkeypatch):
+    manager = real_llama_cpp.LlamaManager()
+    previous = object()
+    manager._llm = previous
+    manager._started = True
+    manager._current_model_id = "previous"
+    manager._load_request = {"n_ctx": 4096}
+    calls = []
+
+    def load(**kwargs):
+        calls.append(kwargs)
+        if kwargs["model_id"] == "replacement":
+            manager._stop_unlocked()
+            raise RuntimeError("unsupported backend")
+        manager._llm = object()
+        manager._started = True
+        manager._current_model_id = "previous"
+        return True
+
+    monkeypatch.setattr(manager, "_start_unlocked", load)
+    with pytest.raises(RuntimeError, match="unsupported backend"):
+        manager.start(model_id="replacement")
+    assert calls[-1] == {"model_id": "previous", "n_ctx": 4096}
+    assert manager._started and manager.current_model_id == "previous"
+
+
 def test_context_diagnostics_use_native_microbatch_without_claiming_kv_location(
     real_llama_cpp, monkeypatch
 ):

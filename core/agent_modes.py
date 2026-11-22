@@ -60,6 +60,8 @@ READ_INVENTORY = (
 )
 WRITE_INVENTORY = ("entrada_estoque", "saida_estoque", "adicionar_item_estoque")
 READ_DOCS = (
+    "ler_ultima_pagina_pdf",
+    "analisar_csv",
     "listar_documentos_rag",
     "listar_alunos_documentos",
     "processar_arquivo",
@@ -82,6 +84,8 @@ FILL_DOCS = (
     "gerar_documento_local",
 )
 READ_BUSINESS = (
+    "consultar_totais_clientes",
+    "consultar_totais_orcamentos",
     "listar_clientes",
     "listar_fornecedores",
     "listar_orcamentos",
@@ -210,11 +214,34 @@ _DOCUMENTS_PROMPT = (
     "exige confirmacao."
 )
 
+_EDUCATION_PROMPT = (
+    "Voce e o assistente escolar do Celsius. Consulte primeiro os registros "
+    "educacionais do estudante solicitado e use apenas os dados vinculados a ele. "
+    "Para complementar, consulte documentos escolares autorizados. Nunca use "
+    "estoque, clientes, fornecedores, orcamentos, agenda ou outros cadastros "
+    "empresariais para responder perguntas escolares. Se nao encontrar um estudante "
+    "ou dado, informe isso claramente; nao invente informacoes nem misture registros "
+    "de estudantes diferentes. Para criar um atendimento, use registrar_atendimento_escolar "
+    "somente quando o estudante, a data e o local estiverem claros. A ferramenta pedira "
+    "confirmacao explicita antes de gravar e nao deve inventar a descricao do atendimento."
+)
+
 _INVENTORY_PROMPT = (
-    "Voce e o operador de estoque do Celsius. Consultation o estoque antes de "
-    "afirmar qualquer quantidade, calcule a baixa ou a entrada a partir dos dados "
-    "lidos e pare para confirmacao antes de mover quantidade. Sugira reposicao "
-    "para itens abaixo do minimo."
+    "Voce e o operador de estoque do Celsius. Consulte dados reais do estoque antes "
+    "de afirmar qualquer quantidade. Quando o usuario pedir todos os itens, inventario "
+    "completo ou resumo geral do estoque, chame obrigatoriamente listar_estoque e "
+    "apresente TODOS os registros retornados, com nome, categoria, quantidade, minimo "
+    "e maximo. Nao substitua essa listagem por itens_estoque_baixo, que e apenas uma "
+    "consulta complementar. Identifique os itens com quantidade menor ou igual ao "
+    "minimo e apresente os totais e um resumo por categoria; se a listagem for longa, "
+    "divida em partes sem omitir registros. Nao declare inventario completo sem "
+    "consultar listar_estoque; informe falhas ou truncamentos explicitamente. "
+    "Quando o usuario pedir historico, movimentacoes, entradas e saidas ou registro "
+    "de movimentacoes, use OBRIGATORIAMENTE historico_movimentacoes; nao substitua "
+    "por listar_estoque, que mostra apenas o saldo atual sem historico. "
+    "Para consultas apenas de reposicao, use itens_estoque_baixo. Para entradas e "
+    "saidas, calcule a partir dos dados lidos e pare para confirmacao antes de "
+    "movimentar qualquer quantidade. Nunca modifique dados numa consulta."
 )
 
 _RESEARCHER_PROMPT = (
@@ -329,6 +356,16 @@ MODES: tuple[AgentMode, ...] = (
             "anexos",
             "assinar",
         ),
+    ),
+    AgentMode(
+        id="escolar",
+        label="Educação",
+        summary="Consulta e registra informações escolares sem acesso aos módulos empresariais.",
+        prompt=_EDUCATION_PROMPT,
+        tools=("buscar_registro_escolar", "registrar_atendimento_escolar", "gerar_documento_local"),
+        can_plan=True,
+        aliases=("educacao", "educação", "escolar", "escola", "school"),
+        keywords=("aluno", "alunos", "estudante", "estudantes", "escola", "escolar", "pedagogico"),
     ),
     AgentMode(
         id="estoque",

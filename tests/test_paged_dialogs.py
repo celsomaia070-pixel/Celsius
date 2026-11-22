@@ -27,7 +27,9 @@ def close_query(query, qtbot):
 
 
 def test_worker_preserves_creator_identity_for_later_qt_requests(qapp, qtbot):
-    principal = Principal(id="synthetic-reader", role="viewer")
+    principal = Principal(
+        id="synthetic-reader", role="viewer", permissions=(("customers", ("read",)),)
+    )
     from core.resource_access import current_principal
 
     with bind_principal(principal):
@@ -82,6 +84,7 @@ def test_access_revoked_before_queued_delivery_hides_result(qapp, qtbot, monkeyp
         is_active=True,
         role=SimpleNamespace(value="viewer"),
         module_permissions={"customers": ["read"]},
+        module_permissions_version=1,
     )
     with bind_principal(Principal(id=user.id, role="viewer"), lambda _id: user):
         query = PageQuery("customers")
@@ -308,7 +311,13 @@ def test_lazy_service_creation_runs_outside_qt_thread(qapp, qtbot, tmp_path, mon
 def test_viewer_cannot_write_after_creator_context_exits(qapp, qtbot, tmp_path):
     from core.users import UserRole
 
-    user = SimpleNamespace(id="reader", is_active=True, role=UserRole.VIEWER, module_permissions={})
+    user = SimpleNamespace(
+        id="reader",
+        is_active=True,
+        role=UserRole.VIEWER,
+        module_permissions={"suppliers": ["read"]},
+        module_permissions_version=1,
+    )
     store = SupplierService(data_file=tmp_path / "suppliers.json")
     with bind_principal(Principal(id=user.id, role="viewer"), lambda _id: user):
         dialog = FornecedoresDialog(supplier_service=store)

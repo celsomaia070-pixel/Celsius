@@ -41,6 +41,8 @@ def normalize_model_messages(
     result: list[dict] = []
     for original in messages:
         message = dict(original)
+        if message.get("role") == "assistant" and message.get("content") is None:
+            message["content"] = ""
         if message.get("role") == "system":
             if not result:
                 leading.append(str(message.get("content") or ""))

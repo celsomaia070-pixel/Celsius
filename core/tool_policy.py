@@ -86,9 +86,29 @@ class ToolPolicy:
 # therefore fails closed. Extend this table when a tool is added to ai/tools.py.
 
 _POLICIES: dict[str, ToolPolicy] = {
+    "consultar_totais_clientes": ToolPolicy(
+        Risk.READ, "Contagem integral de clientes autorizados.", semantic_guard=False
+    ),
+    "consultar_totais_orcamentos": ToolPolicy(
+        Risk.READ, "Soma exata dos orçamentos autorizados.", semantic_guard=False
+    ),
+    "analisar_csv": ToolPolicy(
+        Risk.READ, "Agregação local do CSV autorizado.", semantic_guard=False
+    ),
+    "ler_ultima_pagina_pdf": ToolPolicy(
+        Risk.READ, "Leitura da última página do PDF autorizado.", semantic_guard=False
+    ),
     # ── Leitura pura ───────────────────────────────────────────
     "buscar_item_estoque": ToolPolicy(Risk.READ, "Consulta de estoque, apenas leitura."),
     "buscar_memoria": ToolPolicy(Risk.READ, "Consulta a memorias do usuario."),
+    "buscar_registro_escolar": ToolPolicy(
+        Risk.READ, "Consulta registros escolares da conta atual, apenas leitura."
+    ),
+    "registrar_atendimento_escolar": ToolPolicy(
+        Risk.WRITE,
+        "Cria registro escolar persistido e exige autorização antes de gravar.",
+        semantic_guard=False,
+    ),
     "historico_movimentacoes": ToolPolicy(Risk.READ, "Consulta do historico de estoque."),
     "informacoes_sistema": ToolPolicy(Risk.READ, "Informacoes do sistema, apenas leitura."),
     "itens_estoque_baixo": ToolPolicy(Risk.READ, "Consulta de itens abaixo do minimo."),

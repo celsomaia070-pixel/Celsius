@@ -134,7 +134,7 @@ def test_export_checks_revision_again_after_render_before_publication(quotes, mo
 
 def test_export_permission_and_owner_binding(quotes):
     settings, _, service, item = quotes
-    with bind_principal(Principal("owner", "user")):
+    with bind_principal(Principal("owner", "user", (("quotes", ("read", "write", "execute")),))):
         denied = preflight_access("exporte", settings=settings, scope="quote")
         with bind_module_access(denied), pytest.raises(PermissionError):
             service.export_quote(item["id"], output_format="pdf", revision=item["revision"])
@@ -145,12 +145,12 @@ def test_export_permission_and_owner_binding(quotes):
             )
             assert service.quote_export_file(item["id"], generated["export_id"]).exists()
     with (
-        bind_principal(Principal("other", "user")),
+        bind_principal(Principal("other", "user", (("quotes", ("read", "write", "execute")),))),
         pytest.raises(WorkflowError, match="conta"),
     ):
         service.quote_export_file(item["id"], generated["export_id"])
     with (
-        bind_principal(Principal("viewer", "viewer")),
+        bind_principal(Principal("viewer", "viewer", (("quotes", ("read",)),))),
         pytest.raises(PermissionError),
     ):
         service.export_quote(item["id"], output_format="pdf", revision=item["revision"])

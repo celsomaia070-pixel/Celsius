@@ -4,11 +4,17 @@ import asyncio
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from core.web_api.settings_api import _get_current_user
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 CurrentUser = Annotated[Any, Depends(_get_current_user)]
+
+
+class EducationContact(BaseModel):
+    phone: str = Field(min_length=10, max_length=30)
+    enabled: bool = True
 
 
 def owned_service(request, user):
@@ -61,3 +67,16 @@ async def whatsapp_logout(request: Request, user: CurrentUser):
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"ok": True}
+
+
+@router.post("/education-contact")
+async def whatsapp_education_contact(
+    payload: EducationContact, request: Request, user: CurrentUser
+):
+    try:
+        result = owned_service(request, user).set_education_contact(
+            payload.phone, enabled=payload.enabled
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, **result}

@@ -20,9 +20,14 @@ class OperationTimeoutError(RuntimeError):
 _control = ContextVar("celsius_operation_control", default=(None, None))
 
 
+def has_operation_control() -> bool:
+    should_cancel, deadline = _control.get()
+    return should_cancel is not None or deadline is not None
+
+
 @contextmanager
-def bind_control(should_cancel, deadline=None):
-    previous_cancel, previous_deadline = _control.get()
+def bind_control(should_cancel, deadline=None, *, inherit=True):
+    previous_cancel, previous_deadline = _control.get() if inherit else (None, None)
     if previous_cancel:
         callback = should_cancel
 
@@ -88,6 +93,9 @@ def deadline_for_intent(kind, mode=None, *, question="", settings=None):
 
 
 def check_control(should_cancel=None, deadline=None):
+    from core.device_access import check_device_authorization
+
+    check_device_authorization()
     bound_cancel, bound_deadline = _control.get()
     if (should_cancel and should_cancel()) or (bound_cancel and bound_cancel()):
         raise OperationCancelled()

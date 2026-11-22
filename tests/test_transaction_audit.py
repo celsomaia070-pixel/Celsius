@@ -215,15 +215,16 @@ def test_failure_before_commit_keeps_data_and_event_absent(tmp_path, reason):
     path = tmp_path / "sample.db"
     _database(path)
     cancelled = threading.Event()
-    identity = [Principal()]
+    identity = [Principal(permissions=(("inventory", ("read", "write")),))]
     with (
         bind_principal(
-            Principal(),
+            identity[0],
             lambda _: SimpleNamespace(
                 id=identity[0].id,
                 role=SimpleNamespace(value="admin"),
                 is_active=True,
-                module_permissions=dict(identity[0].permissions),
+                module_permissions={key: list(actions) for key, actions in identity[0].permissions},
+                module_permissions_version=1,
             ),
         ),
         bind_control(cancelled.is_set),
@@ -256,7 +257,10 @@ def test_account_state_and_event_rollback_together(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         service.update_user(account.id, module_permissions={"inventory": []})
     assert path.read_bytes() == original
-    assert service.get_user(account.id).module_permissions == {}
+    assert (
+        service.get_user(account.id).module_permissions
+        == json.loads(original)["module_permissions"]
+    )
     events = read_events(path, data_root=tmp_path)
     assert len(events) == 1 and "SECRET" not in json.dumps(events)
     assert "_audit" not in account.to_public_dict()

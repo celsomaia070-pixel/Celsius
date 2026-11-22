@@ -44,6 +44,10 @@ def _digest(value: Any) -> str:
 
 
 def _model_identity(model: Any, model_name: str) -> str | None:
+    from core.embedding_worker import IsolatedSentenceTransformer
+
+    if isinstance(model, IsolatedSentenceTransformer):
+        return model.catalog_identity(model_name)
     try:
         transformer = model._first_module()
         config = transformer.auto_model.config

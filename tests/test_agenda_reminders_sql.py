@@ -147,7 +147,7 @@ def test_due_sql_requires_grant_and_principal_permission(agenda, tmp_path):
     records.save_record("agenda", "lembrete", {"data_hora": "11/10/2026 11:05"})
     now = datetime(2026, 10, 11, 11, 0)
     settings = Settings(base_dir=tmp_path, data_dir=tmp_path / "config")
-    with bind_principal(Principal("reader", "user")):
+    with bind_principal(Principal("reader", "user", (("agenda", ("read",)),))):
         denied = preflight_access("ver lembretes", settings=settings, scope="due")
         with bind_module_access(denied), pytest.raises(PermissionError):
             service.due_reminders(now=now)
